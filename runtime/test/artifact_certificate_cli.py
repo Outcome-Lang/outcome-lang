@@ -58,8 +58,30 @@ response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
     run([verify, str(wasm)], ok=False, why="trailing certificate data")
     cert.write_bytes(original_cert)
     run([verify, str(wasm), "--timeout", "nan"], ok=False, why="timeout")
-    if os.name != "nt":
-        run([verify, str(wasm), "--timeout", "0.000001"], ok=False, why="deadline")
+    run([verify, str(wasm), "--timeout", "0.000001"], ok=False, why="deadline")
+    # What was verified, not only how much of it; and premises that contradict each
+    # other, which make every claim about an input true of nothing.
+    for tool in ([verify], [ol, "verify"]):
+        shown = run([*tool, str(wasm), "--show-contract"], why="contract " + pin)
+        assert "answers request(#0) by response(#0)" in shown and "key response(#0)" in shown, shown
+        assert "WARNING" not in shown, shown
+    counted = """input request(rid: int, method: str, path: str)
+state acct(id: int, bal: int) { key id. keep. init (1, 5). always bal >= 0. }
+output response(rid: int, status: int, ctype: str, body: str) { key rid. }
+answers request(rid) by response(rid).
+%s
+upsert acct(1, rid) :- request(rid, _, _), acct(1, _).
+response(rid, 200, "text/plain", "ok") :- request(rid, _, _).
+"""
+    odd, odd_wasm = root / "odd.ol", root / "odd.wasm"
+    for premise, impossible in (("checked request(rid, _, _) => rid > 0 && rid < 0.", True),
+                                ("checked request(rid, _, _) => rid > 0.", False)):
+        odd.write_text(counted % premise)
+        made = run([ol, "gen", "wasm", str(odd), str(odd_wasm)])
+        shown = run([verify, str(odd_wasm), "--show-contract"], why="assumed of the inputs, not proved")
+        assert "always request(" in shown.split("assumed of the inputs")[1].split("proved of every tick")[0], shown
+        for text in (made, shown, run([ol, "verify", str(odd_wasm)])):
+            assert ("WARNING: no request fact satisfies" in text) == impossible, (premise, text)
     run([verify, str(wasm), "--check-budget", "10000001"], ok=False, why="budget")
     # Issued with --sandbox: the budget is checked against the VERIFIER's limits.
     claim = run([ol, "verify", str(wasm), "--sandbox"], why="sandbox budget checked")

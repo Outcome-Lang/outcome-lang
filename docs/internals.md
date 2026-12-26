@@ -83,10 +83,10 @@ outputs and state deltas (`wasm_step_sound_r`), and that arbitrary sequences of
 `theories/CarriedArtifactSound.v` composes `wasm_compile_st_r` (`genh_st_checked`) with
 `GirWasmExport` (`"ctop"`) and `ArtifactTranslation` to certify cross-tick
 carried artifacts (`ol gen wasm`, profile `ol-carried-proved-v1`).
-`extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`,
-`extraction/WasmBackendAssumptions.v`, and `extraction/DelegationAssumptions.v`
-audit all key theorems and are enforced axiom-free in CI via
-`scripts/check-assumptions.py`. The theorems say nothing about a call that traps
+`extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v` and
+`extraction/WasmBackendAssumptions.v` audit all key theorems and are enforced
+axiom-free in CI via `scripts/check-assumptions.py` (the delegation
+coordinator's theorems are audited in its own repository). The theorems say nothing about a call that traps
 or does not return, and the proved profile refuses what it cannot prove (e.g.,
 structured non-flat state columns or primitives outside `proved_lib_st`).
 Outside a sandbox, refused programs fall back to the verified evaluator.

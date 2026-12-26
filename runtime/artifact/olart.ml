@@ -156,6 +156,9 @@ let of_string (src : string) : sx =
 
 let bad what = raise (Bad ("not " ^ what))
 
+(* the text may be a damaged or a foreign file: [Bad], not int_of_string's Failure *)
+let num what a = match int_of_string_opt a with Some k -> k | None -> bad what
+
 let rec ty_sx = function
   | C.TUnit -> A "u"
   | C.TBool -> A "b"
@@ -191,7 +194,7 @@ let rec sx_value = function
   | A "U" -> C.VUnit
   | A "T" -> C.VBool true
   | A "F" -> C.VBool false
-  | L [ A "z"; A z ] -> C.VInt (Big_int_Z.big_int_of_string z)
+  | L [ A "z"; A z ] -> C.VInt (try Big_int_Z.big_int_of_string z with Failure _ | Invalid_argument _ -> bad "an integer")
   | S s -> C.VStr s
   | L [ A "P"; a; b ] -> C.VPair (sx_value a, sx_value b)
   | L [ A "L"; a ] -> C.VInl (sx_value a)
@@ -622,7 +625,7 @@ let jpath_sx (p : C.jpath) =
 let sx_jpath = function
   | L l ->
       List.map
-        (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (int_of_string i) | L [ A "j" ] -> C.JParse | _ -> bad "a path step")
+        (function L [ A "k"; S k ] -> C.JKey k | L [ A "i"; A i ] -> C.JIdx (num "an index" i) | L [ A "j" ] -> C.JParse | _ -> bad "a path step")
         l
   | _ -> bad "a path"
 let jshape_sx = function
@@ -636,7 +639,7 @@ let props_sx (ps : C.props) = L (List.map prop_sx ps)
 let sx_props = function L l -> List.map sx_prop l | _ -> bad "properties"
 
 let int_sx n = A (string_of_int n)
-let sx_int = function A n -> int_of_string n | _ -> bad "a number"
+let sx_int = function A n -> num "a number" n | _ -> bad "a number"
 let keys_sx l = L (List.map (fun (r, ks) -> L [ name r; L (List.map int_sx ks) ]) l)
 let sx_keys = function L l -> List.map (function L [ r; L ks ] -> (sx_name r, List.map sx_int ks) | _ -> bad "a key") l | _ -> bad "keys"
 
@@ -780,6 +783,11 @@ module Sandbox_budget = struct
                (guards pr.pbody))
          props)
 
+  (* The bound that decides admission is a number of steps. The core computes it
+     with exact integers and checks what it reads as machine ones; were one ever
+     to wrap, a negative bound would be under every limit. *)
+  let sound_bound w = if Big_int_Z.sign_big_int w < 0 then Error "the sandbox cost bound came out negative" else Ok w
+
   (* [state_keys]: keys of state relations that hold of every stored state
      (proved by induction, or checked by the host on each commit). *)
   let prepare ?(intern = Fun.id) ?(mark = fun (_ : string) -> ()) ~(prog : prog) ~(props : props)
@@ -804,7 +812,7 @@ module Sandbox_budget = struct
           mark "tick bound";
           let w = sandbox_W cp keys lims sg in
           mark "complete";
-          Ok { cp; keys; lims; caps; sg; w; state_facts }
+          Result.map (fun w -> { cp; keys; lims; caps; sg; w; state_facts }) (sound_bound w)
         end
       end
     end

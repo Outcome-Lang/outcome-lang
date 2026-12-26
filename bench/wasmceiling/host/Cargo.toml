@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-wasmtime = { version = "37", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [profile.release]
 opt-level = 3

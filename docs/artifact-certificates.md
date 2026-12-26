@@ -36,6 +36,16 @@ carried claims check; it does not identify an author or authenticate a tenant.
 In particular, an uploader can delete a declared claim and ask for a weaker
 contract. An existing deployment's contract pin prevents that substitution.
 
+The result counts the claims; it does not say what they are. `--show-contract`
+prints them: the relations, what is assumed of the inputs, what is proved from
+that, the limits, the initial state and the rules. Read it before you pin a
+contract. Everything proved rests on the input premises, and a host has to
+refuse any input that breaks them. A certificate whose premises about an input
+contradict each other gets a `WARNING`: no such input can ever be accepted, so
+what is proved about a tick with one is true of nothing. (The warning comes from
+the verified checker, within a small budget: no warning is no promise that the
+premises make sense.)
+
 ## What verification establishes
 
 The certificate is untrusted evidence, with no private client signing key.
@@ -188,8 +198,10 @@ The generated code's correctness depends on its input premises. A host must:
   theorem to WASM. Finite-fuel WASM can fail or trap. This certificate does not
   establish the sandbox's no-secret-dependent-rollback property for executing
   WASM directly. The existing [Wasm-only sandbox runtime](hosting-runtime.md)
-  uses a separate admission and execution path; it does not consume these
-  certificates or gain additional sandbox guarantees from them.
+  has two ways in: `ol run FILE --sandbox --strict --cert ARTIFACT.wasm` runs the
+  certified bytes, after checking the certificate against the source and the
+  sandbox's limits, and `--admitted` or `ol instances` run a module compiled from
+  source at admission. Neither gets that property from the certificate.
 
 After admission, a platform may sign its own receipt over the artifact and
 contract hashes, current policy, runtime, limits, tenant and grant context.
@@ -249,8 +261,8 @@ What this does **not** establish:
 - Division by zero is refused by `--strict` at issuance and is not re-derived
   from the core by the verifier. In WASM such a division traps.
 - A host still checks every input batch and every commit against the limits.
-  The sandbox host runs its own carried-state module, compiled from source at
-  admission; it does not load the certified tick artifact.
+  The instance host (`ol instances`) runs its own carried-state module, compiled
+  from source at admission; only `ol run --cert` runs the certified artifact.
 
 `ol check app.ol --sandbox --strict --admission [LIMITS] [--memory-mib N]` runs
 the same admission from source and prints the same claim line without issuing a

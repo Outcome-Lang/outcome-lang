@@ -9,6 +9,13 @@
  (modules examples_checks)
  (libraries oc_core ollang olc zarith unix))
 
+; requests answered from kept outputs (OL_REUSE) and views on demand
+; (OL_DEMAND) against the plain server, on the examples
+(test
+ (name reuse_checks)
+ (modules reuse_checks)
+ (libraries oc_core ollang olc zarith unix))
+
 (test
  (name codestyles_checks)
  (modules codestyles_checks)
@@ -427,3 +434,61 @@
  (name expansion_checks)
  (modules expansion_checks)
  (libraries oc_core ollang zarith unix))
+
+; The trusted Wasm host against hostile modules and cache files: native code is read
+; back only after its digest holds, modules are measured, instances and decodes limited.
+(test
+ (name wasm_limits)
+ (modules wasm_limits)
+ (libraries oc_core unix wasmrt wasmio gir_hook))
+
+; An instance is used only by the domain that made it (needs OCaml 5).
+(test
+ (name wasm_limits_domain)
+ (modules wasm_limits_domain)
+ (enabled_if (>= %{ocaml_version} 5.0))
+ (build_if (>= %{ocaml_version} 5.0))
+ (libraries wasmrt))
+
+; Checking what someone else wrote ends in time, with a refusal and never a proof.
+(rule
+ (alias runtest)
+ (deps check_deadline.py ../bin/ol.exe)
+ (action (run python3 %{dep:check_deadline.py} %{dep:../bin/ol.exe})))
+
+; The instance host over real HTTP: its contract, and what one deployment or a
+; stranger cannot do to the others. They look at worker processes in /proc.
+(rule
+ (alias runtest)
+ (enabled_if (and (= %{system} linux) (<> %{env:WASMTIME_DIR=} "")))
+ (deps instance_host.py ../bin/ol.exe)
+ (action (run python3 %{dep:instance_host.py} %{dep:../bin/ol.exe})))
+
+(rule
+ (alias runtest)
+ (enabled_if (and (= %{system} linux) (<> %{env:WASMTIME_DIR=} "")))
+ (deps instance_host_faults.py ../bin/ol.exe)
+ (action (run python3 %{dep:instance_host_faults.py} %{dep:../bin/ol.exe})))
+
+; Decimal text of any length, and every place where an integer becomes a
+; machine int: message lengths, windows, cost bounds
+(test
+ (name long_numbers)
+ (modules long_numbers)
+ (libraries oc_core ollang olc olart zarith))
+
+; what ol run holds against clients, port handlers and files it cannot trust
+(rule
+ (alias runtest)
+ (deps (glob_files server_guards/*) ../ports/olport.py ../ports/olnet.py ../bin/ol.exe)
+ (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits numbers sites connections log websockets ports netport sandbox_stop storage damage files worker port libraries)))
+
+(test
+ (name server_checks)
+ (modules server_checks)
+ (libraries oc_core ollang olc unix))
+
+(test
+ (name storage_checks)
+ (modules storage_checks)
+ (libraries oc_core ollang olc sqlite3 unix))

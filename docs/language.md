@@ -137,8 +137,8 @@ in-flight ticks, closing WebSockets, stopping child ports, and checkpointing
 SQLite WAL). See [docs/cli.md](cli.md) and [docs/install.md](install.md) for
 all options and native installation.
 
-State persists in SQLite (opened with `PRAGMA busy_timeout=5000` and WAL
-checkpointed on clean close): one table per `state` relation (one column per declared
+State persists in SQLite (WAL checkpointed on clean close; a write waits up to 5 seconds,
+or `OL_SQLITE_BUSY_MS`, for another program that holds the database): one table per `state` relation (one column per declared
 column, primary key over all of them), so `sqlite3 todo.sqlite 'select * from todo'`
 shows it. After each tick only the facts that changed are written, and nothing the tick
 sends (its response, messages, replica updates, port requests) goes out before they are
@@ -150,6 +150,19 @@ WAL journal with full sync: every commit is synced before the tick's sends go ou
 one fsync per commit. The database is then three files (`todo.sqlite`, `-wal`, `-shm`):
 back it up with `sqlite3 todo.sqlite ".backup copy.sqlite"` (or copy all three with the
 server stopped), delete all three together, and don't open it read-only.
+**One server per database.** A server keeps the whole state in memory, so two on one
+database would write over each other's. While it runs, `ol run` holds an operating
+system lock on `todo.sqlite.lock`, and a second one does not start. The lock goes with the
+process, however it ends; the file stays, and may be deleted when no server runs. On a file
+system without locks the server says so and starts, and every write checks that the
+database is still as this server left it: if not, the tick is answered with a 500 and
+nothing is written. `OL_DB_LOCK=off` leaves the lock out.
+**A damaged database stops the start.** If a table cannot be read whole, has a value that is
+not of its column's type, or is missing, `ol run` names it and exits, and changes nothing in
+the file: a server with part of its state would answer from it and store what follows.
+Restore a backup, or read out what can be read with
+`sqlite3 todo.sqlite .recover | sqlite3 recovered.sqlite`; `OL_DB_ACCEPT_LOSS=1` starts
+without the facts that are lost.
 `OL_SQLITE_MODE=delete` uses the rollback journal with full sync instead, for network or
 read-only filesystems, or when another machine opens the database while the server runs
 (such as the Windows side of a Docker Desktop bind mount, where WAL's shared-memory index
@@ -157,7 +170,8 @@ is not coherent). `OL_SQLITE_MODE=walnormal` skips the sync at commit: a process
 still loses nothing, but a power or OS crash can lose the last acknowledged ticks.
 A new database starts from the program's `init` facts. A database written for a different
 schema is refused rather than misread (unless the program says how to migrate it: see "Migrations"), except one that only lacks relations the program adds:
-those start empty, and nothing stored is touched.
+those start empty, and nothing stored is touched. A state relation cannot be called `ol_meta`
+or `sqlite_...`, nor differ from another only in case, since SQLite would mix their tables.
 
 The whole state is also in memory, and must fit there. SQLite is where it is kept, not
 where ticks read it. A tick is a function of the whole state (that is what the proofs
@@ -1659,9 +1673,18 @@ on one client: a request is read as its bytes come, and handled once it is whole
 reply is written as the socket takes it. Connections stay open between requests
 (HTTP/1.1 keep-alive) unless a request or reply says `Connection: close`. Limits: a
 request's head is at most 64 KiB (431), its body `OL_MAX_BODY` bytes (8 MiB by default;
-413); a request must arrive within 10 s of its first byte (408); an idle connection lasts
-30 s, and a reply must be taken within 30 s; at most `OL_MAX_CONNS` connections (10000)
-are open, and past that a new one is closed at once.
+413); a request has at most `OL_MAX_FIELDS` (2000) form fields, its query's and its body's
+together (413), and as many headers and cookies (431); it must arrive within 10 s of its
+first byte (408); an idle connection lasts 30 s, and a reply must be taken within 30 s; at
+most `OL_MAX_CONNS` connections (10000) are open, and fewer if the process may not open that
+many files (`ulimit -n`, less some for the database and the ports). Past that a new
+connection takes the place of the one that has waited longest for its client, of the address
+that has most of those; if none waits, the new one is closed. `OL_MAX_CONNS_PER_ADDR` limits the
+connections of one address (or IPv6 /64); it is off by default, since behind a proxy every
+client has the proxy's address.
+A WebSocket message is at most 1 MiB and must come whole within `OL_WS_MESSAGE_SECS` (30;
+0 for no limit). Unfinished requests and messages together hold at most
+`OL_MAX_TOTAL_INBUF` bytes (256 MiB).
 
 | relation | role | contents |
 |---|---|---|
@@ -1679,13 +1702,31 @@ A request with no reply gets a 500, and so does one with several replies. `Platf
 computes `header`, `cookie` and `random` from the event, and `platform_keys_hold` proves
 their keys: one value per header name and per cookie name, one `random` per tick. A
 reply may not set the headers the platform sets itself (its length, type, location,
-framing and the sandbox's policy); a header that breaks this, or whose value is not one
-line, makes the reply a 500 that says why. In a sandbox, a program may only add headers
+framing, `X-Content-Type-Options: nosniff`, which every reply has, and the sandbox's
+policy); outside a sandbox it may set a `Content-Security-Policy` of its own. A header that breaks this, or whose value is not one
+line, makes the reply a 500. A status is 200 to 599. A 500 of the platform's own does not
+say why to the client, since the reason can name outcomes and facts: it gives the
+request's number, and the reason is in the server's log under it (with `--dev`, in the
+reply too). In a sandbox, a program may only add headers
 that cannot send anything elsewhere: `set-cookie`, `cache-control`, `expires`, `vary`,
 `content-language`, `content-disposition`, `last-modified`, `x-frame-options`,
 `permissions-policy` and `etag` (no CORS, `Refresh` or `Link`). Like any input, a header or
 cookie is a source a `to net` contract has to list to let it leave
 (`header.value[name = "authorization"]`, `cookie.value[name = "sid"]`).
+
+**Requests from other sites.** A form on any site can post to this server with the
+visitor's cookies. So a request that is not a `GET`, `HEAD` or `OPTIONS` and comes from a page
+of another site is refused (403) before the program sees it. Browsers say so in
+`Sec-Fetch-Site`, or in an `Origin` that is not this server's; requests with neither
+(`curl`, webhooks, other servers) pass. `ol run --allow-cross-origin-post` (or
+`OL_ALLOW_CROSS_ORIGIN_POST=1`) lets them in, for an API that pages of other sites call.
+A proxy in front of the server should pass on the `Host` it was asked for. A `GET` that changes
+state is not protected.
+
+`OL_HOSTS=app.example,www.app.example` names the hosts the server goes by: a request for
+any other gets a 421 (except `/_ol/healthz`). Without it, a page of someone else's domain
+that they point at the server's address can read the server as its own; set it for a server
+that only its network's address protects, such as one on `localhost` or a LAN.
 
 `examples/notes/notes.ol` keeps a session per browser: signing in stores
 `session(token, user)` with a fresh `random` token, set as an `HttpOnly` cookie, and
@@ -1798,9 +1839,9 @@ of the tick that opened it:
 | `clock(rid: int)` | input | a tick every second, if declared |
 
 A tick's `rid` names it: ids count up by one (from the clock's milliseconds when the state was
-first made, so they never meet the small ids `init` facts use, then from where the stored
-state left off), so
-they are unique forever, but they are not the time and do not say when what they name
+first made, so they never meet the small ids `init` facts use), so
+they are unique forever: with `--db`, a restarted server goes on past every id the last one
+can have given out, which leaves a gap of up to a few thousand. But they are not the time and do not say when what they name
 was made. The time is `time(rid, ms)` (one per tick; `Platform.ev_time`), and several
 ticks can share one. Timers are rules: store a deadline (a time), and compare it with
 the time of a `clock` tick (`late(id) :- clock(r), time(r, t), waiting(id, s), t >= s + 10000.`).
@@ -2518,6 +2559,11 @@ read, each of which can be asked why in turn. This costs nothing at run time: a 
 function of the state before it and its inputs, so the server keeps only those two
 (shared with the live state) and recomputes the rest with the verified core when asked.
 
+These pages show and change everything the program knows, so only a browser on this machine
+gets them, at a name of this machine (`localhost`, `127.0.0.1`, `[::1]`) or one in
+`OL_HOSTS`. A request a proxy passed on (it has `X-Forwarded-For`, `Forwarded` or `Via`)
+is refused, since the proxy's clients may be anywhere. `/_ol/metrics` has the same rule.
+
 **Go back** sets the live state to the state before any recent tick (stored too, with
 `--db`), and reloads the pages: replay a bug from just before it happened.
 
@@ -2647,6 +2693,27 @@ for name, fields in olport.messages():
         olport.send("counted", note_id, len(text.split()))
 ```
 
+The server never waits for a handler. What a handler has not read yet waits in a queue of
+at most `OL_MAX_PORT_QUEUE` bytes (64 MiB); messages past that are dropped, with a line in
+the log. A handler that fails (it raises, or exits with a code other than 0) is started
+again after a second, then two, up to 60, and given up after `OL_PORT_RESTARTS` failures
+in a row (20; 0 never starts it again; a minute without a failure starts the count over).
+It then gets the messages it had not begun to read, but not the one it failed on, nor any
+it had read before: a message is delivered at most once. A handler that exits with code 0
+has finished. Only messages go to its standard output: a stray `print` ends it, since
+where the next message starts is then unknown (print to standard error).
+
+A handler does not get the server's whole environment, which may hold any credential of
+whoever runs it. It gets the usual variables (`PATH`, `HOME`, the user, the locale, `TMP`,
+certificate files, `PYTHON*`, `NODE_PATH`, proxies without a password, and Windows'
+own), and those the operator names in `OL_PORT_ENV`, separated by commas: `NAME` for every
+handler, `counter:NAME` for the handler of the port `counter` only, `*` or `counter:*`
+for all of them:
+
+```sh
+OL_PORT_ENV=AWS_REGION,media:AWS_SECRET_ACCESS_KEY ol run app.ol
+```
+
 ### Requests to the network: `to net`
 
 A server can call out to a web service. The declaration is the request's contract: where
@@ -2741,7 +2808,12 @@ except the fields from the contract alone:
   running, names other hosts that may be reached over `http://`, separated by commas (a
   private name the platform itself answers, such as `processor.internal`); `1` is any. A secret
   whose value no header can carry (a line end left in the variable) gives status 0 and an
-  error that names the variable, not its value.
+  error that names the variable, not its value. The port gets only the secrets the
+  contracts name, not the rest of the server's environment.
+
+If the port itself ends (killed, say), it is started again like any handler. The requests
+it had taken get their `NAME_reply` with status 0, since it is not known whether they were
+made; those it had not taken are made when it is back.
 
 The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
 string (GET, DELETE), unless the contract says what the body is:
@@ -3003,10 +3075,23 @@ requests:
   outside ol, and its client has no JavaScript of its own.
 - Its pages can only load from, connect to and submit to its own server. Every response
   carries a Content-Security-Policy (`default-src 'self'`, no inline scripts,
-  `form-action 'self'`, and the `sandbox` directive, which stops meta refresh and popups)
+  `form-action 'self'`, and the `sandbox` directive, which stops popups)
   and `X-Content-Type-Options: nosniff`. It also sends
-  `X-DNS-Prefetch-Control: off` and `Referrer-Policy: no-referrer`; a program
+  `X-DNS-Prefetch-Control: off` and `Referrer-Policy: same-origin`; a program
   cannot override these headers. The browser enforces these policies.
+- No policy a browser enforces stops a page from navigating itself with
+  `<meta http-equiv=refresh>`, or a `<link>` from opening a connection to another host
+  (`rel=preconnect`, `rel=dns-prefetch`). So the platform reads the HTML, XML and SVG a
+  program sends and refuses (500, with the reason in the log) a page with an `http-equiv`
+  other than `content-type`, `content-security-policy` or `x-ua-compatible`, a `<link>` that
+  leads anywhere else, a `srcdoc`, or, in XML, an entity declaration or a style sheet
+  instruction. A page is sent as UTF-8 and must be UTF-8. A content type is one
+  `type/subtype` with its parameters, and not `multipart` or `message`.
+- **What stays possible is a link the visitor follows.** A page may have
+  `<a href="https://elsewhere.example/?...">`, and its URL may hold anything the page
+  shows its visitor: when they click it, the browser sends that to the other site. A
+  sandbox keeps a program from sending data by itself, not from asking a person to.
+- Its cookies are for its own host: a `Set-Cookie` with a `Domain` is refused.
 - The only scripts are the platform's own, `ol.js` and `ol-dom.js`. The platform refuses a
   response with a script content type (500), and nosniff keeps a script tag from running
   anything else.
@@ -3585,6 +3670,7 @@ What happens when something goes wrong, and the limits:
 | message codec (`encode`, `decode`) | proved in Rocq (`theories/Protocol.v`); `platform_agrees.ml` also round-trips 20k random messages |
 | JSON reply decoder (`json_get`, and `json_get_at` for fields read by path, scalars and lists of tuples, for `reply json(...)`) | proved in Rocq (`theories/Json.v`: typed, exactly the declared fields or what their paths find, each list the array's elements in order, decodes every canonical encoding; plain paths are the flat decoder); `json_agrees.ml` compares both with Python's `json` on 20k random documents per shape (flat, nested, lists) |
 | `String.length`, `Z.of_nat`, the decoder's digit test as OCaml's own operations | trusted; the digit test is checked on all 256 characters |
+| lengths and positions (`nat`) as machine ints, and the conversions between them and integers (`Pos.to_nat`, `N.of_nat`) as Zarith's | trusted; a number that a program or a client writes is compared as an integer before it becomes a length (proved), and a conversion that does not fit raises instead of wrapping (`runtime/test/long_numbers.ml`) |
 | `ol.js` (the core in the browser) | the same proved code, compiled by js_of_ocaml (trusted, like the OCaml compiler); integers are exact (Zarith on zarith_stubs_js) and cross to JavaScript exactly: a number when safe (below 2^53), a BigInt beyond; an inexact number from JavaScript is refused, not rounded |
 | `/client.olc`, the compiled client the browser runs | written by `ol` after it checked the client; the browser does not check it again, and trusts it as it trusts `ol.js` from the same server |
 | `/client.plan`, the client's plans | the decoded program, `Plan.iplan_of` of it (the strata's reads, heads and indexes) and its well-formedness, computed by `ol` with the proved functions and written next to `client.olc` in a plain binary form (named by the program's hash), so the page loads from it alone and `ol.js` only compiles the rules; when it is missing or cannot be read, `client.olc` is fetched and the plans are built |
@@ -3609,7 +3695,7 @@ What happens when something goes wrong, and the limits:
 | the net port (`runtime/ports/olnet.py`) | trusted, small: builds each request from its contract alone (method, URL, headers, secrets, fixed fields), never follows a redirect, removes secrets from replies |
 | static cost bounds (`ol check --bounds`, the sandbox's refusal of unbounded rules): `Bound.ebound` | proved in Rocq (`theories/Bound.v`, `ebound_sound`), extracted to OCaml. Trusted, small: walking a rule's body to give each variable its bound and adding up the bounds of its expressions, and printing a bound as a polynomial (`runtime/lang/bounds.ml`) |
 | tick bounds (`--sandbox`: `--state-facts`, `--input-facts`, `--value-size`, `--tick-limit`): admission and input/state quota checks | proved for the reference incremental evaluator in Rocq (`theories/CostCheck.v`, `sandbox_tick`, with costs in `theories/Cost*.v`), extracted to OCaml. Sandbox execution uses compiled Wasm with no reference comparison or fallback; W remains an admission policy, not a proved Wasm cost or host-memory bound. The Wasm backend and host glue retain their documented trusted boundaries. Successful compiled-only dispatch refines the existing dispatch (`GirServer.gst_tick_compiled_agrees`) |
-| the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` tests the URL and content-type checks |
+| the sandbox (`--sandbox`): Content-Security-Policy and nosniff headers, no scripts served by the program, no markup that leaves the server without a click (`Markup.check`), redirects only to the server (`local_url`), `ol-dom.js` URLs only to the server | trusted, enforced by the platform and the browser; `runtime/test/egress_checks.ml` and `server_checks.ml` test the URL, markup and content-type checks |
 | scheduling parallel ticks (`step`, `commit_count`; with partitions `tick_local`, `dirty`, `resolve`) | proved in Rocq (`theories/Parallel.v`, `theories/Partition.v`), extracted to OCaml |
 | guessing which views and outputs are partitioned, and which kinds of tick run alone | untrusted; the verified `rule_local` and `tick_local` decide |
 | running ticks on worker domains (`runtime/src/pool_ocaml5.ml`) and committing their results in order (`Server.drain`), several ticks to one storage transaction, their effects held until it is synced (group commit); not storing or syncing a tick whose state the scheduler found unchanged; remembering `tick_local` for each set of input relations (`Partition.tick_local_set`); how many ticks a batch takes | trusted; `runtime/test/par_agrees.ml` checks parallel runs against serial ones, in process and over HTTP and WebSockets, and `runtime/bench/parcheck.ml` does so with random messages for any program |
@@ -3624,8 +3710,8 @@ What happens when something goes wrong, and the limits:
 | incremental ticks (`itick`: state map, derived facts and indexes kept between ticks, the next state as a delta) | proved in Rocq (`theories/IncrProof.v`, `itick_spec` against `tick`), extracted to OCaml |
 | integer grid range joins on the carried relation-id path | proved in Rocq (`GridPlan.grid_rexec_eq`, exact list equality; integrated through `IdMap.plan_out_i_ag`), extracted directly to OCaml without a new trusted realization; see Integer range joins above |
 | incremental ticks (on by default; `OL_INCR=0` or `OL_PLOCAL` turns them off): what they carry from one tick to the next. The server's current state is an `IncrState.ist` (the state, with the plan, the fuel and the `pstate` standing for the state), built only by `ist_new`, `ist_with` and `ist_tick`; every value they build satisfies the invariant (`ist_built_ok`) and from one, `ist_tick` is `tick` on its state (`ist_tick_spec`, `ist_tick_built`) | proved in Rocq (`theories/IncrState.v`), extracted to OCaml; trusted, small: that `Server` builds its `cur` field only with those three functions (it never writes an `ist` record itself), and that `Server.incr_tick` starts a new `ist` when `st.program` or the fuel is not physically the one in `cur` (so the tick is the current program's). `runtime/test/incr_agrees.ml` runs the serial server path with and without it, with rollbacks, restored states and reloads |
-| with `OL_GEN_KIND=w` only (opt-in): the WebAssembly module and mixed primitives (`WasmLib.mixed_lib`), wasmtime 37.0.3, and the host glue (`runtime/wasmrt/girwasm.ml`: a step or dump runs only on the tables of the last load and never after a trap; the reclaim loads the same facts again) | experimental mixed backend: component proofs exist, but unproved primitive fallbacks and host glue remain trusted and tested; `runtime/test/wasm_carried.ml` compares the module's tables with the evaluator fact by fact after every tick, `gen_server.ml` runs servers through it with rollbacks and traps, and `OL_GEN=check` checks every tick of a run |
-| with `OL_GEN_KIND=w OL_WASM_LIB=proved` only (opt-in): the WebAssembly module of the proved profile (`GirWasmEntry.wasm_compile`: `genh_checked`, `compile_carried` at `WasmLib.proved_lib_st`, no fusion or other rewrite) | proved in Rocq (`theories/GirWasmEndToEnd.v`, closed under the global context; `extraction/WasmBackendAssumptions.v` prints the statements in every build): for every program `wasm_compile` accepts, a `load` that returns normally leaves an instance holding the state (`wasm_load_sound`, from instantiation by `wasm_fresh`), and a `step` that returns normally, after the host wrote the inputs' image at or above the carried region's top, leaves an instance holding `tick`'s next state and rows that decode to `tick`'s outputs, added and removed facts (`wasm_step_sound`, `wasm_run_sound`, `wasm_step_gst`). Not proved: anything about a call that traps or does not return; programs the profile refuses (a pure copy rule on a state relation, non-flat output or state columns, built-ins without a proved instance) run on the evaluator. Trusted: the binary encoder (`WasmSubEncode.encode`), wasmtime 37.0.3 agreeing with `WasmSub`'s semantics (`runtime/test/wasmsub_agrees.ml`), the codec's fast realizations (`wasm_codec_agrees.ml`), the `ir_step`/`ir_load`/`ir_dump` hooks that put the module in place of the GIR semantics, and the host glue (`runtime/wasmrt/girwasm.ml`: the image written at or above global 1 and the arena top set past it, a step only on the tables of the last load and never after a trap, the reclaim that dumps and loads the same facts again; the `ctop` export it adds to the module changes no invocation, `GirWasmExport.invoke_add_export`) |
+| with `OL_GEN_KIND=w` only (opt-in): the WebAssembly module and mixed primitives (`WasmLib.mixed_lib`), wasmtime 48.0.12, and the host glue (`runtime/wasmrt/girwasm.ml`: a step or dump runs only on the tables of the last load and never after a trap; the reclaim loads the same facts again) | experimental mixed backend: component proofs exist, but unproved primitive fallbacks and host glue remain trusted and tested; `runtime/test/wasm_carried.ml` compares the module's tables with the evaluator fact by fact after every tick, `gen_server.ml` runs servers through it with rollbacks and traps, and `OL_GEN=check` checks every tick of a run |
+| with `OL_GEN_KIND=w OL_WASM_LIB=proved` only (opt-in): the WebAssembly module of the proved profile (`GirWasmEntry.wasm_compile`: `genh_checked`, `compile_carried` at `WasmLib.proved_lib_st`, no fusion or other rewrite) | proved in Rocq (`theories/GirWasmEndToEnd.v`, closed under the global context; `extraction/WasmBackendAssumptions.v` prints the statements in every build): for every program `wasm_compile` accepts, a `load` that returns normally leaves an instance holding the state (`wasm_load_sound`, from instantiation by `wasm_fresh`), and a `step` that returns normally, after the host wrote the inputs' image at or above the carried region's top, leaves an instance holding `tick`'s next state and rows that decode to `tick`'s outputs, added and removed facts (`wasm_step_sound`, `wasm_run_sound`, `wasm_step_gst`). Not proved: anything about a call that traps or does not return; programs the profile refuses (a pure copy rule on a state relation, non-flat output or state columns, built-ins without a proved instance) run on the evaluator. Trusted: the binary encoder (`WasmSubEncode.encode`), wasmtime 48.0.12 agreeing with `WasmSub`'s semantics (`runtime/test/wasmsub_agrees.ml`), the codec's fast realizations (`wasm_codec_agrees.ml`), the `ir_step`/`ir_load`/`ir_dump` hooks that put the module in place of the GIR semantics, and the host glue (`runtime/wasmrt/girwasm.ml`: the image written at or above global 1 and the arena top set past it, a step only on the tables of the last load and never after a trap, the reclaim that dumps and loads the same facts again; the `ctop` export it adds to the module changes no invocation, `GirWasmExport.invoke_add_export`) |
 | the desktop host (`runtime/desktop`): `ol_desktop.ml` and its natives (terminals, commands, the event queue, the command line, windows, dialogs, notifications, the clipboard) | trusted; each native's contract is below, and `ol-desktop --selftest` checks the terminals, commands, event queue, tickets, environment and command line round trip |
 
 Integers are exact arbitrary-precision integers (Zarith), never machine ints, so arithmetic

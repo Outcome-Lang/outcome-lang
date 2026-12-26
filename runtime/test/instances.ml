@@ -55,6 +55,22 @@ add rows(r) :- request(r, "POST", _).
 observation(r) :- rows(r).
 |} in
   let initialize () = match Girwasm.register_server ~sandbox:true q.prog max_int with Ok () -> () | Error e -> failwith e in
+  (* A hosted request passes the same limits as ol run's, and its form type
+     is read in any case. *)
+  let forms = Elab.compile ~file:"instance-forms.ol" {|
+input request(rid: int, method: str, path: str)
+input form(rid: int, key: str, value: str)
+output observation(id: int)
+observation(r) :- request(r, _, _), form(r, "k", "v").
+|} in
+  let init_forms () = match Girwasm.register_server ~sandbox:true forms.prog max_int with Ok () -> () | Error e -> failwith e in
+  let hosted = I.create ~initialize:init_forms ~identity:{tenant="forms";deployment="forms"} ~limits ~tick_limit:1_000_000_000_000 forms in
+  let post n = EvHttp (Zint.z_of_int 1, Zint.z_of_int 0, "POST", "/", "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+    String.concat "&" (List.init n (fun _ -> "k=v")), [], "") in
+  require (I.refused (post 2000) = None && List.mem_assoc "form" (I.event_inputs hosted (post 2000))) "a hosted form was not read";
+  require (match I.refused (post 2001) with Some (413, _) -> true | _ -> false) "a hosted request past the field limit was not refused";
+  require (I.event_inputs hosted (post 2001) = []) "a hosted request past the field limit gave facts";
+  I.close hosted;
   let limited = I.create ~initialize ~identity:{tenant="quota";deployment="quota"} ~limits ~tick_limit:1_000_000_000_000 q in
   let tick () = let r=I.next_rid limited in I.tick limited ~rid:r (event r 1) in
   require (Result.is_ok (tick ())) "first bounded state insert failed";
@@ -121,7 +137,21 @@ observed(r, n) :- request(r, _, _), counter(n, _).
       ~identity:{tenant="tenant-40";deployment="v2"}
       ~limits ~tick_limit:1_000_000_000_000 p_v2 in
     require (value (run migrated 0) = 9) "Instance.create did not migrate stored state on wake";
-    I.close migrated);
+    I.close migrated;
+    I.close migrated;
+    (* a wake that is refused leaves the database free, in this process and for others *)
+    (match I.create ~initialize:(fun () -> failwith "no module") ~db_path:path
+       ~identity:{tenant="tenant-40";deployment="v2"} ~limits ~tick_limit:1_000_000_000_000 p_v2 with
+     | _ -> failwith "an instance without its module"
+     | exception Failure _ -> ());
+    require (Hashtbl.length Olc.Storage.locks = 0) "a refused or closed instance kept its database locked";
+    if Sys.os_type <> "Win32" then
+      match Unix.fork () with
+      | 0 -> (* only the database: a forked child has no timer for Wasm calls, which refuse to run *)
+          (match Olc.Storage.open_db path p_v2 with
+           | s, _, _, _ -> Olc.Storage.close s; Unix._exit 0
+           | exception _ -> Unix._exit 1)
+      | pid -> require (snd (Unix.waitpid [] pid) = Unix.WEXITED 0) "another process could not open a closed instance's database");
   let path = Filename.temp_file "ol-instance-trap-" ".sqlite" in
   Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
     let initialize () =

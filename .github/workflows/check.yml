@@ -12,21 +12,27 @@ jobs:
   repository:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
       - run: python3 scripts/check-repository.py
+      - name: Actions are pinned to a commit (a tag can be moved to other code)
+        run: |
+          if grep -rnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/workflows | grep -vE '@[0-9a-f]{40} # v[0-9.]+$'; then
+            echo "pin each action above: uses: OWNER/REPO@<full commit SHA> # vX.Y.Z" >&2
+            exit 1
+          fi
       - run: git diff --check
 
   proofs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
-      - uses: ocaml/setup-ocaml@v3
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '4.14.2'
       # rocq-prover is a metapackage. Match the compiler and library used for extraction.
@@ -40,11 +46,11 @@ jobs:
   runtime:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
       - run: |
@@ -70,7 +76,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           mv "${wt_dir}/wasm-tools" "$RUNNER_TEMP/bin/"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: ocaml/setup-ocaml@v3
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson js_of_ocaml-compiler js_of_ocaml zarith_stubs_js
@@ -97,12 +103,12 @@ jobs:
   runtime-macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: brew install gmp sqlite pkg-config openssl@3
       - name: Install pinned Wasmtime C API (macOS arm64)
         run: |
           wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
-          wt_sha="e4fc9dae876f6824d82d6466b2deba5ca5c258ad5e362a6a2398afa1cf6b1ebc"
+          wt_sha="68d78134443917d4b57c32c5c899f48a78d0c0916c82f12e448ee52ada45876d"
           release="wasmtime-v${wt_ver}-aarch64-macos-c-api"
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
@@ -110,7 +116,7 @@ jobs:
           tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
           echo "$wt_ver" > "$release/VERSION"
           echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
-      - uses: ocaml/setup-ocaml@v3
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson
@@ -131,8 +137,8 @@ jobs:
   runtime-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ocaml/setup-ocaml@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '5.3'
       - name: Install pinned Wasmtime C API (Windows x64)
@@ -164,8 +170,8 @@ jobs:
       run:
         working-directory: editors/vscode
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm

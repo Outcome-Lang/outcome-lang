@@ -870,7 +870,7 @@ Qed.
 
 Lemma parse_int_bound : forall s, (Z.abs (parse_int s) < 10 ^ Z.of_nat (String.length s))%Z.
 Proof.
-  intro s. unfold parse_int. rewrite <- length_list_ascii.
+  intro s. rewrite parse_int_eq. unfold parse_int_ref. rewrite <- length_list_ascii.
   destruct (list_ascii_of_string s) as [|c l].
   - simpl. lia.
   - destruct (Ascii.eqb c "-"%char).
@@ -1327,18 +1327,71 @@ Proof.
   destruct (bzero b); [exact Ha | apply sfresh_join; assumption].
 Qed.
 
+(** An integer constant as a bound. A [nat] is a machine integer in the
+    extracted code (31 bits on the smallest platform), so only a number
+    below [big_base] is ever turned into one: a larger magnitude is written
+    in base [big_base], and [None] (never reached: [big_fuel]) for one of
+    more than [2 ^ 64] digits. *)
+Definition big_base : Z := 536870912. (* 2^29 *)
+Definition big_unit : nat := Z.to_nat big_base.
+
+Definition zbound (z : Z) : option bexp :=
+  if Z.ltb z big_base then Some (BC (Z.to_nat z))
+  else match big_digits big_fuel big_base z with
+       | Some (d :: ds) =>
+           Some (fold_left (fun hi x => BAdd (BC (Z.to_nat x)) (BMul (BC big_unit) hi)) ds (BC (Z.to_nat d)))
+       | _ => None
+       end.
+
+Lemma zbound_eval : forall z b sg, (0 <= z)%Z -> zbound z = Some b -> Z.of_nat (beval sg b) = z.
+Proof.
+  intros z b sg Hz H. unfold zbound in H. destruct (Z.ltb z big_base) eqn:E.
+  - injection H as <-. cbn [beval]. apply Z2Nat.id, Hz.
+  - apply Z.ltb_ge in E. assert (B : (1 < big_base)%Z) by reflexivity.
+    destruct (big_digits big_fuel big_base z) as [[|d ds]|] eqn:D; try discriminate. injection H as <-.
+    destruct (big_digits_ok big_fuel big_base z (d :: ds) B ltac:(lia) D) as [F [V _]].
+    assert (U : Z.of_nat big_unit = big_base) by (apply Z2Nat.id; lia).
+    assert (G : forall l hi, Forall (fun x => 0 <= x < big_base)%Z l ->
+      Z.of_nat (beval sg (fold_left (fun hi x => BAdd (BC (Z.to_nat x)) (BMul (BC big_unit) hi)) l hi)) =
+      (big_value_ref big_base (rev l) + big_base ^ Z.of_nat (List.length l) * Z.of_nat (beval sg hi))%Z).
+    { clear - B U. induction l as [|x l IH]; intros hi Fl; [cbn [fold_left rev big_value_ref List.length Z.of_nat Z.pow]; lia |].
+      inversion Fl as [|x' l' Hx Hl]; subst. cbn [fold_left rev List.length]. rewrite IH by exact Hl.
+      rewrite big_value_app, length_rev, Nat2Z.inj_succ, Z.pow_succ_r by lia.
+      cbn [beval big_value_ref]. rewrite Nat2Z.inj_add, Nat2Z.inj_mul, U, Z2Nat.id by lia. ring. }
+    inversion F as [|x l Hd Hds]; subst x l. rewrite (G ds (BC (Z.to_nat d)) Hds). cbn [beval]. rewrite Z2Nat.id by lia.
+    rewrite <- V. cbn [rev]. rewrite big_value_app, length_rev. cbn [big_value_ref]. ring.
+Qed.
+
+Lemma zbound_fresh : forall z b n, zbound z = Some b -> bfresh n b = true.
+Proof.
+  intros z b n H. unfold zbound in H. destruct (Z.ltb z big_base); [injection H as <-; reflexivity |].
+  destruct (big_digits big_fuel big_base z) as [[|d ds]|]; try discriminate. injection H as <-.
+  assert (G : forall l hi, bfresh n hi = true ->
+    bfresh n (fold_left (fun hi x => BAdd (BC (Z.to_nat x)) (BMul (BC big_unit) hi)) l hi) = true).
+  { induction l as [|x l IH]; intros hi Hh; [exact Hh |]. cbn [fold_left]. apply IH. cbn [bfresh]. rewrite Hh. reflexivity. }
+  apply G. reflexivity.
+Qed.
+
 Fixpoint shape_of (v : value) : shape :=
   match v with
   | VPair a c => SP (shape_of a) (shape_of c)
-  | VInt z => SN (BC (Z.to_nat (Z.abs z)))
+  | VInt z => match zbound (Z.abs z) with Some b => SN b | None => SL (BC (vsize v)) end
   | _ => SL (BC (vsize v))
   end.
 
 Lemma fits_shape_of : forall v sg, fits sg v (shape_of v).
-Proof. induction v; intros sg; simpl; auto. rewrite Z2Nat.id by apply Z.abs_nonneg. lia. Qed.
+Proof.
+  induction v; intros sg; cbn [shape_of]; try (cbn [fits beval]; auto; fail).
+  destruct (zbound (Z.abs z)) as [b|] eqn:E; [| cbn [fits beval]; auto].
+  cbn [fits]. rewrite (zbound_eval _ _ sg (Z.abs_nonneg z) E). lia.
+Qed.
 
 Lemma sfresh_shape_of : forall v n, sfresh n (shape_of v) = true.
-Proof. induction v; intros n; simpl; auto. rewrite IHv1, IHv2. reflexivity. Qed.
+Proof.
+  induction v; intros n; cbn [shape_of]; try reflexivity.
+  - destruct (zbound (Z.abs z)) as [b|] eqn:E; [exact (zbound_fresh _ _ n E) | reflexivity].
+  - cbn [sfresh]. rewrite IHv1, IHv2. reflexivity.
+Qed.
 
 Definition sfst (s : shape) : shape := match s with SP a _ => a | SL b => SL b | _ => SL (BC 0) end.
 Definition ssnd (s : shape) : shape := match s with SP _ c => c | SL b => SL b | _ => SL (BC 0) end.

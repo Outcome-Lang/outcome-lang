@@ -1,15 +1,15 @@
 (executables
  (names native olbench olprof exprprof suite reachprof reachcachebench reportprof postprof ixprof statemem keyprof incrprobe incrcheck ceiling reprprof cgproto)
- (modules :standard \ parload parcpu parcheck wasmbench appbench appincrprof durable_stock secondarymem wasmcover)
+ (modules :standard \ parload parcpu parcheck fzprof reusebench wasmbench appbench appincrprof durable_stock secondarymem wasmcover)
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix gir_hook girwasm digestif.c))
+ (libraries bench_clock ollang olc unix gir_hook girwasm digestif.c))
 
 ; Retained-state application comparisons; independent of the frozen suite.
 (executable
  (name appbench)
  (modules appbench appincrprof)
  (ocamlopt_flags (:standard -O3))
- (libraries ollang olc unix gir_hook girwasm wasmrt))
+ (libraries bench_clock ollang olc unix gir_hook girwasm wasmrt))
 
 (executable
  (name durable_stock)
@@ -46,3 +46,17 @@
  (modules secondarymem)
  (ocamlopt_flags (:standard -O3))
  (libraries oc_core zarith unix))
+
+; Friendzi through the server path (bench/README.md, "A large program")
+(executable
+ (name fzprof)
+ (modules fzprof)
+ (ocamlopt_flags (:standard -O3))
+ (libraries bench_clock ollang olc unix gir_hook girwasm))
+
+; the same page asked again, with and without kept outputs (OL_REUSE)
+(executable
+ (name reusebench)
+ (modules reusebench)
+ (ocamlopt_flags (:standard -O3))
+ (libraries bench_clock ollang olc unix))

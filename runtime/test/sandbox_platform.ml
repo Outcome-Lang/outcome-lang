@@ -39,7 +39,7 @@ let () =
   let response = Buffer.contents response in
   List.iter (fun h -> if not (contains response h) then failwith ("missing header: " ^ h))
     [ "X-DNS-Prefetch-Control: off\r\n"; "Content-Security-Policy:";
-      "Referrer-Policy: no-referrer\r\n"; "X-Content-Type-Options: nosniff\r\n" ];
+      "Referrer-Policy: same-origin\r\n"; "X-Content-Type-Options: nosniff\r\n" ];
   Elab.sandbox := true;
   if Result.is_ok (Server.program_header "X-DNS-Prefetch-Control" "on") then failwith "program overrides DNS policy";
   Elab.sandbox := false;

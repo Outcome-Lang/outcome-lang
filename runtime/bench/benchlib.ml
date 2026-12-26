@@ -9,7 +9,7 @@ let fnv (s : string) =
     s;
   !h
 
-let now () = Unix.gettimeofday ()
+let now = Bench_clock.now
 
 (* Median and min time per operation, over 11 samples of an adaptive batch
    (3 samples when one operation takes over half a second). *)

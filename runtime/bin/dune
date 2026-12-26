@@ -1,7 +1,7 @@
 (executable
  (name ol)
  (modules ol gents genwasm certify admitted instance_host)
- (libraries ollang olc olcodec unix wasmrt girwasm olcert digestif.c))
+ (libraries ollang olc olcodec unix wasmrt girwasm olcert ol_deadline digestif.c))
 
 (install
  (section bin)

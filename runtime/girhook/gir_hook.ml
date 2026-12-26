@@ -71,7 +71,11 @@ let with_context c f =
 (* a later registration for the same entry point and program wins (the
    Wasm backend registers after a linked module); the cache is cleared *)
 let register (k : kind) (ir : Obj.t) (f : Obj.t -> Obj.t) =
-  table := ((k, ir), f) :: !table;
+  (* the binding it replaces is dropped, not shadowed: what it held (a Wasm
+     instance and its memory) becomes unreachable and is collected, so
+     registering the same program again and again does not pile up stores *)
+  let key = (k, ir) in
+  table := (key, f) :: List.filter (fun (key', _) -> key' <> key) !table;
   Array.fill last 0 4 None
 
 let find (k : kind) (p : Obj.t) : (Obj.t -> Obj.t) option =

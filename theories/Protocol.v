@@ -91,7 +91,25 @@ Fixpoint take_digits (l : list ascii) : list nat * list ascii :=
   | [] => ([], [])
   end.
 
-Definition big_val (bs : list nat) : Z := fold_left (fun a d => (10 * a + Z.of_nat d)%Z) bs 0%Z.
+Definition big_val_ref (bs : list nat) : Z := fold_left (fun a d => (10 * a + Z.of_nat d)%Z) bs 0%Z.
+
+(** The same, in less than quadratic time for many digits ([Expr.big_value]). *)
+Definition big_val (bs : list nat) : Z :=
+  match skipn short_digits bs with
+  | [] => big_val_ref bs
+  | _ => big_value big_fuel z_ten (fold_left (fun acc d => Z.of_nat d :: acc) bs [])
+  end.
+
+Lemma big_val_eq : forall bs, big_val bs = big_val_ref bs.
+Proof.
+  intros bs. unfold big_val. destruct (skipn short_digits bs) as [|d0 r0]; [reflexivity |].
+  rewrite big_value_eq. unfold z_ten.
+  assert (G : forall l acc, big_value_ref 10 (fold_left (fun acc d => Z.of_nat d :: acc) l acc) =
+                            fold_left (fun a d => (10 * a + Z.of_nat d)%Z) l (big_value_ref 10 acc)).
+  { induction l as [|d l IH]; intros acc; [reflexivity |]. cbn [fold_left]. rewrite IH. f_equal.
+    cbn [big_value_ref]. ring. }
+  exact (G bs []).
+Qed.
 
 (** "0", or digits that do not start with 0. *)
 Definition canon_bs (bs : list nat) : bool :=
@@ -117,6 +135,35 @@ Definition dec_int (l : list ascii) : option (Z * list ascii) :=
   | [] => None
   end.
 
+(** A string's length, up to its colon, and what follows it: only when that
+    has as many characters. A client writes the length, so it stays an
+    integer until it is known to be small: a [nat] is a machine integer in
+    the extracted code, and a number of more digits than the characters that
+    follow is refused before it is even computed. [dec_len_eq]: this is
+    [dec_len_ref]. *)
+Definition dec_len (l : list ascii) : option (nat * list ascii) :=
+  let (bs, after) := take_digits l in
+  match after with
+  | c :: rest =>
+      if (ceq c ":"%char && canon_bs bs)%bool then
+        let m := length rest in
+        if Nat.leb (length bs) (S m) then
+          let n := big_val bs in
+          if Z.leb n (Z.of_nat m) then Some (Z.to_nat n, rest) else None
+        else None
+      else None
+  | [] => None
+  end.
+
+Definition dec_len_ref (l : list ascii) : option (nat * list ascii) :=
+  match dec_nat l with
+  | Some (n, c :: rest) =>
+      if ceq c ":"%char then
+        if Nat.leb (Z.to_nat n) (length rest) then Some (Z.to_nat n, rest) else None
+      else None
+  | _ => None
+  end.
+
 Definition dec_val (t : ty) (l : list ascii) : option (value * list ascii) :=
   match t with
   | TInt => match dec_int l with Some (z, rest) => Some (VInt z, rest) | None => None end
@@ -129,14 +176,9 @@ Definition dec_val (t : ty) (l : list ascii) : option (value * list ascii) :=
       | [] => None
       end
   | TStr =>
-      match dec_nat l with
-      | Some (n, c :: rest) =>
-          if ceq c ":"%char then
-            let k := Z.to_nat n in
-            if Nat.leb k (length rest) then Some (VStr (string_of_list_ascii (firstn k rest)), skipn k rest)
-            else None
-          else None
-      | _ => None
+      match dec_len l with
+      | Some (k, rest) => Some (VStr (string_of_list_ascii (firstn k rest)), skipn k rest)
+      | None => None
       end
   | _ => None
   end.
@@ -238,7 +280,7 @@ Qed.
 
 Lemma big_val_rev : forall ds, big_val (rev ds) = lval (map Z.of_nat ds).
 Proof.
-  unfold big_val. intros ds. induction ds as [|d ds IH]; [reflexivity |].
+  intros ds. rewrite big_val_eq. unfold big_val_ref. induction ds as [|d ds IH]; [reflexivity |].
   cbn [rev map lval]. rewrite fold_left_app. cbn [fold_left]. rewrite IH. lia.
 Qed.
 
@@ -333,7 +375,7 @@ Proof.
   destruct (take_digits_spec l bs rest' Ht) as [-> [Hf Hs]].
   destruct bs as [|b bs]; try discriminate.
   destruct b as [|b].
-  - destruct bs; try discriminate. unfold big_val. simpl. split; [lia | reflexivity].
+  - destruct bs; try discriminate. rewrite big_val_eq. unfold big_val_ref. simpl. split; [lia | reflexivity].
   - assert (C : canon_d (map Z.of_nat (rev (S b :: bs)))) by (apply canon_of_bs; auto; discriminate).
     pose proof (lval_pos _ C) as Hpos.
     assert (Hbv : big_val (S b :: bs) = lval (map Z.of_nat (rev (S b :: bs))))
@@ -361,6 +403,34 @@ Proof.
   - apply dec_nat_canon in H as [_ H]. exact H.
 Qed.
 
+(** A canonical number has no more digits than its value, zero one more. *)
+Lemma canon_len : forall bs, canon_bs bs = true -> Forall (fun d => d < 10) bs ->
+  (Z.of_nat (length bs) <= big_val bs + 1)%Z.
+Proof.
+  intros bs Hc Hf. destruct bs as [|b bs]; [discriminate |]. destruct b as [|b].
+  - destruct bs; [| discriminate]. rewrite big_val_eq. cbn. lia.
+  - assert (C : canon_d (map Z.of_nat (rev (S b :: bs)))) by (apply canon_of_bs; auto; discriminate).
+    assert (G : forall l, canon_d l -> (Z.of_nat (length l) <= lval l)%Z).
+    { intros l H. induction H as [d Hd | d r Hd Hr IH]; [cbn; lia |].
+      pose proof (lval_pos r Hr). cbn [length lval]. lia. }
+    specialize (G _ C). rewrite length_map, length_rev in G.
+    rewrite <- big_val_rev, rev_involutive in G. lia.
+Qed.
+
+Theorem dec_len_eq : forall l, dec_len l = dec_len_ref l.
+Proof.
+  intros l. unfold dec_len, dec_len_ref, dec_nat.
+  destruct (take_digits l) as [bs rest] eqn:Ht. destruct (take_digits_spec l bs rest Ht) as [_ [Hf _]].
+  destruct (canon_bs bs) eqn:Hc.
+  - destruct rest as [|c r]; [reflexivity |]. rewrite andb_true_r. destruct (ceq c ":"); [| reflexivity]. cbv zeta.
+    pose proof (canon_len bs Hc Hf) as Hl.
+    destruct (Nat.leb_spec (length bs) (S (length r))) as [H1 | H1];
+      destruct (Nat.leb_spec (Z.to_nat (big_val bs)) (length r)) as [H2 | H2]; try reflexivity;
+      try (destruct (Z.leb_spec (big_val bs) (Z.of_nat (length r))) as [H3 | H3]; [| reflexivity]); try reflexivity; try lia.
+    destruct (Z.leb_spec (big_val bs) (Z.of_nat (length r))) as [H3 | H3]; [reflexivity | lia].
+  - destruct rest as [|c r]; [reflexivity |]. rewrite andb_false_r. reflexivity.
+Qed.
+
 (** ** One field *)
 
 Definition fstop (l : list ascii) : Prop :=
@@ -380,7 +450,7 @@ Proof.
   - destruct (canon_int v Hv) as [z ->]. simpl. rewrite show_int_chars, dec_int_chars.
     + reflexivity.
     + apply fstop_stops, Hs.
-  - destruct (canon_str v Hv) as [s ->]. simpl.
+  - destruct (canon_str v Hv) as [s ->]. cbn [dec_val]. rewrite dec_len_eq. unfold dec_len_ref. simpl.
     rewrite !L_app, show_int_chars. rewrite <- app_assoc.
     destruct (String.length s) as [|n] eqn:Hl; simpl.
     + destruct s; try discriminate. simpl. reflexivity.
@@ -402,7 +472,7 @@ Proof.
     + apply ceq_eq in Ef. subst. injection H as <- <-. reflexivity.
   - destruct (dec_int l) as [[z r]|] eqn:E; try discriminate. injection H as <- <-.
     simpl. rewrite show_int_chars. apply dec_int_canon. exact E.
-  - destruct (dec_nat l) as [[n [|c r]]|] eqn:E; try discriminate.
+  - rewrite dec_len_eq in H. unfold dec_len_ref in H. destruct (dec_nat l) as [[n [|c r]]|] eqn:E; try discriminate.
     destruct (ceq c ":") eqn:Ec; try discriminate. apply ceq_eq in Ec. subst c.
     destruct (Nat.leb (Z.to_nat n) (length r)) eqn:Hle; try discriminate.
     injection H as <- <-. apply Nat.leb_le in Hle.
@@ -422,9 +492,7 @@ Proof.
   - destruct l as [|c r]; try discriminate.
     destruct (ceq c "t"); [| destruct (ceq c "f"); try discriminate]; injection H as <- <-; reflexivity.
   - destruct (dec_int l) as [[z r]|]; try discriminate. injection H as <- <-. reflexivity.
-  - destruct (dec_nat l) as [[n [|c r]]|]; try discriminate.
-    destruct (ceq c ":"); try discriminate.
-    destruct (Nat.leb (Z.to_nat n) (length r)); try discriminate. injection H as <- <-. reflexivity.
+  - destruct (dec_len l) as [[k r]|]; try discriminate. injection H as <- <-. reflexivity.
 Qed.
 
 (** ** Whole messages *)

@@ -105,11 +105,16 @@ let check_insrows () =
         incr checks;
         if result <> Some 8 then failwith "insertion trapped or changed handle";
         let grew = overflow && added <> [] in
+        (* in place, only the rows from the first new one's place on are
+           written, and the low-water word says so; no new row, no write *)
+        let place = match added with
+          | [] -> List.length old
+          | (i, _) :: _ -> List.length (List.filter (fun (j, _) -> j < i) old) in
         let h = Option.get (Wasmrt.read inst 8 16) in
         let ptr = rd32 h 0 in
         if (if grew then ptr < hp0 else ptr <> 16384) || rd32 h 4 <> n ||
            rd32 h 8 <> (if grew then 2 * n else cap) ||
-           rd32 h 12 <> (if grew then List.length old else 0) then
+           rd32 h 12 <> (if grew then List.length old else place) then
           failwith "insertion header mismatch";
         let merged = String.concat "" (List.map row_bytes all) in
         if Wasmrt.read inst ptr (16 * n) <> Some merged then failwith "insertion rows or string origins differ";
@@ -117,7 +122,7 @@ let check_insrows () =
           failwith "growth modified old buffer";
         let after = Option.get (Wasmrt.read inst 0 hp0) in
         for i = 0 to hp0 - 1 do
-          if not ((8 <= i && i < 24) || (not grew && 16384 <= i && i < 16384 + 16 * cap)) &&
+          if not ((8 <= i && i < 24) || (not grew && added <> [] && 16384 + 16 * place <= i && i < 16384 + 16 * cap)) &&
              before.[i] <> after.[i] then failwith "insertion escaped owned write regions"
         done) [ false; true ]) [ false; true ]
   done;

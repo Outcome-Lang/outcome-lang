@@ -75,20 +75,29 @@ let max_payload = 1 lsl 20
 
 exception Protocol of string
 
-(* The first complete frame in [buf] and the number of bytes it used, or None
-   if more bytes are needed. Client frames must be masked. *)
-let parse (buf : string) : (frame * int) option =
-  let n = String.length buf in
-  if n < 2 then None
+(* The frame of [buf] from [off] on, and the number of bytes it used, or how
+   many it takes at least if they have not all come. Client frames must be
+   masked. What RFC 6455 has a server fail the connection for is refused
+   here: reserved bits (no extension is negotiated), opcodes it does not
+   define, and a control frame that is fragmented or longer than 125 bytes
+   (so a ping cannot make the server echo a megabyte). *)
+let parse_at (buf : string) (off : int) : [ `Frame of frame * int | `Need of int ] =
+  let n = String.length buf - off in
+  if n < 2 then `Need 2
   else
-    let b0 = Char.code buf.[0] and b1 = Char.code buf.[1] in
+    let at i = Char.code buf.[off + i] in
+    let b0 = at 0 and b1 = at 1 in
     if b1 land 0x80 = 0 then raise (Protocol "unmasked client frame");
+    if b0 land 0x70 <> 0 then raise (Protocol "reserved bits");
+    let opcode = b0 land 0x0F and fin = b0 land 0x80 <> 0 in
+    if not (opcode <= 2 || (opcode >= 8 && opcode <= 10)) then raise (Protocol "unknown opcode");
     let len7 = b1 land 0x7F in
+    if opcode >= 8 && (len7 > 125 || not fin) then raise (Protocol "control frame too large or fragmented");
     let hdr, len =
       if len7 < 126 then (2, Some len7)
       else if len7 = 126 then
         (4, if n >= 4 then
-              let l = (Char.code buf.[2] lsl 8) lor Char.code buf.[3] in
+              let l = (at 2 lsl 8) lor at 3 in
               if l < 126 then raise (Protocol "non-minimal 16-bit frame length") else Some l
             else None)
       else
@@ -96,26 +105,21 @@ let parse (buf : string) : (frame * int) option =
           if n >= 10 then begin
             (* RFC 6455 §5.2: MSB must be 0; also avoid 63-bit OCaml int truncation
                by rejecting any non-zero high 32 bits (max_payload is 1 MiB). *)
-            if Char.code buf.[2] <> 0 || Char.code buf.[3] <> 0 || Char.code buf.[4] <> 0 || Char.code buf.[5] <> 0 then
-              raise (Protocol "frame too large");
-            let v =
-              (Char.code buf.[6] lsl 24)
-              lor (Char.code buf.[7] lsl 16)
-              lor (Char.code buf.[8] lsl 8)
-              lor Char.code buf.[9]
-            in
+            if at 2 <> 0 || at 3 <> 0 || at 4 <> 0 || at 5 <> 0 then raise (Protocol "frame too large");
+            let v = (at 6 lsl 24) lor (at 7 lsl 16) lor (at 8 lsl 8) lor at 9 in
             if v < 65536 then raise (Protocol "non-minimal 64-bit frame length");
             Some v
           end
           else None )
     in
     match len with
-    | None -> None
+    | None -> `Need hdr
     | Some len ->
         if len > max_payload || len < 0 then raise (Protocol "frame too large");
         let total = hdr + 4 + len in
-        if n < total then None
+        if n < total then `Need total
         else
+          let hdr = off + hdr in
           let m0 = Char.code (String.unsafe_get buf hdr)
           and m1 = Char.code (String.unsafe_get buf (hdr + 1))
           and m2 = Char.code (String.unsafe_get buf (hdr + 2))
@@ -137,7 +141,11 @@ let parse (buf : string) : (frame * int) option =
             Bytes.unsafe_set out j (Char.unsafe_chr (Char.code (String.unsafe_get buf (base + j)) lxor m));
             incr i
           done;
-          Some ({ fin = b0 land 0x80 <> 0; opcode = b0 land 0x0F; payload = Bytes.unsafe_to_string out }, total)
+          `Frame ({ fin; opcode; payload = Bytes.unsafe_to_string out }, total)
+
+(* the first complete frame of [buf], if there is one *)
+let parse (buf : string) : (frame * int) option =
+  match parse_at buf 0 with `Frame (f, used) -> Some (f, used) | `Need _ -> None
 
 let encode ?(opcode = 1) (payload : string) : string =
   let len = String.length payload in

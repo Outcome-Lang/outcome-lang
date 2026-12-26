@@ -27,7 +27,7 @@ benchq headless 2 cores, medians of 11 samples, two runs agreeing within 10%:
 ## From OCaml (runtime/wasmrt), as the server will call it
 
 The same modules through `runtime/wasmrt` (OCaml bindings to wasmtime's C API,
-the same wasmtime 37.0.3, Cranelift speed) by `runtime/bench/wasmbench.ml`:
+the same wasmtime, Cranelift speed; 37.0.3 when these were measured, 48.0.12 now) by `runtime/bench/wasmbench.ml`:
 outputs checked against the Rust suite's FNV hashes, ticks timed with the
 same method (adaptive batch, median of 11, median of 3 runs), plus a *bare
 call* (`tick_len`, which only reads a global): the host-to-Wasm call cost,
