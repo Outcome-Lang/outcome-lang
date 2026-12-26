@@ -519,7 +519,7 @@ class Resolver {
 export function modulePath(file: string, dir: string, root?: string): string | undefined {
   if (!file.startsWith("std/")) {
     const p = path.resolve(dir, file);
-    return existsSync(p) ? p : undefined;
+    return !elsewhere(p, dir) && existsSync(p) ? p : undefined;
   }
   if (root && existsSync(path.join(root, file))) return path.join(root, file);
   // OL_STD, as the compiler reads it
@@ -532,6 +532,16 @@ export function modulePath(file: string, dir: string, root?: string): string | u
   // the std/ the extension was built with (dist/std, beside the server)
   const bundled = path.join(__dirname, "std", file.slice(4));
   return existsSync(bundled) ? bundled : undefined;
+}
+
+/**
+ * Whether [p] is on another machine than [dir]: a Windows path \\HOST\SHARE\...
+ * Only to look for such a file connects to HOST, and signs in there, and this
+ * looks as soon as a program is opened.
+ */
+export function elsewhere(p: string, dir: string, paths: Pick<typeof path, "parse" | "resolve"> = path): boolean {
+  const root = (f: string) => paths.parse(paths.resolve(f)).root.toLowerCase();
+  return root(p).startsWith("\\\\") && root(p) !== root(dir);
 }
 
 /** The modules [decls] use, parsed (each file once). */

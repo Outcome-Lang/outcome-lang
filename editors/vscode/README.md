@@ -89,20 +89,28 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
 
 - **Commands**: *outcome-lang: Check with the verified compiler* (also from the status bar) and
   *outcome-lang: Run as a web server* (`ol run FILE --port N --db FILE.sqlite`, or `bash ol.sh`
-  fallback if `ol` is not on `PATH`).
+  fallback if `ol` is not on `PATH`), which serves this machine only (`127.0.0.1`).
 
 ## The compiler
 
 By default the extension looks for a native `ol` binary on `PATH` (or in `OL_BIN`) and runs
 `ol check` directly — working natively on Linux, macOS, and Windows without Docker. If `ol` is
 not on `PATH`, it falls back to running the checkout's built binary (`runtime/_build/default/bin/ol.exe`)
-inside the Docker image named in `ol.sh`. Settings:
+inside the Docker image named in `ol.sh`.
+
+In a folder you have not told VS Code to trust, neither the compiler nor *Run as a web server*
+starts, since the compiler may be one that the folder brings; the built-in checks, highlighting
+and navigation work. Settings:
 
 | setting | default | |
 |---|---|---|
 | `outcomeLang.compiler.trigger` | `onSave` | `onType` also checks shortly after each edit; `off` never runs it |
 | `outcomeLang.compiler.command` | `[]` | your own command: program on stdin, `${root}` is the checkout |
 | `outcomeLang.compiler.root` | `""` | the checkout, if it is not above the file |
+
+`command` and `root` decide what is run on your machine, so they are read from your user settings
+only, not from a workspace's. A `command` that is not a path is looked for on `PATH` (on Windows,
+an `.exe`), never in the workspace.
 
 ## Standalone LSP (Neovim, Helix, Zed, Emacs)
 

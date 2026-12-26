@@ -28,13 +28,15 @@ export type CompilerResult =
   | { kind: "unavailable"; message: string };
 
 const DOCKER_IMAGE = "ol-dev:par";
+/** An image's name, which docker cannot take for an option. */
+const imageName = (s: string) => (/^[A-Za-z0-9][\w./:@-]*$/.test(s) ? s : DOCKER_IMAGE);
 
 /** The image the checkout's ol.sh runs in (ol-dev:1, or ol-dev:par for parallel ticks). */
 export function imageOf(root: string): string {
   try {
     const src = readFileSync(path.join(root, "ol.sh"), "utf8");
     const assign = /^\s*image=["']?\$\{OL_IMAGE:-([^}"']+)\}["']?/m.exec(src);
-    if (assign?.[1]) return assign[1].trim();
+    if (assign?.[1]) return imageName(assign[1].trim());
     const fallback = /(?:^|\s)(ol-dev:[\w.-]+)/m.exec(src.replace(/^#.*$/gm, ""));
     return fallback?.[1] ?? DOCKER_IMAGE;
   } catch {
@@ -42,19 +44,26 @@ export function imageOf(root: string): string {
   }
 }
 
+/**
+ * The program [name] on PATH, as an absolute path. Given only the name,
+ * Windows would look in the working directory first: the workspace's, where
+ * anything may lie. (On Windows only an .exe: a .cmd is run by a shell.)
+ */
+export function onPath(name: string): string | undefined {
+  const file = process.platform === "win32" && !/\.exe$/i.test(name) ? name + ".exe" : name;
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const full = path.join(dir, file);
+    if (existsSync(full)) return full;
+  }
+  return undefined;
+}
+
 /** Find a native `ol` binary (OL_BIN env var or on PATH, preferred over Docker). */
 export function findNativeOl(): string | undefined {
   const explicit = process.env.OL_BIN;
-  if (explicit && existsSync(explicit)) return explicit;
-  const names = process.platform === "win32" ? ["ol.exe", "ol.cmd", "ol.bat"] : ["ol"];
-  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  for (const dir of dirs) {
-    for (const name of names) {
-      const full = path.join(dir, name);
-      if (existsSync(full)) return full;
-    }
-  }
-  return undefined;
+  if (explicit && existsSync(explicit)) return path.resolve(explicit);
+  return onPath("ol");
 }
 
 const BINARY = "runtime/_build/default/bin/ol.exe";
@@ -101,10 +110,12 @@ export function defaultCommand(root: string, file?: string): { cmd: string[]; ch
     rm -f "$w/$2"
     cat > "$w/$2"
     exec /work/${BINARY} check "$w/$2"`;
+  // (--mount reads its value as CSV: a folder's name may have a comma)
+  const source = `source=${root}`;
   return {
     cmd: [
       "docker", "run", "--rm", "-i",
-      "--mount", `type=bind,source=${root},target=/work,readonly`,
+      "--mount", `type=bind,${/[",]/.test(source) ? `"${source.replace(/"/g, '""')}"` : source},target=/work,readonly`,
       "-w", "/work", imageOf(root),
       "bash", "-c", script, "ol-check", dir, base,
     ],
@@ -118,6 +129,8 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
   let checked: string | undefined;
   let tempFile: string | undefined;
   let useStdin = true;
+  // the unsaved text is a new file, and the user's alone
+  const fresh = { encoding: "utf8", flag: "wx", mode: 0o600 } as const;
   if (cmd.length === 0) {
     const native = findNativeOl();
     if (native) {
@@ -131,10 +144,10 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
         const base = `.ol-lsp-check-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.ol`;
         tempFile = path.join(dir, base);
         try {
-          writeFileSync(tempFile, text, "utf8");
+          writeFileSync(tempFile, text, fresh);
         } catch {
           tempFile = path.join(os.tmpdir(), base);
-          writeFileSync(tempFile, text, "utf8");
+          writeFileSync(tempFile, text, fresh);
         }
         checked = tempFile;
         cmd = [native, "check", tempFile];
@@ -155,6 +168,8 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
   } else if (root) {
     cmd = cmd.map((a) => a.split("${root}").join(root));
   }
+  const program = /[\\/]/.test(cmd[0]) ? cmd[0] : onPath(cmd[0]);
+  if (!program) return Promise.resolve({ kind: "unavailable", message: `could not start ${cmd[0]}: it is not on PATH` });
   return new Promise((resolve) => {
     let out = "";
     let err = "";
@@ -173,7 +188,7 @@ export function runCompiler(text: string, file: string | undefined, s: CompilerS
         resolve(r);
       }
     };
-    const child = spawn(cmd[0], cmd.slice(1), { cwd: root ?? (file ? path.dirname(file) : undefined), windowsHide: true });
+    const child = spawn(program, cmd.slice(1), { cwd: root ?? (file ? path.dirname(file) : undefined), windowsHide: true });
     const timer = setTimeout(() => {
       child.kill();
       finish({ kind: "unavailable", message: `the compiler took longer than ${s.timeoutMs} ms` });
