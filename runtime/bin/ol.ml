@@ -527,6 +527,8 @@ Run options:
   --worker-key FILE       Shared secret file for remote workers
   --secret NAME=HOST      Grant secret NAME exclusively to outbound host HOST
   --allow-cross-origin-post  Accept form posts from other sites' pages
+  --hosts LIST            Host names the server goes by; any other gets a 421
+  --accept-db-loss        Start on a damaged --db without what cannot be read
   --admitted DIR          Boot from pre-admitted bundle produced by --emit-admitted
   --cert ARTIFACT.wasm    Load and verify a certified carried-state Wasm artifact (.wasm + .olcert)
 
@@ -672,6 +674,15 @@ let () =
   (* --allow-cross-origin-post: the server takes posts other sites' pages send
      (Server reads the variable, which a deployment can set instead) *)
   if Array.exists (( = ) "--allow-cross-origin-post") Sys.argv then Unix.putenv "OL_ALLOW_CROSS_ORIGIN_POST" "1";
+  (* --hosts LIST and --accept-db-loss: OL_HOSTS and OL_DB_ACCEPT_LOSS, for this run *)
+  let rec hosts = function
+    | "--hosts" :: l :: _ when l <> "" && l.[0] <> '-' -> Unix.putenv "OL_HOSTS" l
+    | "--hosts" :: _ -> prerr_endline "--hosts takes the host names the server goes by, separated by commas"; exit 2
+    | _ :: r -> hosts r
+    | [] -> ()
+  in
+  hosts (Array.to_list Sys.argv);
+  if Array.exists (( = ) "--accept-db-loss") Sys.argv then Unix.putenv "OL_DB_ACCEPT_LOSS" "1";
   (* --secret NAME=HOST, for ol run, and for ol check of what it will run: a
      secret the operator gives the program, for one host. A sandboxed program
      that runs gets no others. *)
@@ -902,8 +913,8 @@ let () =
            | _ -> [])
       in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics" | "--allow-cross-origin-post") :: r -> opts port db r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
         | "--record" :: _ :: r -> opts port db r
@@ -962,8 +973,8 @@ let () =
       let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post") :: r -> opts port db r
-        | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
+        | ("--admitted" | "--cert" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
