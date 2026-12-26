@@ -917,10 +917,13 @@ Qed.
 (** ** Guards that narrow a variable
 
     A guard [len(x) <= c] (a constant [c >= 0]) holds only of a string [x]
-    of at most [c] characters: after it, [x]'s shape is [SL (c + 1)]. *)
+    of at most [c] characters: after it, [x]'s shape is [SL (c + 1)]. The
+    program writes [c], and a [nat] is a machine integer in the extracted
+    code: a guard with a [c] of [big_base] or more says nothing useful about
+    a string and is ignored ([x] keeps the shape it had). *)
 Definition glen (g : expr) : option (string * nat) :=
   match g with
-  | EBin OLe (EUn OStrLen (EVar x)) (EConst (VInt z) _) => if Z.leb 0 z then Some (x, Z.to_nat z) else None
+  | EBin OLe (EUn OStrLen (EVar x)) (EConst (VInt z) _) => if (Z.leb 0 z && Z.ltb z big_base)%bool then Some (x, Z.to_nat z) else None
   | _ => None
   end.
 
@@ -953,7 +956,7 @@ Proof.
   destruct o; try exact HE. destruct a as [| | u a' | | | | | | | | | | | | ]; try exact HE.
   destruct u; try exact HE. destruct a' as [x | | | | | | | | | | | | | | ]; try exact HE.
   destruct b as [| c t | | | | | | | | | | | | | ]; try exact HE. destruct c; try exact HE.
-  destruct (Z.leb 0 z) eqn:Ez; [| exact HE].
+  destruct (Z.leb 0 z && Z.ltb z big_base)%bool eqn:Ez; [| exact HE]. apply andb_true_iff in Ez as [Ez _].
   intros y p Hy. rewrite lookup_gshape in Hy.
   destruct (lookup G y) as [q|] eqn:Ey; cbn [option_map] in Hy; [| discriminate].
   destruct (String.eqb y x) eqn:Eyx; [| injection Hy as <-; exact (HE y q Ey)].

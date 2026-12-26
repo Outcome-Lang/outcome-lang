@@ -54,7 +54,7 @@ Definition pint (bs : list byte) : Z :=
 
 Lemma parse_int_bytes : forall s, parse_int s = pint (list_byte_of_string s).
 Proof.
-  intros s. unfold parse_int, pint. rewrite lbs_ascii.
+  intros s. rewrite parse_int_eq. unfold parse_int_ref, pint. rewrite lbs_ascii.
   destruct (list_ascii_of_string s) as [|c l]; [reflexivity |]. cbn [map].
   rewrite !parse_digits_pd.
   replace (Ascii.eqb c "-"%char) with (Z_of_byte (byte_of_ascii c) =? 45); [reflexivity |].

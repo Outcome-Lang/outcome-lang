@@ -934,20 +934,22 @@ Proof. intros c. exact (co_len_ok c). Qed.
 (** The positions [lo..hi] of the list, read from the first one; none
     when the first one is past the end. *)
 Definition win_read (lo hi : Z) (c : klist) : list value :=
-  let a := Z.to_nat lo in
-  if dforce (kl_len c) <=? a then [] else venum_win lo hi (Z.of_nat a) (vskip a (kl_val c)).
+  (* compared as integers: a [nat] is a machine integer in the extracted code,
+     and the window may come from a request *)
+  if Z.leb (Z.of_nat (dforce (kl_len c))) lo then [] else
+  let a := Z.to_nat lo in venum_win lo hi (Z.of_nat a) (vskip a (kl_val c)).
 
 Lemma win_read_eq : forall lo hi c, win_read lo hi c = enum_win lo hi 0 (kl_list c).
 Proof.
   intros lo hi c. unfold win_read. rewrite (kl_len_list c), (kl_val_list c), vskip_list, venum_win_list.
   destruct (Z.leb_spec lo 0) as [Hl | Hl].
   - replace (Z.to_nat lo) with 0%nat by lia. cbn [skipn Z.of_nat].
-    destruct (Nat.leb_spec (List.length (kl_list c)) 0) as [H | H]; [| reflexivity].
+    destruct (Z.leb_spec (Z.of_nat (List.length (kl_list c))) lo) as [H | H]; [| reflexivity].
     destruct (kl_list c); [reflexivity | cbn [List.length] in H; lia].
   - assert (E : (0 + Z.of_nat (Z.to_nat lo) <= lo)%Z) by lia.
     rewrite (enum_skip (Z.to_nat lo) (kl_list c) lo hi 0 E). rewrite Z.add_0_l.
-    destruct (Nat.leb_spec (List.length (kl_list c)) (Z.to_nat lo)) as [H | H]; [| reflexivity].
-    rewrite skipn_all2 by exact H. reflexivity.
+    destruct (Z.leb_spec (Z.of_nat (List.length (kl_list c))) lo) as [H | H]; [| reflexivity].
+    rewrite skipn_all2 by lia. reflexivity.
 Qed.
 
 (** *** Guards that bound the position

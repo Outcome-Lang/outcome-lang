@@ -33,10 +33,20 @@ Definition updN (sg : nat -> N) (c : bcon) : nat -> N :=
 Fixpoint solveN (cs : list bcon) (sg : nat -> N) : nat -> N :=
   match cs with [] => sg | c :: cs' => solveN cs' (updN sg c) end.
 
+(** Is [x] between 0 and [y]? A natural number is never negative, so this is
+    [N.leb x y] ([within0_le]); the extracted code really compares with 0, so
+    a bound that a machine integer made negative is refused there. *)
+Definition within0 (x y : N) : bool := N.leb 0 x && N.leb x y.
+
+Lemma within0_le : forall x y, within0 x y = true <-> x <= y.
+Proof.
+  intros x y. unfold within0. rewrite andb_true_iff, !N.leb_le. split; [tauto |]. intros H. split; [apply N.le_0_l | exact H].
+Qed.
+
 Definition checkN (cs : list bcon) (sg : nat -> N) : bool :=
   forallb (fun c => match c with
-                    | CGe i b => N.leb (bevalN sg b) (sg i)
-                    | CLog i b => N.leb (logkN (bevalN sg b)) (sg i)
+                    | CGe i b => within0 (bevalN sg b) (sg i)
+                    | CLog i b => let v := bevalN sg b in within0 v v && N.leb (logkN v) (sg i)
                     end) cs.
 
 Definition toNat (sg : nat -> N) : nat -> nat := fun i => N.to_nat (sg i).
@@ -47,9 +57,9 @@ Proof. intros sg b. apply bevalN_eq. intros i. unfold toNat. rewrite N2Nat.id. r
 Lemma checkN_ok : forall cs sg, checkN cs sg = true -> forall c, In c cs -> cok (toNat sg) c.
 Proof.
   intros cs sg H c Hc. unfold checkN in H. rewrite forallb_forall in H. specialize (H c Hc).
-  destruct c as [i b | i b]; cbn [cok]; apply N.leb_le in H; rewrite bevalN_toNat in H; unfold toNat at 2.
-  - lia.
-  - rewrite logkN_eq in H. lia.
+  destruct c as [i b | i b]; cbn [cok]; unfold toNat at 2.
+  - apply within0_le in H. rewrite bevalN_toNat in H. lia.
+  - cbv zeta in H. apply andb_true_iff in H as [_ H]. apply N.leb_le in H. rewrite bevalN_toNat, logkN_eq in H. lia.
 Qed.
 
 (** The relations an event gives at most one fact of ([Platform.expand_event]);
@@ -80,9 +90,11 @@ Definition limitsN (cp : cplan) (S Nin Nst Zl : N) (one : list rel) : nat -> N :
 
 Definition sandbox_symbols (cp : cplan) (keys : list (rel * list nat)) (lims : list (rel * nat * nat)) (caps : list (rel * nat)) (S Nin Nst Zl : N) : nat -> N :=
   solveN (an_cons cp keys lims caps) (limitsN cp S Nin Nst Zl one_per_event).
-Definition sandbox_ok (cp : cplan) (keys : list (rel * list nat)) (lims : list (rel * nat * nat)) (caps : list (rel * nat)) (sg : nat -> N) : bool :=
-  an_ok cp keys lims && checkN (an_cons cp keys lims caps) sg.
 Definition sandbox_W (cp : cplan) (keys : list (rel * list nat)) (lims : list (rel * nat * nat)) (sg : nat -> N) : N := bevalN sg (an_W cp keys lims).
+(** The last check is of the extracted code ([within0]): the bound itself is
+    no negative number. *)
+Definition sandbox_ok (cp : cplan) (keys : list (rel * list nat)) (lims : list (rel * nat * nat)) (caps : list (rel * nat)) (sg : nat -> N) : bool :=
+  an_ok cp keys lims && checkN (an_cons cp keys lims caps) sg && (let W := sandbox_W cp keys lims sg in within0 W W).
 
 (** ** The checks on each tick *)
 
@@ -185,7 +197,8 @@ Theorem sandbox_tick : forall cp keys lims caps sg i inputs,
    exists i' adds dels outs, ist_tick i inputs = Some (i', adds, dels, outs) /\
      (commit_okb cp keys lims caps sg (ist_db i') adds = true -> IB cp keys lims caps (toNat sg) i')).
 Proof.
-  intros cp keys lims caps sg i inputs Hids Hok HIB Hin. unfold sandbox_ok in Hok. apply andb_true_iff in Hok as [Hok Hc].
+  intros cp keys lims caps sg i inputs Hids Hok HIB Hin. unfold sandbox_ok in Hok. apply andb_true_iff in Hok as [Hok _].
+  apply andb_true_iff in Hok as [Hok Hc].
   pose proof (checkN_ok _ _ Hc) as Hcs. pose proof (inputs_okb_ok _ _ _ _ _ Hin) as Hin'. rewrite sandbox_W_eq.
   split; [apply (an_fast cp keys lims caps (toNat sg) Hok Hcs i inputs HIB Hin') |].
   intros Hfp. destruct (an_tick cp keys lims caps (toNat sg) Hok Hcs i inputs Hids HIB Hfp Hin') as [C [i' [adds [dels [outs [E H]]]]]].

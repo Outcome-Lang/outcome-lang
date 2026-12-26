@@ -107,12 +107,15 @@ Qed.
 
 Local Open Scope N_scope.
 
-(** [Bound.wds], over binary naturals. *)
-Definition wdsN (x : N) : N := N.succ ((N.log2 x + 1) / 64).
+(** [Bound.wds], over binary naturals: an integer's words, measured by
+    [Expr.zwords] and not by [N.log2], which takes one long division per bit
+    (a program's constants, and so its bounds, can be of any length). *)
+Definition wdsN (x : N) : N := N.of_nat (zwords (Z.of_N x)).
 
 Lemma wdsN_eq : forall k, wdsN (N.of_nat k) = N.of_nat (wds k).
 Proof.
-  intros k. unfold wdsN, wds. rewrite log2_of_nat, Nat2N.inj_succ, Nat2N.inj_div, Nat2N.inj_add. reflexivity.
+  intros k. unfold wdsN, wds. rewrite zwords_eq. unfold zwords_def.
+  rewrite nat_N_Z, Z.abs_eq, zlog2_of_nat by lia. do 4 f_equal. lia.
 Qed.
 
 Fixpoint bevalN (sg : nat -> N) (p : bexp) : N :=

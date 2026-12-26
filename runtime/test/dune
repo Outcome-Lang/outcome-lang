@@ -403,3 +403,10 @@
     (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KA)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KK)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KD))))))))))
+
+; Decimal text of any length, and every place where an integer becomes a
+; machine int: message lengths, windows, cost bounds
+(test
+ (name long_numbers)
+ (modules long_numbers)
+ (libraries oc_core ollang olc olart zarith))
