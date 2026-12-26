@@ -5,7 +5,7 @@
 //   npm test -- --parity     also compare against `ol check` (needs Docker and a built runtime)
 
 import { spawn } from "child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import * as path from "path";
 import { pathToFileURL } from "url";
@@ -15,8 +15,9 @@ import * as onig from "vscode-oniguruma";
 import * as tm from "vscode-textmate";
 import * as F from "../src/features";
 import { Expr } from "../src/lang/ast";
-import { analyze, showTyShort } from "../src/lang/analysis";
-import { CompilerResult, offsetOf, runCompiler } from "../src/olcheck";
+import { analyze, elsewhere, showTyShort } from "../src/lang/analysis";
+import { CompilerResult, defaultCommand, findNativeOl, imageOf, interpret, offsetOf, onPath, runCompiler } from "../src/olcheck";
+import { runPlan } from "../src/run";
 
 // OL_REPO: another checkout to compare with (its examples and compiler)
 const repo = process.env.OL_REPO ? path.resolve(process.env.OL_REPO) : path.resolve(__dirname, "../../../..");
@@ -474,6 +475,85 @@ const MUTATIONS: string[] = [
   "state s(k: int, v: str) {\n  .\n}",
 ];
 
+/**
+ * What the compiler refuses so that a program means what it says, and near it what it accepts:
+ * each with a part of the error's message, or none. (In --parity, against the compiler too.)
+ */
+const HTTP = "input  request(rid: int, method: str, path: str)\ninput  segment(rid: int, pos: int, seg: str)\noutput response(rid: int, status: int, ctype: str, body: str)\n";
+const ROLES = "enum role = Admin | User.\ninput  ev(rid: int, u: str)\nview   is(rid: int, r: role)\nis(rid, User) :- ev(rid, _).\nview   grant(rid: int)\n";
+const NAMED = "input  ev(rid: int, u: str)\nview   is(rid: int, r: str)\nis(rid, u) :- ev(rid, u).\nview   grant(rid: int)\nfn admin() = \"admin\".\n";
+const NET = "input  request(rid: int, method: str, path: str)\ninput  header(rid: int, name: str, value: str)\n";
+const doubling = (n: number) =>
+  "fn f0(x: int) = x + x.\n" + Array.from({ length: n }, (_, i) => `fn f${i + 1}(x: int) = f${i}(x) + f${i}(x + 1).\n`).join("");
+/** 27 alternatives, each with n nots of groups and up to 3 more. */
+const nots = (n: number) =>
+  `input a(x: int)\ninput b(x: int)\nview v(x: int)\nv(x) :- a(x), ${[
+    ...Array(3).fill("(b(x) || not (a(x), b(x)) || not (b(x), a(x)))"), ...Array(n).fill("not (a(x), b(x))")].join(", ")}.`;
+const MEANING: [string, string?][] = [
+  // the compiler's own views
+  ["state todo(id: int, t: str)\nkey todo(id).\nkeep todo.\ninput ev(rid: int, id: int)\nupdate todo(id, \"x\") :- ev(_, id).\nview gone(id: int)\ngone(id) :- ev(_, id), todo#missing(id)."],
+  ["input ev(rid: int, id: int)\nview todo#next(id: int)\ntodo#next(id) :- ev(_, id).", "todo#next is a view the compiler makes"],
+  ["input ev(rid: int, id: int)\nstate todo(id: int)\ntodo#next(id) :- ev(_, id).", "todo#next is a view the compiler makes"],
+  ["fn a#b(x: int) = x.", "a#b is a view the compiler makes"],
+  [HTTP + "route GET \"/a\" => a.\nresponse(rid, 200, \"text/plain\", \"a\") :- a(rid).\nresponse(rid, 404, \"text/plain\", \"no\") :- unrouted(rid)."],
+  [HTTP + "route GET \"/a\" => a.\nresponse(rid, 200, \"text/plain\", \"a\") :- a(rid).\nunrouted(rid) :- request(rid, \"GET\", \"/a\").", "unrouted is the routes'"],
+  [HTTP + "answers request(rid) by response(rid) else response(rid, 404, \"text/plain\", \"no\").\nresponse(rid, 200, \"text/plain\", \"x\") :- request(rid, \"GET\", \"/\")."],
+  [HTTP + "answers request(rid) by response(rid) else response(rid, 404, \"text/plain\", \"no\").\nanswer_response(rid, 200, \"text/plain\", \"x\") :- request(rid, \"GET\", \"/\").", "write a rule for its target instead"],
+  // one name, one declaration
+  ["input ev(rid: int, u: str)\nview v(u: str)\nview v(u: str)\nv(u) :- ev(_, u).\nfn f(x: int) = x + 1.\nfn f(x: int) = x  +  1."],
+  ["fn ok2(u: str) = u == \"root\".\nfn ok2(u: str) = true.", "fn ok2 is declared twice, and the two differ (the other is at 1:1)"],
+  ["view v(u: str)\nview v(u: int)", "v is declared twice, and the two differ (the other is at 1:1)"],
+  ["state s(u: str)\nlimit s 5.\nlimit s 6.", "limit s is declared twice, and the two differ"],
+  ["fn safe_div(a: int, b: int) = a.", "safe_div is a built-in function"],
+  ["enum r = Admin(x: str) | User.\nfn Admin(x: str) = true.", "Admin is already a type or a case"],
+  ["newtype Id = int.\nfn Id(x: int) = x.", "Id is already a type or a case"],
+  // a case is a constant
+  [ROLES + "grant(rid) :- is(rid, r), r == Admin."],
+  [ROLES + "grant(rid) :- is(rid, Admin)."],
+  [ROLES + "grant(rid) :- is(rid, r), Admin = r.", "Admin is a case of an enum, a constant, so it cannot name a value here"],
+  [ROLES + "grant(rid) :- is(rid, r), some(Admin) = int(\"1\").", "Admin is a case of an enum"],
+  [ROLES + "grant(rid) :- ev(rid, _), Admin in [1, 2].", "Admin is a case of an enum"],
+  [ROLES + "grant(rid) :- ev(rid, _), (let Admin = 1 in Admin) == 1.", "Admin is a case of an enum"],
+  [ROLES + "fn f(Admin: int) = 1.", "Admin is a case of an enum"],
+  [ROLES + "grant(rid) :- ev(rid, _).\nview ok(rid: int, r: role)\nok(rid, r) :- is(rid, r).\nalways ok(rid, Admin) => rid == rid.", "Admin is a case of an enum"],
+  ["enum who = Taken(r: role) | Free.\nenum role = Admin | User.\nstate seat(i: int, w: who)\nnext seat(i, w) :- seat(i, w).\nview a(i: int)\na(i) :- seat(i, Taken(Admin))."],
+  // a constant's bare name
+  [NAMED + "grant(rid) :- is(rid, admin())."],
+  [NAMED + "grant(rid) :- admin = admin(), is(rid, admin)."],
+  [NAMED + "grant(rid) :- ev(rid, _), (let admin = 1 in admin) == 1."],
+  [NAMED + "grant(rid) :- is(rid, admin).", "admin is a constant here"],
+  [NAMED + "grant(rid) :- is(rid, r), r == admin.", "admin is a constant here"],
+  [NAMED + "grant(rid) :- is(rid, admin) || ev(rid, \"x\").", "admin is a constant here"],
+  [NAMED + "grant(rid) :- ev(rid, _), not is(rid, admin).", "admin is a constant here"],
+  [NAMED + "always is(rid, admin) => rid == rid.", "admin is a constant here"],
+  // to net
+  [NET + "to net a(q: str) post \"https://a.example/x\" header \"X-Note\" = \"hi\" q from header.value[name = \"x-user\"]."],
+  [NET + "to net a(q: str) post \"https://a.example/x\" header \"Host\" = \"b.example\" q from header.value[name = \"x-user\"].", "a contract does not set the header Host"],
+  [NET + "to net a(q: str) post \"https://a.example/x\" header \"x_forwarded_for\" = \"1\" q from header.value[name = \"x-user\"].", "a contract does not set the header x_forwarded_for"],
+  [NET + "to net a(q: str) post \"https://a.example/x\" q from header.value.", "header holds many elements; say which"],
+  [NET + "to net a(q: str) post \"http://localhost:9000/x\" header \"Authorization\" = secret K q from header.value[name = \"x-user\"]."],
+  [NET + "to net a(q: str) post \"https://a.example/x\" header \"Authorization\" = secret K q from header.value[name = \"x-user\"]."],
+  [NET + "to net a(q: str) post \"http://a.example/x\" header \"Authorization\" = secret K q from header.value[name = \"x-user\"].", "a request that carries a secret goes over https://"],
+  [NET + "to net a(q: str) post \"http://localhost.a.example/x\" header \"Authorization\" = secret K q from header.value[name = \"x-user\"].", "If localhost.a.example is a private address"],
+  [NET + "to net a(q: str) post \"https://a.example/x\" body \"{{q}} {{nope}}\" q from header.value[name = \"x-user\"].", "which is not one of its fields"],
+  [NET + "to net a(q: str) post \"https://a.example/x\" body \"{{q {{nope}}\" q from header.value[name = \"x-user\"].", "which is not one of its fields"],
+  // what is written out
+  ["type p = (x: int, y: int).\nstate a(p: p)\nstate b(p: p, q: (p, p))\nnext a(p) :- a(p).\nnext b(p, q) :- b(p, q)."],
+  ["type a = list<b>.\ntype b = (b, int).", "the type b contains itself (a -> b -> b)"],
+  ["newtype A = B.\nnewtype B = A.", "the type A contains itself (A -> B -> A)"],
+  ["enum tree = Leaf | Node(l: tree, r: tree).", "the type tree contains itself (tree -> tree)"],
+  ["type t0 = (int, int).\n" + Array.from({ length: 14 }, (_, i) => `type t${i + 1} = (t${i}, t${i}).\n`).join(""), "has more than 10000 parts"],
+  [Array.from({ length: 14 }, (_, i) => `newtype T${i + 1} = (T${i}, T${i}).\n`).join("") + "newtype T0 = int.", "has more than 10000 parts"],
+  [doubling(8) + "input ev(rid: int)\nview v(x: int)\nv(f8(rid)) :- ev(rid)."],
+  [doubling(24), "with every fn call written out, this comes to more than 1000000 expression nodes"],
+  [doubling(16) + "input ev(rid: int)\nview v(x: int)\nv(rid) :- ev(rid).\nalways v(x) => f16(x) == f16(x).", "this property comes to more than 20000 expression nodes"],
+  ["fn f(x: (int, int)) = x.99999999999999999999.", "there is no part .99999999999999999999: a tuple's parts are .1, .2 and so on"],
+  ["fn f(x: (int, int)) = x.999999999999999999999999999.", "there is no part .99999999999999999999...:"],
+  ["page {\n  <p0-x/>\n}\n" + Array.from({ length: 15 }, (_, i) => `part p${i}-x() {\n  <p${i + 1}-x/><p${i + 1}-x/>\n}\n`).join("") + "part p15-x() {\n  <b>x</b>\n}", "the page uses its parts more than 20000 times"],
+  [nots(30)],
+  [nots(40), "this rule needs more than 1000 views for its nots of groups"],
+];
+
 // Rooms, for the partition check (only when the checkout has theories/Partition.v).
 const PBASE = `input  ws_msg(rid: int, conn: int, text: str)
 input  tick(rid: int)
@@ -522,6 +602,8 @@ const PARTITIONS: string[] = [
   "partition room, line, member by r.\noutput stat(rid: int, t: str)\nstat(rid, t) :- tick(rid), line(r, _, t), room(r2, _).",
   "partition room, line, member by r.\nview hot(r: str)\nhot(r) :- clock(rid), line(r, _, _), room(q, _).",
   "partition room, line, member, other by r.",
+  "partition room, line, member by r.\ninput time(rid: int, ms: int)\noutput stat(rid: int, t: str)\nstat(rid, t) :- time(rid, _), line(r, _, t), room(r2, _).",
+  "partition room, line, member by r.\ninput header(rid: int, name: str, value: str)\noutput stat(rid: int, t: str)\nstat(rid, t) :- header(rid, \"x\", _), line(r, _, t), room(r2, _).",
 ];
 
 async function parity(): Promise<void> {
@@ -543,6 +625,7 @@ async function parity(): Promise<void> {
       .filter((f) => !includedCompanions.has(path.resolve(f)))
       .map((f) => ({ name: path.relative(repo, f), src: readFileSync(f, "utf8"), file: f as string | undefined }))
       .filter((p) => !/^(param|export) /m.test(p.src)),
+    ...MEANING.map(([src], i) => ({ name: `meaning ${i}: ${src.split("\n").join(" / ").slice(0, 400)}`, src: src + "\n", file: undefined })),
     ...MUTATIONS.map((m, i) => ({ name: `mutation ${i}: ${m.split("\n").join(" / ")}`, src: BASE + m + "\n", file: undefined })),
     ...(existsSync(path.join(repo, "theories", "Partition.v")) ? PARTITIONS : []).map((m, i) => ({
       name: `partition ${i}: ${m.split("\n").join(" / ")}`, src: PBASE + m + "\n", file: undefined,
@@ -1330,7 +1413,8 @@ function casePatterns(): void {
 
 // ---------- the server over LSP ----------
 
-async function lsp(withCompiler: boolean): Promise<void> {
+/** A language server, and what to talk to it with. */
+function startServer() {
   const server = spawn(process.execPath, [path.join(__dirname, "..", "server.js"), "--stdio"], { stdio: ["pipe", "pipe", "inherit"] });
   let buf = Buffer.alloc(0);
   const waiters: ((m: any) => boolean)[] = [];
@@ -1365,7 +1449,11 @@ async function lsp(withCompiler: boolean): Promise<void> {
     send({ id: my, method, params });
     return (await waitFor((m) => m.id === my)).result;
   };
+  return { server, send, waitFor, request };
+}
 
+async function lsp(withCompiler: boolean): Promise<void> {
+  const { server, send, waitFor, request } = startServer();
   try {
     const init = await request("initialize", { processId: null, rootUri: null, capabilities: {} });
     ok(init.capabilities.hoverProvider && init.capabilities.semanticTokensProvider, "initialize");
@@ -1396,6 +1484,120 @@ async function lsp(withCompiler: boolean): Promise<void> {
       const status = await waitFor((m) => m.method === "outcomeLang/compilerStatus" && m.params.uri === puri && m.params.state === "error");
       ok(status, "compiler status notification");
     }
+  } finally {
+    server.kill();
+  }
+}
+
+/** Declarations of one name in two files, and the files a module's instance uses. */
+function acrossFiles(): void {
+  const dir = mkdtempSync(path.join(tmpdir(), "ol-files-"));
+  try {
+    const put = (f: string, src: string) => { writeFileSync(path.join(dir, f), src); return path.join(dir, f); };
+    const err = (main: string) => { const f = put("main.ol", main); return firstError(main, f)?.message; };
+    put("lib.ol", 'fn ok2(u: str) = true.\nfn same(x: int) = x.\n');
+    ok(err('use "lib.ol".\nfn same(x: int) =\n  x.\n') === undefined, "the same declaration in two files is one");
+    const e = err('use "lib.ol".\nfn ok2(u: str) = u == "root".\n');
+    ok(e?.startsWith("fn ok2 is declared twice, and the two differ (the other is at ") && e.includes("lib.ol:1:1)"), `two that differ: ${e}`);
+    ok(err('fn ok2(u: str) = u == "root".\nuse "lib.ol".\n')?.includes("fn ok2 is declared twice"), "in either order");
+    put("cycle.ol", "newtype B = A.\n");
+    ok(err('use "cycle.ol".\nnewtype A = B.\n')?.includes("contains itself"), "a type that contains itself through another file");
+    put("util.ol", "fn next_of(x: int) = x + 1.\n");
+    put("steps.ol", 'use "util.ol".\nparam ev(rid: int).\nexport out.\nview out(x: int)\nout(next_of(rid)) :- ev(rid).\n');
+    const two = 'input tick2(rid: int)\nuse "steps.ol" as a with ev = tick2.\nuse "steps.ol" as b with ev = tick2.\nfn next_of(x: int) = x - 1.\nview v(x: int)\nv(x) :- a.out(x), b.out(x).\n';
+    ok(err(two) === undefined, `each instance has its own copy of the files it uses: ${err(two)}`);
+    put("role.ol", 'param admin: str = "admin".\nparam ev(rid: int, u: str).\nexport grant.\nview grant(rid: int)\ngrant(rid) :- ev(rid, admin).\n');
+    ok(err('input tick2(rid: int, u: str)\nuse "role.ol" as r with ev = tick2.\n')?.includes("admin is a constant here"), "a module's value parameter is a constant");
+    // instances of modules that use instances
+    for (let i = 0; i < 24; i++) put(`m${i}.ol`, `use "m${i + 1}.ol" as a.\nuse "m${i + 1}.ol" as b.\nexport f.\nfn f() = 1.\n`);
+    put("m24.ol", "export f.\nfn f() = 1.\n");
+    const t0 = Date.now();
+    err('use "m0.ol" as a.\n');
+    ok(Date.now() - t0 < 20000, "files read for instances have a limit");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ---------- what a folder may make the extension do ----------
+
+/** A folder someone else wrote is opened: which processes start, with what, and what is read. */
+async function hardening(): Promise<void> {
+  const manifest = JSON.parse(readFileSync(path.join(__dirname, "../../package.json"), "utf8"));
+  const untrusted = manifest.capabilities?.untrustedWorkspaces;
+  ok(untrusted?.supported === "limited", "an untrusted folder is declared as limited");
+  for (const k of ["outcomeLang.compiler.command", "outcomeLang.compiler.root"]) {
+    ok(manifest.contributes.configuration.properties[k].scope === "machine", `${k} is not a workspace's to set`);
+    ok(untrusted?.restrictedConfigurations?.includes(k), `${k} is restricted`);
+  }
+  ok(manifest.contributes.commands.find((c: any) => c.command === "outcomeLang.runFile").enablement === "isWorkspaceTrusted", "Run needs a trusted folder");
+
+  // Run: a process and its arguments, whatever the file is called
+  const odd = 'a"; echo $(x) `y` & z.ol';
+  const dir = mkdtempSync(path.join(tmpdir(), "ol-hardening-"));
+  const env = { ...process.env };
+  try {
+    delete process.env.OL_BIN;
+    process.env.PATH = "";
+    const native = runPlan(path.join(dir, odd), "8080", "", "/bin/ol", undefined);
+    ok("args" in native && native.command === "/bin/ol" && native.args[1] === path.join(dir, odd) && native.args.includes("127.0.0.1"), `run natively: ${JSON.stringify(native)}`);
+    mkdirSync(path.join(dir, "runtime"));
+    writeFileSync(path.join(dir, "runtime", "dune-project"), "");
+    writeFileSync(path.join(dir, "ol.sh"), 'image="${OL_IMAGE:---privileged}"\n');
+    const docker = runPlan(path.join(dir, "-v.ol"), "8080", "", undefined, "/bin/bash");
+    ok("args" in docker && docker.args[0] === "ol.sh" && docker.args[2] === "./-v.ol" && docker.env?.OL_DOCKER_FLAGS === "-p 127.0.0.1:8080:8080", `run in Docker: ${JSON.stringify(docker)}`);
+    ok("error" in runPlan(path.join(tmpdir(), "x.ol"), "8080", dir, undefined, "/bin/bash"), "a file outside the checkout is not run in it");
+
+    // Docker's options are the extension's
+    ok(imageOf(dir) === "ol-dev:par", `an image's name is no option: ${imageOf(dir)}`);
+    writeFileSync(path.join(dir, "ol.sh"), 'image="${OL_IMAGE:-registry.example/ol-dev:2}"\n');
+    ok(imageOf(dir) === "registry.example/ol-dev:2", "another image is still found");
+    const mount = defaultCommand("/a,readonly=false,b").cmd;
+    ok(mount[mount.indexOf("--mount") + 1] === 'type=bind,"source=/a,readonly=false,b",target=/work,readonly', "a folder's name is no mount option");
+
+    const said = interpret(1, "", "/t/.copy.ol:2:1: f is declared twice (the other is at /t/.copy.ol:1:1)\n", "/t/.copy.ol");
+    ok(said.kind === "error" && said.message === "f is declared twice (the other is at 1:1)", `the checked copy is not named: ${JSON.stringify(said)}`);
+
+    // a program is looked for on PATH, not in the folder
+    const exe = process.platform === "win32" ? ".exe" : "";
+    for (const n of ["ol", "planted"]) writeFileSync(path.join(dir, n + exe), "");
+    const cwd = process.cwd();
+    process.chdir(dir);
+    process.env.PATH = [".", "", "runtime/.."].join(path.delimiter);
+    ok(onPath("planted") === undefined && findNativeOl() === undefined, "relative places on PATH are not looked in");
+    const r = await runCompiler("", path.join(dir, "x.ol"), { command: ["planted"], root: "", timeoutMs: 5000 });
+    ok(r.kind === "unavailable" && r.message.includes("not on PATH"), `the folder's program is not started: ${JSON.stringify(r)}`);
+    process.env.PATH = dir;
+    ok(onPath("planted") === path.join(dir, "planted" + exe), "an absolute one is");
+    process.chdir(cwd);
+  } finally {
+    process.env = env;
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // a file on another machine is not looked for
+  const w = (file: string, from: string) => elsewhere(path.win32.resolve(from, file), from, path.win32);
+  for (const f of ["//evil.example/s/x.ol", "\\\\evil.example\\s\\x.ol", "/\\evil.example/s/x.ol", "\\\\?\\UNC\\evil.example\\s\\x.ol"])
+    ok(w(f, "C:\\code"), `${f} is elsewhere`);
+  for (const [f, from] of [["x.ol", "C:\\code"], ["../x.ol", "C:\\code"], ["D:\\x.ol", "C:\\code"], ["../x.ol", "\\\\home\\share\\code"]])
+    ok(!w(f, from), `${f} from ${from} is not`);
+  ok(!elsewhere("/a/x.ol", "/b", path.posix), "nor is any path elsewhere than on Windows");
+
+  // until the folder is trusted, no compiler runs
+  const { server, send, waitFor, request } = startServer();
+  try {
+    await request("initialize", { processId: null, rootUri: null, capabilities: {}, initializationOptions: { trusted: false } });
+    send({ method: "initialized", params: {} });
+    const uri = "untitled:untrusted.ol";
+    send({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "outcome-lang", version: 1, text: "state s(a: int)\nnext s(x) :- s(y).\n" } } });
+    const status = await waitFor((m) => m.method === "outcomeLang/compilerStatus" && m.params.state !== "running");
+    ok(status.params.state === "unavailable" && status.params.message.includes("trust this folder"), `untrusted: ${JSON.stringify(status.params)}`);
+    const diag = await waitFor((m) => m.method === "textDocument/publishDiagnostics" && m.params.diagnostics.length > 0);
+    ok(diag.params.diagnostics[0].message.startsWith("unbound variable x"), "the built-in checks still run");
+    const n = { method: "outcomeLang/trusted", params: {} };
+    send(n);
+    const later = await waitFor((m) => m.method === "outcomeLang/compilerStatus" && m.params.state !== "running" && !m.params.message?.includes("trust this folder"), 40000);
+    ok(later, "and the compiler once it is trusted");
   } finally {
     server.kill();
   }
@@ -1564,6 +1766,14 @@ async function grammar(): Promise<void> {
     'to net upload(file: str) post "https://example.test" body blob missing.',
     'to net upload(file: str) post "https://example.test" body "" body blob file.',
   ]) ok(!!firstError(declaration), `invalid request body: ${declaration}`);
+  for (const [src, expected] of MEANING) {
+    const e = firstError(src + "\n");
+    ok(expected ? e?.message.includes(expected) : !e, `${src.slice(0, 600)}\n    expected ${expected ?? "no error"}, got ${JSON.stringify(e)?.slice(0, 500)}`);
+  }
+  const time = PARTITIONS.map((m) => ({ m, e: firstError(PBASE + m + "\n") }));
+  ok(time.find(({ m }) => m.includes("time(rid, _)"))?.e?.message.includes("it can fire in every tick"), "a rule on time alone is one of every tick");
+  ok(!time.find(({ m }) => m.includes("header(rid"))?.e, "one on a request's header is not");
+  acrossFiles();
   features();
   namedColumns();
   blocks();
@@ -1572,6 +1782,7 @@ async function grammar(): Promise<void> {
   partsAcrossFiles();
   casePatterns();
   await grammar();
+  await hardening();
   await lsp(process.argv.includes("--parity"));
   if (process.argv.includes("--parity")) await parity();
   console.log(`${passes} passed, ${failures} failed`);

@@ -13,6 +13,7 @@ export function resolve(...parts: string[]): string {
   }
   return '/' + out.join('/');
 }
+export const parse = (_file: string) => ({root: '/'});
 export const join = (...parts: string[]) => resolve(parts.join('/'));
 export const dirname = (file: string) => resolve(file).replace(/\/[^/]+$/, '') || '/';
 export function relative(from: string, to: string): string {

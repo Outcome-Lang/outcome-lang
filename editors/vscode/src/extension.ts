@@ -1,11 +1,10 @@
 // VS Code client: starts the language server and adds a status bar item for
 // the compiler, plus commands to check and run the current program.
 
-import { existsSync } from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from "vscode-languageclient/node";
-import { findNativeOl, findRoot } from "./olcheck";
+import { runPlan } from "./run";
 
 let client: LanguageClient | undefined;
 
@@ -18,6 +17,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ language: "outcome-lang" }],
     synchronize: { configurationSection: "outcomeLang" },
+    // in a folder the user has not said to trust, only the built-in checks run
+    initializationOptions: () => ({ trusted: vscode.workspace.isTrusted }),
   };
   client = new LanguageClient("outcomeLang", "outcome-lang", serverOptions, clientOptions);
 
@@ -52,6 +53,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(showStatus));
 
   await client.start();
+  context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => client!.sendNotification("outcomeLang/trusted")));
   client.onNotification("outcomeLang/compilerStatus", (p: { uri: string; state: string; message?: string }) => {
     // A run finishing replaces "running"; keep the last real result visible while a new run starts.
     if (p.state === "running" && statusByUri.has(p.uri) && statusByUri.get(p.uri)!.state !== "running") {
@@ -75,45 +77,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     vscode.commands.registerCommand("outcomeLang.runFile", async () => {
       const ed = vscode.window.activeTextEditor;
-      if (!ed || ed.document.languageId !== "outcome-lang" || ed.document.isUntitled) return;
+      if (!ed || ed.document.languageId !== "outcome-lang" || ed.document.isUntitled || !vscode.workspace.isTrusted) return;
       await ed.document.save();
       const file = ed.document.uri.fsPath;
       const port = await vscode.window.showInputBox({ prompt: "Port to serve on", value: "8080", validateInput: (v) => (/^\d+$/.test(v) ? null : "a port number") });
       if (!port) return;
-      const native = findNativeOl();
-      if (native) {
-        const dir = path.dirname(file);
-        const base = path.basename(file);
-        const db = base.replace(/\.ol$/, ".sqlite");
-        const term = vscode.window.createTerminal({ name: `ol run ${base}`, cwd: dir });
-        term.show();
-        term.sendText(`ol run "${base}" --port ${port} --db "${db}"`);
+      const plan = runPlan(file, port, vscode.workspace.getConfiguration("outcomeLang").get<string>("compiler.root") ?? "");
+      if ("error" in plan) {
+        vscode.window.showErrorMessage(plan.error);
         return;
       }
-      const root = vscode.workspace.getConfiguration("outcomeLang").get<string>("compiler.root") || findRoot(file);
-      if (!root) {
-        vscode.window.showErrorMessage("Install `ol` on PATH or open a file inside an outcome-lang checkout (with ol.sh).");
-        return;
-      }
-      const rel = path.relative(root, file).split(path.sep).join("/");
-      const db = rel.replace(/\.ol$/, ".sqlite");
+      // the terminal's own process, in place of a shell: it gets its arguments as they are
       const term = vscode.window.createTerminal({
-        name: `ol run ${path.basename(file)}`,
-        cwd: root,
-        env: { OL_DOCKER_FLAGS: `-p ${port}:${port}` },
-        shellPath: process.platform === "win32" ? findGitBash() : undefined,
+        name: `ol run ${path.basename(file)}`, shellPath: plan.command, shellArgs: plan.args, cwd: plan.cwd, env: plan.env,
       });
       term.show();
-      term.sendText(`bash ol.sh run ${rel} --port ${port} --db ${db}`);
     }),
   );
-}
-
-/** ol.sh is a bash script: on Windows, run it from Git Bash when it is installed. */
-function findGitBash(): string | undefined {
-  for (const p of ["C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Program Files (x86)\\Git\\bin\\bash.exe"])
-    if (existsSync(p)) return p;
-  return undefined;
 }
 
 export async function deactivate(): Promise<void> {

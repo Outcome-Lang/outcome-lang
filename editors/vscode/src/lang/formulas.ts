@@ -23,6 +23,8 @@ export type BodyLit = Literal | NotAll;
 export type Fail = (pos: number, span: Span, message: string) => never;
 
 export const MAX_ALTERNATIVES = 64;
+/** The compiler makes a view for each not of a group, in each alternative: a rule's most. */
+export const MAX_NOT_VIEWS = 1_000;
 
 const span = (e: Expr): Span => ({ start: e.start, end: e.end });
 
@@ -113,7 +115,22 @@ export function alternatives(lits: Literal[], isRel: (f: string) => boolean, fai
   const alts = lits.map((l): BodyLit[][] => (isFormula(l, isRel) ? dnf(l.e) : [[l]]));
   const first = lits[0];
   const at = first.l === "expr" ? first.e : first;
-  return alts.reduce((acc: BodyLit[][], a) => product(at, acc, a), [[]]);
+  const all = alts.reduce((acc: BodyLit[][], a) => product(at, acc, a), [[]]);
+  // the views its nots need (one that several alternatives share is counted in each)
+  const views = new Map<NotAll, number>();
+  const count = (alts: BodyLit[][]): number => {
+    let n = 0;
+    for (const l of alts.flat()) {
+      if (l.l !== "notall") continue;
+      if (!views.has(l)) views.set(l, 1 + count(l.alts));
+      n += views.get(l)!;
+      if (n > MAX_NOT_VIEWS)
+        fail(l.pos, l, `this rule needs more than ${MAX_NOT_VIEWS} views for its nots of groups (each || doubles them): name parts of it as views`);
+    }
+    return n;
+  };
+  count(all);
+  return all;
 }
 
 /** Every fact a body names, inside formulas too, and whether under not. */

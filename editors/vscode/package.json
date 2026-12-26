@@ -51,13 +51,23 @@
   "devDependencies": {
     "@types/node": "20.16.11",
     "@types/vscode": "1.85.0",
-    "@vscode/vsce": "3.2.1",
-    "esbuild": "0.24.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
     "typescript": "5.6.3",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.1.0"
   },
   "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Highlighting, navigation and the built-in checks work. The compiler and \"Run as a web server\" are off until you trust the folder, which may bring a compiler of its own (ol.sh).",
+      "restrictedConfigurations": [
+        "outcomeLang.compiler.command",
+        "outcomeLang.compiler.root"
+      ]
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -135,7 +145,8 @@
       {
         "command": "outcomeLang.runFile",
         "title": "Run as a web server",
-        "category": "outcome-lang"
+        "category": "outcome-lang",
+        "enablement": "isWorkspaceTrusted"
       }
     ],
     "menus": {
@@ -175,16 +186,18 @@
         },
         "outcomeLang.compiler.command": {
           "type": "array",
+          "scope": "machine",
           "items": {
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Command that runs `ol check` on the program given on stdin, printing `ok: ...` or `FILE:LINE:COL: message`. `${root}` is replaced by the checkout. Empty: use `ol` on `PATH` if available, else run the built compiler in the checkout (or via Docker `ol.sh`)."
+          "markdownDescription": "Command that runs `ol check` on the program given on stdin, printing `ok: ...` or `FILE:LINE:COL: message`. `${root}` is replaced by the checkout. Empty: use `ol` on `PATH` if available, else run the built compiler in the checkout (or via Docker `ol.sh`). Only in your user settings: a workspace cannot set it."
         },
         "outcomeLang.compiler.root": {
           "type": "string",
+          "scope": "machine",
           "default": "",
-          "markdownDescription": "The outcome-lang checkout (holding `ol.sh`). Empty: the nearest one above the file."
+          "markdownDescription": "The outcome-lang checkout (holding `ol.sh`). Empty: the nearest one above the file. Only in your user settings: a workspace cannot set it."
         },
         "outcomeLang.compiler.timeoutMs": {
           "type": "number",
@@ -207,6 +220,11 @@
           "description": "Show column names next to the positional arguments of relations."
         }
       }
+    }
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "11.0.27"
     }
   }
 }

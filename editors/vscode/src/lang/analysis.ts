@@ -519,7 +519,7 @@ class Resolver {
 export function modulePath(file: string, dir: string, root?: string): string | undefined {
   if (!file.startsWith("std/")) {
     const p = path.resolve(dir, file);
-    return existsSync(p) ? p : undefined;
+    return !elsewhere(p, dir) && existsSync(p) ? p : undefined;
   }
   if (root && existsSync(path.join(root, file))) return path.join(root, file);
   // OL_STD, as the compiler reads it
@@ -534,15 +534,33 @@ export function modulePath(file: string, dir: string, root?: string): string | u
   return existsSync(bundled) ? bundled : undefined;
 }
 
-/** The modules [decls] use, parsed (each file once). */
-function loadModules(decls: Decl[], dir: string, root: string | undefined, seen: Set<string>, stack: string[]): Module[] {
+/**
+ * Whether [p] is on another machine than [dir]: a Windows path \\HOST\SHARE\...
+ * Only to look for such a file connects to HOST, and signs in there, and this
+ * looks as soon as a program is opened.
+ */
+export function elsewhere(p: string, dir: string, paths: Pick<typeof path, "parse" | "resolve"> = path): boolean {
+  const root = (f: string) => paths.parse(paths.resolve(f)).root.toLowerCase();
+  return root(p).startsWith("\\\\") && root(p) !== root(dir);
+}
+
+/** The most files read for one program: instances of modules that use instances multiply. */
+const MAX_MODULES = 1_000;
+
+/**
+ * The modules [decls] use, parsed: each file once, and once more for each instance
+ * ([use FILE as NAME]), which has its own copy of the files its module uses.
+ */
+function loadModules(
+  decls: Decl[], dir: string, root: string | undefined, seen: Set<string>, stack: string[], read = { files: 0 },
+): Module[] {
   const out: Module[] = [];
   for (const d of decls) {
     if (d.d !== "use") continue;
     const p = modulePath(d.file, dir, root);
-    // an instance ([use FILE as NAME]) is a copy of its module each time
-    if (!p || (seen.has(p) && !d.as)) continue;
-    seen.add(p);
+    if (!p || (seen.has(p) && !d.as) || read.files >= MAX_MODULES) continue;
+    if (!d.as) seen.add(p);
+    read.files++;
     let msrc: string;
     try {
       msrc = readFileSync(p, "utf8");
@@ -552,7 +570,7 @@ function loadModules(decls: Decl[], dir: string, root: string | undefined, seen:
     const parsed = parseProgram(msrc);
     // (a module that uses itself as an instance is not read again)
     if (stack.includes(p)) continue;
-    out.push({ use: d, file: p, src: msrc, decls: parsed.decls, modules: loadModules(parsed.decls, path.dirname(p), root, seen, [...stack, p]) });
+    out.push({ use: d, file: p, src: msrc, decls: parsed.decls, modules: loadModules(parsed.decls, path.dirname(p), root, d.as ? new Set([...stack, p]) : seen, [...stack, p], read) });
   }
   return out;
 }

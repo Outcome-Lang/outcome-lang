@@ -31,6 +31,12 @@ const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 let settings: Settings = defaults;
 let hasConfig = false;
+/**
+ * Whether the compiler may run. Not in a VS Code folder the user has not said
+ * to trust: the compiler may be one that the folder has (its ol.sh and
+ * runtime/_build). Other editors do not say, and start the server themselves.
+ */
+let trusted = true;
 
 // ---------- analysis cache ----------
 
@@ -161,7 +167,9 @@ async function compile(uri: string): Promise<void> {
   const text = doc.getText();
   connection.sendNotification("outcomeLang/compilerStatus", { uri, state: "running" });
   try {
-    const result = await runCompiler(text, filePath(uri), settings.compiler);
+    const result: CompilerResult = trusted
+      ? await runCompiler(text, filePath(uri), settings.compiler)
+      : { kind: "unavailable", message: "the compiler runs once you trust this folder; until then only the built-in checks do" };
     cs.text = text;
     cs.result = result;
     connection.sendNotification("outcomeLang/compilerStatus", {
@@ -191,6 +199,7 @@ function scheduleCompile(uri: string, delay: number): void {
 
 connection.onInitialize((params): InitializeResult => {
   hasConfig = !!params.capabilities.workspace?.configuration;
+  trusted = (params.initializationOptions as { trusted?: boolean } | undefined)?.trusted !== false;
   return {
     capabilities: {
       textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
@@ -212,6 +221,11 @@ connection.onInitialize((params): InitializeResult => {
     },
     serverInfo: { name: "outcome-lang", version: "0.1.0" },
   };
+});
+
+connection.onNotification("outcomeLang/trusted", () => {
+  trusted = true;
+  for (const doc of documents.all()) scheduleCompile(doc.uri, 0);
 });
 
 connection.onInitialized(async () => {
