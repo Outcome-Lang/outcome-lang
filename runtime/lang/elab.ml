@@ -4273,6 +4273,7 @@ let cross_reason (spec : (string * int) list) (rels : (string * rel_info) list) 
       | [] -> "it reads across partitions")
 
 let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : (C.rule * pos) list) (prog : C.prog)
+    (jsons : (string * (string * (C.jpath * C.jshape) list)) list)
     : (string * int) list * string list =
   match List.filter_map (function DPartition (rs, col, p) -> Some (rs, col, p) | _ -> None) decls with
   | [] -> ([], [])
@@ -4345,7 +4346,8 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
           derived
       done;
       let spec = !spec in
-      let tick_names = if List.mem_assoc "tick" rels then [ "tick" ] else [] in
+      (* what every tick has, whatever its event (Platform.event_facts) *)
+      let tick_names = List.filter (fun n -> List.mem_assoc n rels) [ "tick"; "time" ] in
       let fake names = List.map (fun n -> (n, [])) names in
       (* a rule making an output from one partition without naming it
          (Partition.proj_head): local too *)
@@ -4362,18 +4364,21 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
       (* which kinds of tick run alone *)
       let has n = List.mem_assoc n rels in
       let inputs_of_role f = List.filter_map (fun (n, ri) -> if ri.role = RInput && f n then Some n else None) rels in
-      let platform = [ "request"; "segment"; "form"; "tick"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ] in
+      (* the facts one HTTP request comes with (Platform.expand_event) *)
+      let http = [ "request"; "segment"; "form"; "header"; "cookie"; "random" ] in
+      let platform = http @ [ "tick"; "time"; "boot"; "clock"; "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ] in
       let msgs = List.filter_map (function DMsg (true, _, name, _, _) -> Some name | _ -> None) decls in
-      let others = inputs_of_role (fun n -> not (List.mem n platform) && not (List.mem n msgs)) in
+      let others = inputs_of_role (fun n -> not (List.mem n platform) && not (List.mem n msgs) && not (List.exists (fun (_, (d, _)) -> d = n) jsons)) in
       let ws = List.filter has [ "ws_msg"; "ws_arg" ] in
       let events =
-        (if has "request" then [ ("HTTP requests", List.filter has [ "request"; "segment"; "form" ]) ] else [])
+        (if List.exists has http then [ ("HTTP requests", List.filter has http) ] else [])
         @ List.map (fun m -> (m, ws @ [ m ])) msgs
         @ (if ws <> [] then [ ("other messages", ws) ] else [])
         @ List.filter_map
             (fun (n, what) -> if has n then Some (what, [ n ]) else None)
             [ ("ws_open", "connections opening"); ("ws_close", "connections closing"); ("boot", "boot"); ("clock", "clock") ]
-        @ List.map (fun n -> (n, [ n ])) others
+        (* a port's message, with the values read from its JSON (Platform.ext_facts) *)
+        @ List.map (fun n -> (n, n :: (match List.assoc_opt n jsons with Some (d, _) -> [ d ] | None -> []))) others
       in
       let alone, parallel =
         List.partition_map
@@ -7656,7 +7661,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
         (keyed, List.map (fun (r, at) -> ((match List.assq_opt r !changed with Some r' -> r' | None -> r), at)) rules)
       end
   in
-  let pspec, part_report = partitioning decls rels rules prog in
+  let pspec, part_report = partitioning decls rels rules prog jsons in
   let core_spec =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
       cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
