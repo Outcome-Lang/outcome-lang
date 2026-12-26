@@ -173,7 +173,8 @@ let sx_evidence x =
   List.iter (fun (k, tokens) ->
     require (not (Hashtbl.mem seen k)) "duplicate refutation query";
     Hashtbl.add seen k ();
-    require (List.for_all (fun t -> t <= 10) tokens) "invalid refutation tag";
+    (match tokens with t :: _ when t > 11 -> reject "invalid refutation tag" | _ -> ());
+    require (List.for_all (fun t -> t <= 32767) tokens) "invalid refutation tag";
     match C.read_refutation 4096 tokens with
     | Some (_, []) -> () | _ -> reject "malformed refutation tree") ps;
   ps

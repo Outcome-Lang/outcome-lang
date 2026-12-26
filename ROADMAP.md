@@ -7,13 +7,13 @@ The items below are intentionally deferred past v0.1.0 to keep the initial relea
 ## Near-Term (v0.2.x)
 
 ### Developer Ergonomics & Tooling
-- **`ol fmt`** — Canonical source formatter preserving comments and declarative block layout.
-- **`ol test`** — Built-in test runner for `.ol` tick traces, property counterexample regression tests, and HTTP route assertions without custom scripts.
+- ~~**`ol fmt`**~~ *(shipped)* — Canonical source formatter preserving comments and declarative block layout.
+- ~~**`ol test`**~~ *(shipped)* — Built-in test runner for declarative `test "name" { ... }` blocks (`http`, `tick`, `assert`, `reject`).
 - **Standalone LSP distribution** — Publish `outcome-lang-lsp` to npm and Open VSX / VS Code Marketplace alongside GitHub Releases.
 - **Homebrew / Winget / opam repository publishing** — First-class package manager formulas (`brew install outcome-lang`, `winget install`, `opam install outcome-lang`).
 
 ### Language & Standard Library
-- **User-defined generic functions** — Parametric polymorphism for user `fn` definitions (eliminating the current monomorphic specialization in `std/lists.ol`).
+- ~~**User-defined generic functions**~~ *(shipped)* — Parametric polymorphism (`fn f<T>(...)`) with call-site type inference, powering generic `std/lists.ol`.
 - **Additional scalar types** — Native `bytes` (beyond `list<int>`) and bounded/IEEE `float` (with deterministic Wasm semantics and proof rules).
 - **Richer `std/` library** — Date/time formatting, URL parsing, CSV/Markdown helpers, pagination primitives, and structured logging patterns.
 - **Improved proof diagnostics & counterexamples** — Clearer minimal counterexample minimization and automated fix suggestions for complex `always next` and `eventually` failures.

@@ -17,7 +17,7 @@ let max_literal = Z.of_string "4611686018427387903"
 
 let keywords =
   [ "input"; "state"; "view"; "output"; "init"; "next"; "not"; "if"; "then"; "else";
-    "let"; "in"; "fold"; "from"; "with"; "true"; "false"; "fn"; "answers"; "by";
+    "let"; "in"; "fold"; "foldl"; "from"; "with"; "true"; "false"; "fn"; "answers"; "by";
     "nil"; "none"; "match"; "enum" ]
 
 (* Longest first, so that "==" wins over "=". *)

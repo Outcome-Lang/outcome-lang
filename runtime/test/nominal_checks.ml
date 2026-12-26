@@ -64,7 +64,14 @@ let () =
   rejects "an id as its base, unconverted" (types ^ "output o(rid: int, u: int)\no(rid, UserId(n)) :- ev(rid, n, _).\n") "but this is a UserId";
   rejects "a title nothing checked" (types ^ "state t(x: Title)\nnext t(Title(s)) :- ev(_, _, s).\n") "is a Title";
   rejects "a refinement as an input" (types ^ "input bad(rid: int, x: Title)\n") "cannot be an enum";
-  rejects "a refinement inside another type" (types ^ "state t(x: option<Title>)\n") "inside another type";
+  rejects "an unchecked refinement inside option" (types ^ "state t(x: option<Title>)\nnext t(some(Title(s))) :- ev(_, _, s).\n") "cannot prove refinement Title";
+  rejects "an invalid refinement in init" (types ^ "state t(x: option<Title>)\ninit t(some(Title(\"\"))).\nnext t(x) :- t(x).\n") "violates refinement Title";
+  (match Elab.compile ~file:"ok_opt.ol" (types ^ "state t(x: option<Title>, ys: list<Title>)\nnext t(some(Title(s)), [Title(s)]) :- ev(_, _, s), len(s) > 0.\nnext t(none<Title>, nil<Title>) :- ev(_, _, s), len(s) == 0.\n") with
+   | _ -> ()
+   | exception Ast.Error (pos, m) -> fail "checked refinement in option/list failed at %s: %s" (Ast.show_pos pos) m);
+  (match Elab.compile ~file:"ok_branch.ol" (types ^ "state t(x: option<Title>)\nnext t(if len(s) > 0 then some(Title(s)) else none<Title>) :- ev(_, _, s).\n") with
+   | _ -> ()
+   | exception Ast.Error (pos, m) -> fail "branch-checked refinement in option failed at %s: %s" (Ast.show_pos pos) m);
   rejects "a match that misses a case" (types ^ "fn f(s: shape) = match s with Circle(r) => r.\n") "misses Empty";
   rejects "a case matched twice" (types ^ "fn f(a: action) = match a with Toggle => 1 | Toggle => 2 | Delete => 3.\n") "matched twice";
   rejects "an _ that is never reached" (types ^ "fn f(a: action) = match a with Toggle => 1 | Delete => 2 | _ => 3.\n") "never reached";
@@ -93,7 +100,7 @@ next fig(n, s) :- fig(n, s).
   in
   let first = Olc.Server.load_state stored ~db_path:(Some path) in
   let again = Olc.Server.load_state stored ~db_path:(Some path) in
-  Sys.remove path;
   if List.sort compare (Olc.Server.db_of first) <> List.sort compare (Olc.Server.db_of again) then fail "newtype and enum-with-values columns change when stored";
   if List.length (Olc.Server.db_of again) <> 3 then fail "stored facts lost";
+  (try Sys.remove path with Sys_error _ -> ());
   print_endline "nominal: newtype and enum-with-values columns read back from SQLite as they were stored"

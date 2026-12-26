@@ -47,6 +47,7 @@ class Parser {
   i = 0;
   private frames: { name: string; capacity: number }[] = [];
   private expanded = 0;
+  private activeTparams: string[] = [];
   constructor(private toks: Token[], private src: string, private shared: Shared) {}
 
   peek(): Token { return this.toks[this.i]; }
@@ -167,8 +168,9 @@ class Parser {
             return { t: "result", ok, err };
           }
       }
-      // a declared enum, or a name for a type
+      // a declared enum, type variable, or a name for a type
       this.advance();
+      if (this.activeTparams.includes(t.text)) return { t: "var", name: t.text };
       this.shared.typeRefs.push({ name: t.text, start: t.start, end: t.end });
       return this.shared.aliases.get(t.text) ?? { t: "enum", name: t.text };
     } else if (this.isSym("(") && !this.namedParts()) {
@@ -254,8 +256,8 @@ class Parser {
       }
       return this.mk({ k: "matchCases", e, cases }, p, p);
     }
-    if (this.isKw("fold")) {
-      this.advance();
+    if (this.isKw("fold") || this.isKw("foldl")) {
+      const k = this.advance().text as "fold" | "foldl";
       const l = this.parseExpr();
       this.expectKw("from");
       const init = this.parseExpr();
@@ -267,7 +269,7 @@ class Parser {
       this.expectSym(")");
       this.expectSym("=>");
       const body = this.parseExpr();
-      return this.mk({ k: "fold", l, init, x, acc, body }, p, p);
+      return this.mk({ k, l, init, x, acc, body }, p, p);
     }
     return this.parseOr();
   }
@@ -462,7 +464,7 @@ class Parser {
           this.expectSym(">");
           return this.mk({ k: "none", ty }, p, p);
         }
-        if (t.text === "if" || t.text === "let" || t.text === "fold")
+        if (t.text === "if" || t.text === "let" || t.text === "fold" || t.text === "foldl")
           this.fail(`${t.text} inside a larger expression needs parentheses: write (${t.text} ...)${
             t.text === "if" ? ', e.g. "a" ++ (if c then "x" else "y") ++ "b"' : ""}`);
         if (t.text === "not") this.fail("not is for rule bodies (not fact(...)); in an expression write !(condition)");
@@ -578,13 +580,13 @@ class Parser {
     const named = lastArg?.k === "named" ? lastArg : undefined;
     const last = named ? named.e : lastArg;
     const agg = (h: Omit<Head, "name" | "args" | "pos">): Head => ({ name, args: args.slice(0, -1), ...h, aggCol: named?.col, pos: p });
-    if (last && last.k === "call" && last.f.name === "collect" && last.args.length === 1)
-      return agg({ agg: last.args[0], aggCall: last, aggKind: "collect" });
-    // count(), sum(e), min(e), max(e): aggregates over the body's solutions
-    if (last && last.k === "call" && last.f.name === "count" && last.args.length === 0)
-      return agg({ aggCall: last, aggKind: "count" });
-    if (last && last.k === "call" && ["sum", "min", "max"].includes(last.f.name) && last.args.length === 1)
-      return agg({ agg: last.args[0], aggCall: last, aggKind: last.f.name as "sum" | "min" | "max" });
+    if (last && last.k === "call" && (last.f.name === "collect" || last.f.name === "collect0") && last.args.length === 1)
+      return agg({ agg: last.args[0], aggCall: last, aggKind: last.f.name as "collect" | "collect0" });
+    // count(), count0(), sum(e), sum0(e), min(e), max(e): aggregates over the body's solutions
+    if (last && last.k === "call" && (last.f.name === "count" || last.f.name === "count0") && last.args.length === 0)
+      return agg({ aggCall: last, aggKind: last.f.name as "count" | "count0" });
+    if (last && last.k === "call" && ["sum", "sum0", "min", "max"].includes(last.f.name) && last.args.length === 1)
+      return agg({ agg: last.args[0], aggCall: last, aggKind: last.f.name as "sum" | "sum0" | "min" | "max" });
     return { name, args, pos: p };
   }
 
@@ -692,14 +694,34 @@ class Parser {
     }
     if (this.isIdent("otherwise") && this.isSym("{", this.peek2())) {
       // otherwise { rules }: for requests of no route's shape, unrouted(rid)
+      // (or unrouted#req(rid, method, path) when method/path are referenced).
       this.advance();
       const at = { pos: t.start, start: t.start, end: t.end };
       const rid: Expr = {
         k: "call", f: { name: "unrouted", start: t.start, end: t.end }, args: [{ k: "var", name: "rid", ...at }], synthetic: true, ...at,
       };
-      const rules = this.blockRules("otherwise", rid, () => {});
-      if (!rules.length) this.fail("this otherwise block has no rules", t);
-      return rules;
+      const rawRules = this.blockRules("otherwise", rid, () => {});
+      if (!rawRules.length) this.fail("this otherwise block has no rules", t);
+      const anyMp = rawRules.some((d) => {
+        if (d.d !== "rule") return false;
+        const names = declNames(d).map((x) => x.name);
+        const hasReq = d.body.some((l) => l.l === "expr" && l.e.k === "call" && l.e.f.name === "request");
+        return !hasReq && (names.includes("method") || names.includes("path"));
+      });
+      if (!anyMp) return rawRules;
+      return rawRules.map((d) => {
+        if (d.d !== "rule") return d;
+        const names = declNames(d).map((x) => x.name);
+        const hdReq: Expr = {
+          k: "call", f: { name: "unrouted#req", start: t.start, end: t.end }, synthetic: true, ...at,
+          args: [
+            { k: "var", name: "rid", ...at },
+            names.includes("method") ? { k: "var", name: "method", ...at } : { k: "wild", ...at },
+            names.includes("path") ? { k: "var", name: "path", ...at } : { k: "wild", ...at },
+          ],
+        };
+        return { ...d, body: [{ l: "expr" as const, e: hdReq }, ...d.body.slice(1)] };
+      });
     }
     if (this.isIdent("route") && this.peek2().kind === "ident") return this.parseRoute();
     const d = this.parseDecl();
@@ -833,19 +855,20 @@ class Parser {
     });
     const view = atom(r.name.name, [rid, ...params]);
     const bad = atom(`${r.name.name}#bad`, [rid, ...carried]);
-    // in a bad request only rid and the path's str values are known
+    // in a bad request rid, the path's str values, and raw_<param> for any path segment or form field are known
+    const rawParams = params.map((x) => `raw_${x.name}`);
     const lost = params.filter((x) => !carried.some((c) => c.name === x.name));
     const checkBad = (d: Decl) => {
       const hit = declNames(d).find((x) => lost.some((l) => l.name === x.name));
       if (hit)
         throw new ParseError(hit.start, Math.max(hit.end, hit.start + 1),
-          `${hit.name} did not decode in a bad request: only rid${carried.map((c) => `, ${c.name}`).join("")} ${carried.length ? "are" : "is"} known here (name another value differently)`);
+          `${hit.name} did not decode in a bad request: only rid${carried.map((c) => `, ${c.name}`).join("")} ${carried.length ? "are" : "is"} known here (use raw_${hit.name} for its raw text, or name another value differently)`);
     };
     const badOk = (t: Token) => {
       if (!params.length) this.fail("this route has no values to decode, so no request of its shape is bad", t);
     };
     this.expectSym("{");
-    const rules: Decl[] = [];
+    const tagged: { isBad: boolean; decl: Decl }[] = [];
     for (;;) {
       const t = this.peek();
       if (this.isSym("}")) { this.advance(); break; }
@@ -856,13 +879,28 @@ class Parser {
         this.advance();
         const d = this.blockRule(`${where}, a bad request`, bad);
         checkBad(d);
-        rules.push(d);
+        tagged.push({ isBad: true, decl: d });
       } else if (this.isIdent("bad") && this.isSym("{", this.peek2())) {
         badOk(t);
         this.advance();
-        rules.push(...this.blockRules(`${where}, a bad request`, bad, checkBad));
-      } else rules.push(this.blockRule(where, view));
+        for (const d of this.blockRules(`${where}, a bad request`, bad, checkBad)) tagged.push({ isBad: true, decl: d });
+      } else tagged.push({ isBad: false, decl: this.blockRule(where, view) });
     }
+    const anyRaw = tagged.some(({ isBad, decl }) => isBad && declNames(decl).some((x) => rawParams.includes(x.name)));
+    const rules = tagged.map(({ isBad, decl }) => {
+      if (!(isBad && anyRaw) || decl.d !== "rule") return decl;
+      const used = declNames(decl).map((x) => x.name);
+      const rawArgs: Expr[] = rawParams.map((rn) =>
+        used.includes(rn)
+          ? { k: "var", name: rn, pos: nameAt.start, start: nameAt.start, end: nameAt.end }
+          : { k: "wild", pos: nameAt.start, start: nameAt.start, end: nameAt.end });
+      const hdRaw: Expr = {
+        k: "call", f: { name: `${r.name.name}#bad_raw`, start: nameAt.start, end: nameAt.end },
+        args: [v(rid), ...carried.map(v), ...rawArgs], synthetic: true,
+        pos: nameAt.start, start: nameAt.start, end: nameAt.end,
+      };
+      return { ...decl, body: [{ l: "expr" as const, e: hdRaw }, ...decl.body.slice(1)] };
+    });
     return [{ ...r, end: this.prevEnd() }, ...rules];
   }
 
@@ -1089,19 +1127,48 @@ class Parser {
       this.expectSym(".");
       return done({ d: "nominal", kw, name, base, pred });
     }
+    if (this.isIdent("test") && this.peek2().kind === "string") {
+      this.advance();
+      const name = this.advance().text;
+      this.expectSym("{");
+      let depth = 1;
+      while (depth > 0 && this.peek().kind !== "eof") {
+        if (this.isSym("{")) depth++;
+        else if (this.isSym("}")) depth--;
+        this.advance();
+      }
+      if (depth !== 0) this.fail(`test ${JSON.stringify(name)} has no closing }`);
+      return done({ d: "test", name });
+    }
     if (this.isKw("fn")) {
       this.advance();
       const name = this.ident();
-      this.expectSym("(");
-      const params = this.listUntil((): Param => {
-        const x = this.typedName("parameter");
-        return { name: x, ty: this.parseType() };
-      }, ")");
-      this.expectSym(")");
-      this.expectSym("=");
-      const body = this.parseExpr();
-      this.expectDot("fn");
-      return done({ d: "fn", name, params, body });
+      let tparams: Name[] | undefined;
+      if (this.isSym("<")) {
+        this.advance();
+        tparams = this.sepBy(() => this.ident(), ",");
+        this.expectSym(">");
+        tparams.forEach((tp, idx) => {
+          if (tparams!.slice(0, idx).some((x) => x.name === tp.name))
+            this.fail(`fn ${name.name} names type parameter ${tp.name} twice`, { kind: "ident", text: tp.name, start: tp.start, end: tp.end });
+        });
+      }
+      const saved = this.activeTparams;
+      this.activeTparams = (tparams ?? []).map((x) => x.name);
+      try {
+        this.expectSym("(");
+        const params = this.listUntil((): Param => {
+          const x = this.typedName("parameter");
+          return { name: x, ty: this.parseType() };
+        }, ")");
+        this.expectSym(")");
+        this.expectSym("=");
+        const body = this.parseExpr();
+        this.expectDot("fn");
+        return done({ d: "fn", name, tparams, params, body });
+      } finally {
+        this.activeTparams = saved;
+      }
     }
     if (this.isIdent("checked") && (this.isIdent("key", this.peek2()) || this.isIdent("always", this.peek2()) || this.isKw("answers", this.peek2()))) {
       // an outcome allowed to stay a run-time check when the compiler cannot prove it
@@ -1713,7 +1780,7 @@ export function declNames(d: Decl): Name[] {
       case "un": case "proj": case "field": case "ok": case "err": ex(e.a); return;
       case "named": ex(e.e); return;
       case "if": ex(e.c); ex(e.a); ex(e.b); return;
-      case "fold": ex(e.l); ex(e.init); ex(e.body); return;
+      case "fold": case "foldl": ex(e.l); ex(e.init); ex(e.body); return;
       case "stack": case "slot": childExprs(e).forEach(ex); return;
       case "match": ex(e.e); ex(e.none); ex(e.some); return;
       case "record": e.fs.forEach((f) => ex(f.e)); return;

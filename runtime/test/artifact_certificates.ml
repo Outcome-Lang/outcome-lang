@@ -104,6 +104,8 @@ let () =
   refuses "forged contradiction" "certificate rejected"
     (verify wasm (with_evidence (L [L [k; L [A "1"]]])));
   refuses "unknown proof rule" "invalid refutation tag"
+    (verify wasm (with_evidence (L [L [k; L [A "12"]]])));
+  refuses "truncated lia proof" "malformed refutation tree"
     (verify wasm (with_evidence (L [L [k; L [A "11"]]])));
   refuses "truncated proof" "malformed refutation tree"
     (verify wasm (with_evidence (L [L [k; L [A "10"; A "0"]]])));

@@ -78,7 +78,7 @@ step.ol:5:3: cannot prove this property:
   Add a condition to the rule, or state a property of a fact it reads (always ... => ...).
 ```
 
-Apply the guard (or run `ol check --fix`), and the invariant is proved across **every** possible input:
+Apply the guard (or run `ol check --fix --allow-narrowing`), and the invariant is proved across **every** possible input:
 
 ```ol
 out(r, n + 1) :- num(r, n), instruction(r, i), i == "+", 0 <= (n + 1), (n + 1) <= 100.
@@ -91,15 +91,16 @@ proved for every run:
   5    always out(rid, n) => n >= 0 && n <= 100.   (2 rules)
 ```
 
-> **Note on `--fix`:** Adding a guard like `0 <= (n + 1) && (n + 1) <= 100` proves the invariant by narrowing which inputs match (out-of-range inputs produce no `out` fact). Pair guards with `answers` (or `route` blocks) when every request must receive an explicit response or error, and always review `--fix` / `--stopgap` edits.
+> **Note on `--fix`:** Adding a guard like `0 <= (n + 1) && (n + 1) <= 100` proves the invariant by narrowing which inputs match (out-of-range inputs produce no `out` fact). By default, `ol check --fix` refuses silent domain-narrowing edits so neither you nor a coding agent accidentally drops requests to satisfy a proof; pass `--allow-narrowing` to opt in explicitly (and `ol check --fix` rolls back any narrowing edit that breaks `answers` totality). Pair guards with `answers` (or `route` blocks) when every request must receive an explicit response or error.
 
 ## Beyond Toys: What You Can Build in `ol`
 
+- **Verified linear arithmetic & constructor proofs**: An untrusted exact-rational Simplex + Chvátal-Gomory cut + branch-and-bound solver produces Farkas/cut/split certificates checked in linear time by a Rocq-verified checker (`Props.lia_cert_ok`), alongside symbolic constructor disjointness for enums, `option`, `result`, and lists.
 - **Persistent state & proved migrations**: Carry state between ticks in SQLite with WAL durability, and evolve schemas safely using `from stored` migration rules checked against your new invariants.
-- **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
-- **Transactional HTTP & WebSocket backends**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3) with typed routes, refinements, sessions, egress confinement (`to net`), and SQLite WAL persistence.
+- **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), static Wasm 62-bit integer overflow bounds (`--check-overflow`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
+- **Transactional HTTP & WebSocket backends**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3) with typed routes, refinements (including inside `option<T>` / `list<T>`), generic functions (`fn f<T>`), sessions, egress confinement (`to net`), and SQLite WAL persistence.
 - **Sandbox admission & certified WebAssembly**: Compute static reference-evaluator tick cost bounds (`CostCheck.sandbox_tick`) alongside Wasmtime linear-memory and per-call timeout ceilings for untrusted code, and emit portable cross-tick `.wasm` + `.olcert` artifacts (`ol-carried-proved-v1`, for flat-column state programs within the proved primitive subset) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
-- **Standard library & editor tooling**: 7 core `std/*.ol` modules (`lists`, `text`, `money`, `ratelimit`, `ws`, `json`, `codestyles`), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
+- **Standard library, formatter, test runner & editor tooling**: 7 core `std/*.ol` modules (`lists`, `text`, `money`, `ratelimit`, `ws`, `json`, `codestyles`), canonical formatter (`ol fmt`), declarative tick/HTTP test runner (`ol test`), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
 
 ## Ecosystem Repositories
 
@@ -160,14 +161,14 @@ Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with
 - **Proof-branch blowups can happen**: Checking all possible execution branches at compile time is harder than running a typechecker. Complex rules with many disjunctive branches can slow down proof checking; `ol` warns about slow obligations and caches proofs per obligation in `.ol-cache/`, though structuring rules cleanly still matters.
 - **Static proofs vs. runtime monitors**: `always`, `always next`, `key`, `answers`, `eventually`, and `to net` egress contracts are proved statically (with `always` over `state` constrained to a single row's own columns, and folds, strings, lists, and non-linear arithmetic treated as opaque). `foreign ... references`, `promise ... => next`, `limit`, and `checked` outcomes are enforced at runtime by verified monitors rather than static proofs.
 - **Wasm & `--sandbox` proof boundaries**:
-  - Core semantics and proofs operate over unbounded exact integers (`Z`), while the Wasm backend narrows integers to 62-bit (`in_range_62`) and traps on overflow, linear-memory exhaustion, or per-call timeout. End-to-end Wasm theorems (`GirWasmEndToEnd`, `CarriedArtifactSound`) prove soundness on **normal return** (partial correctness); in `--sandbox`, traps terminate the instance/server before commit.
+  - Core semantics and proofs operate over unbounded exact integers (`Z`), while the Wasm backend narrows integers to 62-bit (`in_range_62`) and traps on overflow, linear-memory exhaustion, or per-call timeout. Use `ol check --check-overflow` (and `checked_add`/`checked_sub`/`checked_mul`/`checked_neg`) to prove Wasm 62-bit arithmetic stays in range at compile time. End-to-end Wasm theorems (`GirWasmEndToEnd`, `CarriedArtifactSound`) prove soundness on **normal return** (partial correctness); in `--sandbox`, traps terminate the instance/server before commit.
   - Sandbox admission cost bounds (`CostCheck.sandbox_tick`) bound abstract work units of the **reference incremental evaluator**, not Wasm instruction counts or host RSS; Wasmtime enforces separate runtime linear-memory (≤128 MiB) and ~100 ms per-call ceilings.
   - Default Wasm execution uses `WasmLib.mixed_lib` (with unproved benchmark primitive fallbacks); only `ol gen wasm` / `olverify` (`ol-carried-proved-v1`) and `OL_WASM_LIB=proved` are covered by the end-to-end Wasm proofs, and `ol-carried-proved-v1` requires flat state columns, excludes page primitives, and enforces explicit certificate node caps (large inlined helpers such as `std/json.ol` can exceed them).
 - **In-memory single-node state & pre-1.0 stability**: Active state must fit in RAM (SQLite is the durability/WAL sink), and there are no long-term stability promises yet (see [docs/stability.md](docs/stability.md)). Take it for a spin, throw your coding agent at it, break things, and open issues!
 
 ## Formal Verification & Trust Boundary
 
-`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 417 `.v` files).
+`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 429 `.v` files).
 
 - **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all audited theorems across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, and `extraction/WasmBackendAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
 - **Explicit TCB**: The surface frontend/elaborator (`runtime/lang/`), Wasm binary encoder (`WasmSubEncode.encode`), default `WasmLib.mixed_lib` fallbacks, Wasmtime, and native HTTP/TLS/SQLite/net-port host glue remain outside the proved kernel. See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for the full trust boundary.

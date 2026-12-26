@@ -48,6 +48,7 @@ export interface PartInfo extends Source {
 
 export interface FnInfo {
   name: Name;
+  tparams?: Name[];
   params: Param[];
   body: Expr;
   decl: Decl & { d: "fn" };
@@ -158,26 +159,42 @@ export const BUILTINS: Record<string, { sig: string; doc: string }> = {
     sig: "collect(e)",
     doc: "Only as the last argument of a rule head: groups the body's solutions by the other head arguments and gives each group the sorted, duplicate-free list of `e` values. An empty group produces no fact.",
   },
+  collect0: {
+    sig: "collect0(e)",
+    doc: "Total empty-default `collect(e)`: emits `nil<T>` when no solutions match for a group bound by leading group literals.",
+  },
   count: {
     sig: "count()",
     doc: "Only as the last argument of a rule head: the number of the body's solutions in each group of the other head arguments (an int). Without other head arguments, 0 when nothing matches.",
+  },
+  count0: {
+    sig: "count0()",
+    doc: "Total empty-default `count()`: emits `0` when no solutions match for a group bound by leading group literals.",
   },
   sum: {
     sig: "sum(e)",
     doc: "Only as the last argument of a rule head: the sum of the int `e` over the body's solutions in each group (each solution counts once, equal values too). Without other head arguments, 0 when nothing matches.",
   },
+  sum0: {
+    sig: "sum0(e)",
+    doc: "Total empty-default `sum(e)`: emits `0` when no solutions match for a group bound by leading group literals.",
+  },
   min: { sig: "min(e)", doc: "Only as the last argument of a rule head: the least int `e` over the body's solutions in each group." },
   max: { sig: "max(e)", doc: "Only as the last argument of a rule head: the greatest int `e` over the body's solutions in each group." },
+  checked_add: { sig: "checked_add(a: int, b: int): option<int>", doc: "Adds `a + b`, returning `some(r)` if within Wasm 62-bit integer range `[-2^62, 2^62 - 1]`, or `none` on overflow." },
+  checked_sub: { sig: "checked_sub(a: int, b: int): option<int>", doc: "Subtracts `a - b`, returning `some(r)` if within Wasm 62-bit integer range `[-2^62, 2^62 - 1]`, or `none` on overflow." },
+  checked_mul: { sig: "checked_mul(a: int, b: int): option<int>", doc: "Multiplies `a * b`, returning `some(r)` if within Wasm 62-bit integer range `[-2^62, 2^62 - 1]`, or `none` on overflow." },
+  checked_neg: { sig: "checked_neg(a: int): option<int>", doc: "Negates `-a`, returning `some(-a)` if within Wasm 62-bit integer range `[-2^62, 2^62 - 1]`, or `none` on overflow." },
 };
 
 /** Builtins that are only aggregates in a rule head: a program may name its own functions so. */
-export const AGGREGATES = ["count", "sum", "min", "max"];
+export const AGGREGATES = ["count", "count0", "sum", "sum0", "min", "max"];
 
 /** The names the compiler takes as built-ins before the program's functions: a function cannot have one. */
 export const BUILTIN_NAMES = [
   "show", "escape", "len", "join", "text", "raw", "int", "some", "chars", "lower", "upper", "length",
-  "starts_with", "collect", "enumerate", "slice", "slice_chars", "byte", "u8_at", "bounded_iter", "from_byte", "find", "split", "repeat", "rev",
-  "sha256", "hmac_sha256", "password_hash",
+  "starts_with", "collect", "collect0", "count0", "sum0", "enumerate", "slice", "slice_chars", "byte", "u8_at", "bounded_iter", "from_byte", "find", "split", "repeat", "rev",
+  "sha256", "hmac_sha256", "password_hash", "checked_add", "checked_sub", "checked_mul", "checked_neg",
 ];
 
 /** The HTTP platform's relations, as a program declares them (docs/language.md, The HTTP platform). */
@@ -443,8 +460,29 @@ class Checker {
   /** The program's own functions, by name (for isFact before they are elaborated). */
   fnNames = new Set<string>();
 
+  fitsTy(have: Ty, want: Ty): boolean {
+    if (tyEq(have, want)) return true;
+    if (have.t === "enum") {
+      const n = this.nominalOf(have.name);
+      if (n?.pred && this.fitsTy(n.base, want)) return true;
+    }
+    if (have.t === "list" && want.t === "list") return this.fitsTy(have.elem, want.elem);
+    if (have.t === "opt" && want.t === "opt") return this.fitsTy(have.elem, want.elem);
+    if (have.t === "pair" && want.t === "pair") return this.fitsTy(have.a, want.a) && this.fitsTy(have.b, want.b);
+    if (have.t === "result" && want.t === "result") return this.fitsTy(have.ok, want.ok) && this.fitsTy(have.err, want.err);
+    if (have.t === "rec" && want.t === "rec") {
+      return have.fs.length === want.fs.length &&
+        have.fs.every(([k, ty], i) => k === want.fs[i][0] && this.fitsTy(ty, want.fs[i][1]));
+    }
+    return false;
+  }
+
+  fits(e: Expr, have: Ty, want: Ty): boolean {
+    return this.fitsTy(have, want) || fits(e, have, want);
+  }
+
   want(t: Ty, got: Ty, what: Expr): void {
-    if (!fits(what, got, t))
+    if (!this.fits(what, got, t))
       this.fail(what.pos, what, `expected ${showTy(t)} here but this has type ${showTy(got)}${this.hint(t, got)}`);
   }
 
@@ -628,9 +666,10 @@ class Checker {
         this.varTypes.set(e.x.start, ta);
         return this.elab([[e.x.name, ta], ...env], e.b);
       }
-      case "fold": {
+      case "fold":
+      case "foldl": {
         const tl = this.elab(env, e.l);
-        if (tl.t !== "list") this.fail(e.l.pos, e.l, `fold needs a list, but this is a ${showTy(tl)}`);
+        if (tl.t !== "list") this.fail(e.l.pos, e.l, `${e.k} needs a list, but this is a ${showTy(tl)}`);
         const ti = this.elab(env, e.init);
         this.varTypes.set(e.x.start, tl.elem);
         this.varTypes.set(e.acc.start, ti);
@@ -727,7 +766,7 @@ class Checker {
     const arg = (i: number, t: Ty) => {
       const a = args[i];
       const ta = this.elab(env, a);
-      if (!fits(a, ta, t)) this.fail(a.pos, a, `${f} expects a ${showTy(t)} here but this is a ${showTy(ta)}${this.hint(t, ta)}`);
+      if (!this.fits(a, ta, t)) this.fail(a.pos, a, `${f} expects a ${showTy(t)} here but this is a ${showTy(ta)}${this.hint(t, ta)}`);
     };
     const uc = this.unionCase(f);
     if (uc) {
@@ -819,6 +858,12 @@ class Checker {
         if (tl.t !== "list") this.fail(e.pos, e, `rev takes a list, but this is a ${showTy(tl)}`);
         return tl;
       }
+      case "checked_add":
+      case "checked_sub":
+      case "checked_mul":
+        arity(2); arg(0, TInt); arg(1, TInt); return { t: "opt", elem: TInt };
+      case "checked_neg":
+        arity(1); arg(0, TInt); return { t: "opt", elem: TInt };
       case "collect": this.fail(e.pos, e, "collect(...) can only be the last argument of a rule head");
       case "enumerate": {
         arity(1);
@@ -836,6 +881,73 @@ class Checker {
         `unknown function ${f}: no fn, builtin or declared relation has this name (a relation must be declared, e.g. view ${f}(rid: int, x: str), and is used only as a literal in a rule body, never inside an expression)`);
     if (this.calling.includes(f)) this.fail(e.pos, e, `function ${f} calls itself; functions cannot recurse`);
     arity(fn.params.length);
+    if (fn.tparams && fn.tparams.length > 0) {
+      const actuals = args.map((a) => this.elab(env, a));
+      const subst = new Map<string, Ty>();
+      const unify = (pat: Ty, act: Ty): boolean => {
+        if (pat.t === "var") {
+          const prev = subst.get(pat.name);
+          if (prev) return tyEq(prev, act);
+          subst.set(pat.name, act);
+          return true;
+        }
+        if (pat.t === "list" && act.t === "list") return unify(pat.elem, act.elem);
+        if (pat.t === "opt" && act.t === "opt") return unify(pat.elem, act.elem);
+        if (pat.t === "pair" && act.t === "pair") return unify(pat.a, act.a) && unify(pat.b, act.b);
+        if (pat.t === "result" && act.t === "result") return unify(pat.ok, act.ok) && unify(pat.err, act.err);
+        if (pat.t === "rec" && act.t === "rec" && pat.fs.length === act.fs.length)
+          return pat.fs.every(([k, t], j) => k === act.fs[j][0] && unify(t, act.fs[j][1]));
+        if (tyEq(pat, act)) return true;
+        if (act.t === "enum") {
+          const n = this.nominalOf(act.name);
+          if (n?.pred && tyEq(n.base, pat)) return true;
+        }
+        return false;
+      };
+      const subTy = (t: Ty): Ty => {
+        switch (t.t) {
+          case "var": return subst.get(t.name) ?? t;
+          case "list": return { t: "list", elem: subTy(t.elem) };
+          case "opt": return { t: "opt", elem: subTy(t.elem) };
+          case "pair": return { t: "pair", a: subTy(t.a), b: subTy(t.b) };
+          case "result": return { t: "result", ok: subTy(t.ok), err: subTy(t.err) };
+          case "rec": return { t: "rec", fs: t.fs.map(([k, x]): [string, Ty] => [k, subTy(x)]) };
+          default: return t;
+        }
+      };
+      const subEx = (ex: Expr): Expr => {
+        switch (ex.k) {
+          case "nil": case "none": return { ...ex, ty: subTy(ex.ty) };
+          case "ok": case "err": return { ...ex, ty: subTy(ex.ty), a: subEx(ex.a) };
+          case "call": return { ...ex, args: ex.args.map(subEx) };
+          case "bin": return { ...ex, a: subEx(ex.a), b: subEx(ex.b) };
+          case "un": case "proj": case "field": return { ...ex, a: subEx(ex.a) };
+          case "tuple": case "list": return { ...ex, es: ex.es.map(subEx) };
+          case "if": return { ...ex, c: subEx(ex.c), a: subEx(ex.a), b: subEx(ex.b) };
+          case "let": return { ...ex, a: subEx(ex.a), b: subEx(ex.b) };
+          case "fold": case "foldl": return { ...ex, l: subEx(ex.l), init: subEx(ex.init), body: subEx(ex.body) };
+          case "record": return { ...ex, fs: ex.fs.map((fld) => ({ ...fld, e: subEx(fld.e) })) };
+          case "with": return { ...ex, a: subEx(ex.a), fs: ex.fs.map((fld) => ({ ...fld, e: subEx(fld.e) })) };
+          case "match": return { ...ex, e: subEx(ex.e), none: subEx(ex.none), some: subEx(ex.some) };
+          case "matchCases": return { ...ex, e: subEx(ex.e), cases: ex.cases.map((c) => ({ ...c, body: subEx(c.body) })) };
+          default: return ex;
+        }
+      };
+      fn.params.forEach((p, i) => {
+        if (!unify(p.ty, actuals[i]))
+          this.fail(e.pos, args[i], `${f} expects ${showTy(subTy(p.ty))} here, but got ${showTy(actuals[i])}`);
+      });
+      for (const tp of fn.tparams)
+        if (!subst.has(tp.name)) this.fail(e.pos, e, `cannot infer type parameter ${tp.name} in call to ${f}`);
+      const instParams: Param[] = fn.params.map((p) => ({ name: p.name, ty: subTy(p.ty) }));
+      const instBody = subEx(fn.body);
+      this.calling.push(f);
+      try {
+        return this.elab(paramEnv(instParams), instBody);
+      } finally {
+        this.calling.pop();
+      }
+    }
     fn.params.forEach((p, i) => arg(i, p.ty));
     if (fn.fixed) return fn.ret ?? TUnit;
     this.calling.push(f);
@@ -1063,13 +1175,13 @@ class Checker {
         if (onlyCols && !onlyCols.includes(i)) return;
         const a = h.args[i];
         const ta = this.elab(env, a);
-        if (!fits(a, ta, t)) this.fail(a.pos, a, `column ${cn.name} of ${n} is a ${showTy(t)}, but this is a ${showTy(ta)}${this.hint(t, ta)}`);
+        if (!this.fits(a, ta, t)) this.fail(a.pos, a, `column ${cn.name} of ${n} is a ${showTy(t)}, but this is a ${showTy(ta)}${this.hint(t, ta)}`);
       });
     if (!h.aggCall) {
       if (h.args.length !== ncols) this.fail(h.pos, h.name, `${n} has ${ncols} columns but the head gives ${h.args.length}`);
       args(ri.cols);
-    } else if (h.aggKind !== "collect") {
-      // count(), sum(e), min(e), max(e): an int, over every solution of the body
+    } else if (h.aggKind !== "collect" && h.aggKind !== "collect0") {
+      // count(), count0(), sum(e), sum0(e), min(e), max(e): an int, over every solution of the body
       const what = h.aggKind!;
       if (h.args.length + 1 !== ncols) this.fail(h.pos, h.name, `${n} has ${ncols} columns but the head gives ${h.args.length + 1}`);
       const last = ri.cols[ncols - 1];
@@ -1084,7 +1196,7 @@ class Checker {
       if (h.args.length + 1 !== ncols) this.fail(h.pos, h.name, `${n} has ${ncols} columns but the head gives ${h.args.length + 1}`);
       const last = ri.cols[ncols - 1];
       const ta = this.elab(env, h.agg);
-      if (!tyEq(last.ty, { t: "list", elem: ta }))
+      if (!this.fitsTy({ t: "list", elem: ta }, last.ty))
         this.fail(h.agg.pos, h.agg,
           `collect gives a list<${showTy(ta)}>, but column ${last.name.name} of ${n} is a ${showTy(last.ty)}`);
       args(ri.cols.slice(0, ncols - 1));
@@ -1545,6 +1657,9 @@ class Checker {
         const badView = madeRel(`${name}#bad`, "view", badCols, r, `requests of the route's shape whose values do not decode`);
         if (!this.rels.has(name)) this.rels.set(name, { name: r.name, role: "view", cols: view.cols, decl: view });
         if (!this.rels.has(`${name}#bad`)) this.rels.set(`${name}#bad`, { name: badView.name, role: "view", cols: badView.cols, decl: badView });
+        const rawCols: [string, Ty][] = params.map((x) => [`raw_${x.name.name}`, TStr]);
+        const badRawView = madeRel(`${name}#bad_raw`, "view", [...badCols, ...rawCols], r, `bad requests of route ${r.method.name} ${r.path} with raw parameter text`);
+        if (!this.rels.has(`${name}#bad_raw`)) this.rels.set(`${name}#bad_raw`, { name: badRawView.name, role: "view", cols: badRawView.cols, decl: badRawView });
       });
     }
     for (const n of ["unrouted", "route#any"])
@@ -1557,6 +1672,8 @@ class Checker {
       const d = madeRel(n, "view", [["rid", TInt]], first, n === "unrouted" ? "requests of no route's shape" : "requests of some route's shape");
       if (!this.rels.has(n)) this.rels.set(n, { name: d.name, role: "view", cols: d.cols, decl: d });
     }
+    const unroutedReq = madeRel("unrouted#req", "view", [["rid", TInt], ["method", TStr], ["path", TStr]], first, "requests of no route's shape, with method and path");
+    if (!this.rels.has("unrouted#req")) this.rels.set("unrouted#req", { name: unroutedReq.name, role: "view", cols: unroutedReq.cols, decl: unroutedReq });
   }
 
   // ---------- answers ... else ----------
@@ -1760,7 +1877,7 @@ class Checker {
     // a part is in the pages whose tags use it
     for (const d of decls)
       if (d.d === "page" || d.d === "part") for (const e of d.errors) this.attempt(() => this.fail(e.pos, e, e.message));
-    decls = decls.flatMap((d) => (d.d === "page" ? d.rules : d.d === "part" ? [] : [d]));
+    decls = decls.flatMap((d) => (d.d === "page" ? d.rules : d.d === "part" || d.d === "test" ? [] : [d]));
     // the program's types first: enums, enums with values, newtypes and refinements
     for (const d of decls) if (d.d === "type") this.aliases.set(d.name.name, d.ty);
     // the names the other files of the program declare: the compiler merges a program's files
@@ -2009,24 +2126,31 @@ class Checker {
     // checked in the context of a caller's generated route relations.
     for (const d of decls) {
       if (d.d === "fn" && (!this.fns.has(d.name.name) || this.fns.get(d.name.name)!.imported))
-        this.fns.set(d.name.name, { name: d.name, params: d.params, body: d.body, decl: d });
+        this.fns.set(d.name.name, { name: d.name, tparams: d.tparams, params: d.params, body: d.body, decl: d });
       if (d.d === "fn") for (const p of d.params) this.attempt(() => this.checkTy(d.pos, p.name, p.ty));
     }
-    // a refinement is checked only as a relation's column, not inside another type; its condition
-    // is then a property of every such column (a condition over value, of the base type)
+    // Check every refinement predicate inside every non-input relation column (including
+    // inside option<T>, list<T>, result<T, E>, tuples, and records).
+    const checkRefinedTy = (t: Ty): void => {
+      switch (t.t) {
+        case "enum": {
+          const nom = this.nominalOf(t.name);
+          if (nom?.pred) {
+            const rt = this.elab([["value", nom.base]], nom.pred);
+            if (!tyEq(rt, TBool)) this.fail(nom.pred.pos, nom.pred, `a property's condition must be a bool, but this is a ${showTy(rt)}`);
+          } else if (nom) checkRefinedTy(nom.base);
+          return;
+        }
+        case "list": case "opt": checkRefinedTy(t.elem); return;
+        case "pair": checkRefinedTy(t.a); checkRefinedTy(t.b); return;
+        case "result": checkRefinedTy(t.ok); checkRefinedTy(t.err); return;
+        case "rec": t.fs.forEach(([, ft]) => checkRefinedTy(ft)); return;
+      }
+    };
     for (const d of [...decls, ...[...this.rels.values()].filter((r) => r.decl.via?.kind === "made").map((r) => r.decl)]) {
       if (d.d !== "rel" || d.role === "input") continue;
       this.attempt(() => {
-        for (const c of d.cols) {
-          const nom = c.ty.t === "enum" ? this.nominalOf(c.ty.name) : undefined;
-          if (nom?.pred) {
-            const t = this.elab([["value", nom.base]], nom.pred);
-            if (!tyEq(t, TBool)) this.fail(nom.pred.pos, nom.pred, `a property's condition must be a bool, but this is a ${showTy(t)}`);
-            continue;
-          }
-          if (this.refinedIn(c.ty))
-            this.fail(d.pos, c.name, `column ${c.name.name} of ${d.name.name} cannot hold a refinement inside another type (${showTy(c.ty)}): only a column that is one is checked`);
-        }
+        for (const c of d.cols) checkRefinedTy(c.ty);
       });
     }
     // the relations given to module instances have the columns their modules expect
@@ -2306,7 +2430,7 @@ function mentions(e: Expr, p: (f: string) => boolean): boolean {
     case "with": return m(e.a) || e.fs.some((f) => m(f.e));
     case "if": return m(e.c) || m(e.a) || m(e.b);
     case "stack": case "slot": return childExprs(e).some(m);
-    case "fold": return m(e.l) || m(e.init) || m(e.body);
+    case "fold": case "foldl": return m(e.l) || m(e.init) || m(e.body);
     case "match": return m(e.e) || m(e.none) || m(e.some);
     case "matchCases": return m(e.e) || e.cases.some((c) => m(c.body));
     default: return false;
@@ -2361,7 +2485,7 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>, fail: (pos
       case "nil": case "none": return { ...e, ty: tyOf(e, e.ty) };
       case "if": return { ...e, c: ex(e.c), a: ex(e.a), b: ex(e.b) };
       case "let": return { ...e, a: ex(e.a), b: ex(e.b) };
-      case "fold": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
+      case "fold": case "foldl": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
       case "record": return { ...e, fs: e.fs.map((f) => ({ ...f, e: ex(f.e) })) };
       case "with": return { ...e, a: ex(e.a), fs: e.fs.map((f) => ({ ...f, e: ex(f.e) })) };
       case "match": return { ...e, e: ex(e.e), none: ex(e.none), some: ex(e.some) };

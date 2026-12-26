@@ -26,7 +26,9 @@ export type Ty =
   /** result<T, E>: ok(x) or err(e) */
   | { t: "result"; ok: Ty; err: Ty }
   /** text that is HTML: built from literals, text(s) (escaped), raw(s) and ++ */
-  | { t: "html" };
+  | { t: "html" }
+  /** type parameter inside a generic [fn f<T>(...)] */
+  | { t: "var"; name: string };
 
 export const TInt: Ty = { t: "int" };
 export const TStr: Ty = { t: "str" };
@@ -40,6 +42,7 @@ export function showTy(ty: Ty): string {
     case "pair": return `(${showTy(ty.a)}, ${showTy(ty.b)})`;
     case "rec": return `(${ty.fs.map(([f, t]) => `${f}: ${showTy(t)}`).join(", ")})`;
     case "enum": return ty.name;
+    case "var": return ty.name;
     case "opt": return `option<${showTy(ty.elem)}>`;
     case "result": return `result<${showTy(ty.ok)}, ${showTy(ty.err)}>`;
     default: return ty.t;
@@ -51,7 +54,7 @@ export function tyEq(a: Ty, b: Ty): boolean {
   if (a.t === "list" || a.t === "opt") return tyEq(a.elem, (b as typeof a).elem);
   if (a.t === "pair") return tyEq(a.a, (b as typeof a).a) && tyEq(a.b, (b as typeof a).b);
   if (a.t === "result") return tyEq(a.ok, (b as typeof a).ok) && tyEq(a.err, (b as typeof a).err);
-  if (a.t === "enum") return a.name === (b as typeof a).name;
+  if (a.t === "enum" || a.t === "var") return a.name === (b as typeof a).name;
   if (a.t === "rec") {
     const fs = (b as typeof a).fs;
     return a.fs.length === fs.length && a.fs.every(([f, t], i) => f === fs[i][0] && tyEq(t, fs[i][1]));
@@ -93,6 +96,7 @@ export type ExprDesc =
   | { k: "if"; c: Expr; a: Expr; b: Expr }
   | { k: "let"; x: Name; a: Expr; b: Expr }
   | { k: "fold"; l: Expr; init: Expr; x: Name; acc: Name; body: Expr }
+  | { k: "foldl"; l: Expr; init: Expr; x: Name; acc: Name; body: Expr }
   /** (id: 1, title: "x") */
   | { k: "record"; fs: { name: Name; e: Expr }[] }
   /** r with (title: "y"): r, some fields changed */
@@ -129,7 +133,7 @@ export type Literal =
   | { l: "in"; xs: Name[]; e: Expr; pos: number; start: number; end: number }
   | { l: "expr"; e: Expr };
 
-export type AggKind = "collect" | "count" | "sum" | "min" | "max";
+export type AggKind = "collect" | "collect0" | "count" | "count0" | "sum" | "sum0" | "min" | "max";
 
 export interface Head {
   name: Name;
@@ -293,7 +297,8 @@ export type Decl =
    */
   | { d: "checked"; kw: Name; inner: Decl; form?: "promise" | "foreign"; pos: number; start: number; end: number }
   | { d: "init"; name: Name; args: Expr[]; pos: number; start: number; end: number }
-  | { d: "fn"; name: Name; params: Param[]; body: Expr; pos: number; start: number; end: number }
+  | { d: "fn"; name: Name; tparams?: Name[]; params: Param[]; body: Expr; pos: number; start: number; end: number }
+  | { d: "test"; name: string; pos: number; start: number; end: number }
   | { d: "key"; name: Name; cols: Name[]; pos: number; start: number; end: number }
   | {
       d: "answers";
@@ -436,7 +441,7 @@ export function childExprs(e: Expr): Expr[] {
     case "named": return [e.e];
     case "if": return [e.c, e.a, e.b];
     case "let": return [e.a, e.b];
-    case "fold": return [e.l, e.init, e.body];
+    case "fold": case "foldl": return [e.l, e.init, e.body];
     case "record": return e.fs.map((f) => f.e);
     case "with": return [e.a, ...e.fs.map((f) => f.e)];
     case "match": return [e.e, e.none, e.some];

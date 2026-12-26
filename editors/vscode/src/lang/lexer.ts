@@ -32,7 +32,7 @@ export interface LexError {
 
 export const KEYWORDS = [
   "input", "state", "view", "output", "init", "next", "not", "if", "then", "else",
-  "let", "in", "fold", "from", "with", "true", "false", "fn", "answers", "by", "nil",
+  "let", "in", "fold", "foldl", "from", "with", "true", "false", "fn", "answers", "by", "nil",
   "none", "match", "enum",
 ];
 
@@ -40,7 +40,7 @@ export const KEYWORDS = [
 export const SOFT_KEYWORDS = [
   "key", "always", "assume", "limit", "share", "partition", "shared", "use", "param", "export", "widget", "extern",
   "serve", "eventually", "checked", "promise", "route", "foreign", "update", "upsert", "delete", "add", "keep",
-  "rebuild", "prefer", "own", "on", "otherwise", "type", "newtype", "refine",
+  "rebuild", "prefer", "own", "on", "otherwise", "type", "newtype", "refine", "test",
 ];
 
 /** The largest literal a program may write: a native OCaml int's (2^62 - 1), the same everywhere. */

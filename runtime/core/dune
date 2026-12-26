@@ -1,4 +1,4 @@
 (library
  (name oc_core)
- (libraries zarith ol_budget ol_proof_hints gir_hook olcrypto)
+ (libraries zarith ol_budget ol_proof_hints ol_lia_solver gir_hook olcrypto)
  (flags (:standard -w -a)))

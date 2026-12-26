@@ -48,7 +48,7 @@ let inspect ~emit ~path decls =
     | EOk (_, e) | EErr (_, e) -> expr e
     | ECall (_, es) | ETuple es | EList es -> each es
     | EBin (_, a, b) | ELet (_, a, b) -> each [a; b]
-    | EIf (a, b, c) | EFold (a, b, _, _, c) | EMatch (a, b, _, c) -> each [a; b; c]
+    | EIf (a, b, c) | EFold (a, b, _, _, c) | EFoldl (a, b, _, _, c) | EMatch (a, b, _, c) -> each [a; b; c]
     | ERecord fields -> each (List.map snd fields)
     | EWith (e, fields) -> expr e; each (List.map snd fields)
     | EMatchCases (e, cases) -> expr e; List.iter (fun (_, _, e, _) -> expr e) cases
@@ -83,7 +83,7 @@ let inspect ~emit ~path decls =
     | SRow (_, None) | SCol (_, _, None) -> ()
   in
   let rec decl = function
-    | DFn (n, _, e, p) -> named p "fn" n; expr e
+    | DFn (n, _, _, e, p) -> named p "fn" n; expr e
     | DPart (n, _, items, p) -> named p "part" n; template p items
     | DPage (items, p) -> template p items
     | DRel (role, n, _, p) ->
@@ -121,7 +121,7 @@ let inspect ~emit ~path decls =
         Option.iter (List.iter (fun (s, p) -> net_source p s)) n.nstop
     | DKeep _ | DRebuild _ | DPrefer _ | DOwn _ | DStored _ | DKey _ | DLimit _
     | DAnswers _ | DMsg _ | DShare _ | DShared _ | DPartition _ | DParam _
-    | DExport _ | DPort _ -> ()
+    | DExport _ | DPort _ | DTest _ -> ()
   in
   List.iter decl decls
 

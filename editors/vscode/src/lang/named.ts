@@ -135,7 +135,7 @@ export function resolveNamed(d: Decl, colsOf: Map<string, string[]>, fail: Fail)
       case "tuple": case "list": return { ...e, es: e.es.map(ex) };
       case "if": return { ...e, c: ex(e.c), a: ex(e.a), b: ex(e.b) };
       case "let": return { ...e, a: ex(e.a), b: ex(e.b) };
-      case "fold": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
+      case "fold": case "foldl": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
       case "record": return { ...e, fs: e.fs.map((f) => ({ ...f, e: ex(f.e) })) };
       case "with": return { ...e, a: ex(e.a), fs: e.fs.map((f) => ({ ...f, e: ex(f.e) })) };
       case "match": return { ...e, e: ex(e.e), none: ex(e.none), some: ex(e.some) };

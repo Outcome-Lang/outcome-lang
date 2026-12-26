@@ -509,6 +509,30 @@ Extract Inlined Constant refute_fuel => "(Ol_budget.fuel ())".
    Missing/malformed evidence cannot invoke refute_go. Ordinary compilation
    keeps RFSearch. Ordinals route candidates, never assert truth. Decode/token
    helpers are exported before use. *)
+(* Untrusted LIA solver (Simplex + Chvatal-Gomory cuts + branch-and-bound):
+   produces compact [lia_cert] evidence verified in linear time by [lia_cert_ok].
+   Soundness does not depend on this solver. *)
+Extract Constant Props.lia_oracle =>
+  "(fun vars cs ->
+     let nvars = List.length vars in
+     let var_idx t =
+       let rec go i = function
+         | [] -> -1
+         | u :: us -> if tm_eqb t u then i else go (i + 1) us
+       in go 0 vars
+     in
+     let indexed = List.map (fun (ts, c) ->
+       (List.filter_map (fun (t, k) -> let i = var_idx t in if i >= 0 then Some (i, k) else None) ts, c)) cs in
+     let rec conv = function
+       | Ol_lia_solver.Farkas ws -> LCFarkas ws
+       | Ol_lia_solver.Cut (ws, d, next) -> LCCut (ws, d, conv next)
+       | Ol_lia_solver.Split (v, b, l, r) -> LCSplit (v, b, conv l, conv r)
+     in
+     match Ol_lia_solver.solve nvars indexed with
+     | Ol_lia_solver.Unsat cert -> LiaUnsat (conv cert)
+     | Ol_lia_solver.Sat -> LiaSat
+     | Ol_lia_solver.Unknown -> LiaUnknown)".
+
 Extract Constant refutation_mode_for =>
   "(fun _ _ -> match Ol_proof_hints.next () with
      | Ol_proof_hints.Search -> RFSearch
@@ -704,7 +728,7 @@ Extraction "runtime/core/oc_core.ml"
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   show_int_ref parse_int parse_int_ref big_val big_val_ref dec_len dec_len_ref zbound CostPlan.glen TopK.win_read TopK.enum_win
   generative chars_cmp
-  refutation_tokens read_refutation
+  refutation_tokens read_refutation lia_cert_ok
   ArtifactTranslation.carried_artifact_translation_string
   CompilerCertificate.check_compiler_row
   CompilerCertificate.check_carried_compiler

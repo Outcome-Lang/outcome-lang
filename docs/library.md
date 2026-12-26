@@ -7,7 +7,7 @@ relations and supply parameters, as in the guestbook's rate limiters.
 
 | Module | Purpose | Example or executable coverage |
 | --- | --- | --- |
-| [lists.ol](../std/lists.ol) | Integer-list size, membership, sums, extrema and positions | Helpers are defined in the module; [module checks](../runtime/test/module_checks.ml) exercise the module system |
+| [lists.ol](../std/lists.ol) | Generic list helpers (`size<T>`, `has<T>`, `append<T>`, `concat<T>`, `head_opt<T>`, `last_opt<T>`, `nth_opt<T>`, `index_of<T>`, `take<T>`, `drop<T>`, `firsts<A, B>`, `seconds<A, B>`) plus integer sums/extrema | [phase3 checks](../runtime/test/phase3_checks.ml), [module checks](../runtime/test/module_checks.ml) |
 | [text.ol](../std/text.ol) | Whitespace normalization, lines, labels and deterministic codes | [arena](../examples/arena/arena.ol) |
 | [money.ol](../std/money.ol) | Exact integer cents, decimal parsing and formatting | [shop](../examples/shop/shop.ol) |
 | [ratelimit.ol](../std/ratelimit.ol) | Stateful admission windows, instantiated per policy | [guestbook](../examples/guestbook/guestbook.ol) |
@@ -17,9 +17,11 @@ relations and supply parameters, as in the guestbook's rate limiters.
 
 *Host-specific modules (`desktop.ol`, `term.ol`, `highlight.ol`, `headless.ol`) live in the satellite repositories [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) and [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless).*
 
-`lists.ol` is specialized to the types in its declarations; OL does not have
-user-defined polymorphic functions. `text.mix` and `text.code_of` produce
-deterministic codes, not cryptographic randomness. Host modules describe
-interfaces; importing one does not provide an OS host or start a process.
-See [the language reference](language.md) for builtins, including byte versus
-character lengths, hashing, integer semantics, typed HTML and JSON replies.
+`lists.ol` uses generic `fn<T>` definitions instantiated automatically at call
+sites (`size`, `has`, `append`, `nth_opt`, etc. work on any `list<T>`).
+`text.mix` and `text.code_of` produce deterministic codes, not cryptographic
+randomness. Host modules describe interfaces; importing one does not provide an
+OS host or start a process. See [the language reference](language.md) for
+builtins, including byte versus character lengths, hashing, checked 62-bit
+integer arithmetic (`checked_add`/`checked_sub`/`checked_mul`/`checked_neg`),
+typed HTML and JSON replies.
