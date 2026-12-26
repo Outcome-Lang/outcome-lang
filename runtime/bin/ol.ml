@@ -482,7 +482,7 @@ Usage:
   ol run FILE [OPTIONS]
   ol gen wasm FILE [OUT.wasm] [--strict] [--sandbox] [--memory-mib N]
   ol gen ts FILE [OUT.ts]
-  ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
+  ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--show-contract] [--timeout S] [--sandbox ...]
   ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N] [--shared-process]
   ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N]
   ol replay FILE LOG [--against OLD.ol]

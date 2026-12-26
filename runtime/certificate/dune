@@ -2,7 +2,8 @@
  (name olcert)
  (wrapped false)
  (modules cert_codec compiler_dag compiler_schema compiler_codec compiler_check_core compiler_rules
-          wasm_match compiler_certificate compiler_prover cert_profile artifact_identity artifact_certificate)
+          wasm_match compiler_certificate compiler_prover cert_profile artifact_identity artifact_certificate
+          contract_text)
  (libraries oc_core olart ol_proof_hints zarith digestif.c unix))
 
 ; A wall-clock limit on the process, for ol and olverify.
@@ -51,9 +52,12 @@
         %{dep:../artifact/olart.ml} %{dep:cert_codec.ml}
         %{dep:artifact_certificate.ml}))))
 
+; the printer of the core language, without the compiler it belongs to
+(copy_files# ../lang/coreshow.ml)
+
 (executable
  (name olverify)
- (modules olverify)
+ (modules olverify coreshow)
  (libraries olcert olart ol_deadline unix))
 
 (install

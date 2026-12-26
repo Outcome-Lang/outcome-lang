@@ -94,7 +94,8 @@ let build ~file ~out ~args p =
               | Error e -> failwith ("the sandbox host cannot run this certified module within the claimed memory: " ^ e))
          | _ -> ());
         A.write ~path result;
-        Printf.printf "wrote %s (%d bytes) and %s.olcert\n%s%!" path (String.length (A.artifact v)) path (A.report v);
+        Printf.printf "wrote %s (%d bytes) and %s.olcert\n%s%s%!" path (String.length (A.artifact v)) path (A.report v)
+          (Contract_text.warnings v);
         Option.iter (fun b -> show_budget b (A.program_hash v)) (A.budget v)
   with Failure e | Sys_error e | Invalid_argument e -> Printf.eprintf "ol gen wasm: %s\n%!" e; exit 1
      | Ast.Error (pos, msg) -> Printf.eprintf "%s: %s\n%!" (Ast.where file pos) (Ast.readable msg); exit 1
@@ -180,7 +181,7 @@ let admission ~profile ~file ~args ~compile (p : Elab.program) =
   with Failure e | Invalid_argument e -> Printf.eprintf "%s: sandbox admission refused: %s\n%!" file e; exit 1
      | Ast.Error (pos, msg) -> Printf.eprintf "%s: %s\n%!" (Ast.where file pos) (Ast.readable msg); exit 1
 
-let usage = "usage: ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--check-budget N] [--timeout SECONDS] [--sandbox [--input-facts N] [--state-facts N] [--value-size N] [--int-max N] [--tick-limit N] [--memory-limit-mib N]]"
+let usage = "usage: ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--show-contract] [--check-budget N] [--timeout SECONDS] [--sandbox [--input-facts N] [--state-facts N] [--value-size N] [--int-max N] [--tick-limit N] [--memory-limit-mib N]]"
 
 let verify file args =
   let rec options cert pin timeout sandbox = function
@@ -191,6 +192,7 @@ let verify file args =
         (match float_of_string_opt n with
          | Some x when Float.is_finite x && x > 0. && x <= 300. -> options cert pin x sandbox xs
          | _ -> failwith "--timeout must be greater than 0 and at most 300 seconds")
+    | "--show-contract" :: xs -> options cert pin timeout sandbox xs
     | "--check-budget" :: _ :: xs -> options cert pin timeout sandbox xs
     | "--sandbox" :: xs -> options cert pin timeout true xs
     (* the limits themselves are read by ol's own argument scan *)
@@ -209,6 +211,8 @@ let verify file args =
     match A.verify_files ~steps:!Ol_budget.steps ?expected_contract:pin ?policy ~artifact:file ~certificate () with
     | Ok v ->
         print_string (A.report v);
+        if List.mem "--show-contract" args then print_string (Contract_text.show (module Coreshow) v);
+        print_string (Contract_text.warnings v);
         if sandbox then Option.iter (fun b -> show_budget b (A.program_hash v)) (A.budget v)
     | Error e -> Printf.eprintf "ol verify: %s\n%!" e; exit 1
   with Failure e -> Printf.eprintf "ol verify: %s\n%!" e; exit 1
