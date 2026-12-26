@@ -292,8 +292,8 @@ let run ?(keep = "") name file state inputs =
   (* OL_LOOP_SECS=S keeps ticking for S seconds, for an external profiler *)
   match Sys.getenv_opt "OL_LOOP_SECS" with
   | Some secs ->
-      let stop = Unix.gettimeofday () +. float_of_string secs in
-      while Unix.gettimeofday () < stop do
+      let stop = Bench_clock.now () +. float_of_string secs in
+      while Bench_clock.now () < stop do
         for _ = 1 to 20 do ignore (Sys.opaque_identity (tick ())) done
       done
   | None -> ()
@@ -316,8 +316,11 @@ let () =
   if want "todo-get-10" then run "todo-get-10" (dir ^ "/app.ol") (todos 10) (get "/");
   if want "todo-get-100" then run "todo-get-100" (dir ^ "/app.ol") (todos 100) (get "/");
   if want "todo-get-1000" then run "todo-get-1000" (dir ^ "/app.ol") (todos 1000) (get "/");
+  (* OL_SUITE_POST_ROWS=N: the table a write starts from (diagnostic: does a
+     write's cost grow with the table?) *)
+  let post_rows = Option.value ~default:1000 (Option.bind (Sys.getenv_opt "OL_SUITE_POST_ROWS") int_of_string_opt) in
   if want "todo-post-1000" then
-    run "todo-post-1000" (dir ^ "/app.ol") (todos 1000)
+    run "todo-post-1000" (dir ^ "/app.ol") (todos post_rows)
       [ (rel "request", [ rid; vstr "POST"; vstr "/add" ]); (rel "form", [ rid; vstr "title"; vstr "New item" ]); (rel "tick", [ rid ]) ];
   if want "reach-200" then begin
     let n = 200 in

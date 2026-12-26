@@ -1,0 +1,3 @@
+(library
+ (name bench_clock)
+ (foreign_stubs (language c) (names bench_clock_stubs)))

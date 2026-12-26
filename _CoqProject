@@ -244,6 +244,7 @@ theories/WasmInsRowsFinish.v
 theories/WasmInsRowsScratch.v
 theories/WasmInsRowsGrow.v
 theories/WasmInsRowsGrowRun.v
+theories/WasmInsRowsTail.v
 theories/WasmInsRowsRun.v
 theories/WasmArrList.v
 theories/GirWasmCarriedTail.v
@@ -273,6 +274,7 @@ theories/GirCarried.v
 theories/GirInPlace.v
 theories/GirInPlaceIns.v
 theories/GirFrame.v
+theories/GirSimp.v
 theories/GirFuse.v
 theories/GirFuseGroup.v
 theories/GirFuseView.v
@@ -290,6 +292,8 @@ theories/GirFuseCount.v
 theories/GirSkip.v
 theories/GirSkipW.v
 theories/GirIndex.v
+theories/Demand.v
+theories/Reuse.v
 theories/GirOrder.v
 theories/GirDeltaSub.v
 theories/GirDelta.v

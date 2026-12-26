@@ -14,9 +14,9 @@ let phases = Hashtbl.create 32
 let ticks = ref 0
 let reset () = Hashtbl.clear phases; ticks := 0
 let time name f =
-  let bytes = Gc.allocated_bytes () and start = Unix.gettimeofday () in
+  let bytes = Gc.allocated_bytes () and start = Bench_clock.now () in
   let result = f () in
-  let elapsed = Unix.gettimeofday () -. start in
+  let elapsed = Bench_clock.now () -. start in
   let allocated = Gc.allocated_bytes () -. bytes in
   let n,t,b = Option.value ~default:(0,0.,0.) (Hashtbl.find_opt phases name) in
   Hashtbl.replace phases name (n+1,t+.elapsed,b+.allocated);

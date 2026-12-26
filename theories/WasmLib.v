@@ -291,12 +291,111 @@ Proof.
   - intros v _. exists (N.to_nat hp + 3)%nat. rewrite E by lia. discriminate.
 Qed.
 
-(** String equality: 0 at once when the lengths differ, else [f_strcmp]
-    (word at a time), then whether it is 0. *)
+(** String equality: 0 at once when the lengths differ; 1 at one address;
+    four to eight bytes (a room's code) by their first and last four, which
+    overlap; 0 when the first eight bytes of longer ones differ; else
+    [f_strcmp] (word at a time), then whether it is 0. *)
 Definition streq_pre : list instr := [ILocalGet 1; ILocalGet 3; IRel I32 RNe; IIf None [IConst I32 0; IReturn] []].
 
+Definition streq_ends : list instr := [
+  ILocalGet 0; ILoad I32 None 0; ILocalGet 2; ILoad I32 None 0; IRel I32 REq;
+  IIf None [
+    ILocalGet 0; ILocalGet 1; IConst I32 4; IBin I32 BSub; IBin I32 BAdd; ILoad I32 None 0;
+    ILocalGet 2; ILocalGet 1; IConst I32 4; IBin I32 BSub; IBin I32 BAdd; ILoad I32 None 0;
+    IRel I32 REq; IReturn] [];
+  IConst I32 0; IReturn].
+
+Definition streq_first : list instr := [
+  ILocalGet 0; ILoad I64 None 0; ILocalGet 2; ILoad I64 None 0; IRel I64 RNe; IIf None [IConst I32 0; IReturn] []].
+
+Definition streq_short : list instr := [
+  ILocalGet 0; ILocalGet 2; IRel I32 REq; IIf None [IConst I32 1; IReturn] [];
+  IConst I32 3; ILocalGet 1; IRel I32 RLtU;
+  IIf None [ILocalGet 1; IConst I32 9; IRel I32 RLtU; IIf None streq_ends streq_first] []].
+
+Section StrEq.
+  Variables (M : wmodule) (pa pb : Z) (A B : list byte) (m : mem).
+  Hypothesis HA : bytes_at m pa A.
+  Hypothesis HB : bytes_at m pb B.
+  Hypothesis HL : List.length A = List.length B.
+
+  Local Notation la := (Z.of_nat (List.length A)).
+  Local Notation L4 := [V32 pa; V32 la; V32 pb; V32 la].
+
+  Ltac se := repeat (progress (
+    cbn [seq step exec_basic nth_error as_t eval_rel eval_bin bool_val typeof vt_eqb block_out bt_arity exec_load
+         access_width option_map fst snd mkval s_locals s_mem s_globals List.app Z.eqb Nat.eqb Datatypes.length];
+    rewrite ?wrap_wrap;
+    repeat match goal with H : wrap _ _ = _ |- _ => rewrite H end;
+    repeat match goal with H : (_ <? _) = _ |- _ => rewrite H end;
+    repeat match goal with H : in_bounds _ _ _ = true |- _ => rewrite H end)).
+
+  Lemma ends_eq : forall n, List.length A = n -> (4 <= n <= 8)%nat ->
+    firstn 4 A = firstn 4 B -> firstn 4 (skipn (n - 4) A) = firstn 4 (skipn (n - 4) B) -> A = B.
+  Proof.
+    intros n Hn Hr E1 E2.
+    assert (F : forall X : list byte, List.length X = n -> firstn 4 (skipn (n - 4) X) = skipn (n - 4) X).
+    { intros X HX. apply firstn_all2. rewrite length_skipn. lia. }
+    rewrite (F A Hn), (F B) in E2 by lia.
+    assert (G : forall X : list byte, firstn (n - 4) X = firstn (n - 4) (firstn 4 X)).
+    { intros X. rewrite firstn_firstn. f_equal. lia. }
+    rewrite <- (firstn_skipn (n - 4) A), <- (firstn_skipn (n - 4) B), E2, (G A), (G B), E1. reflexivity.
+  Qed.
+
+  Lemma load_eq : forall k X Y, List.length X = List.length Y -> le_Z (firstn k X) = le_Z (firstn k Y) -> firstn k X = firstn k Y.
+  Proof. intros k X Y E H. apply le_Z_inj; [rewrite !length_firstn, E; reflexivity | exact H]. Qed.
+
+  (** It returns whether the strings are equal, or leaves the question. *)
+  Lemma streq_short_spec : forall ei gs,
+    (exists b st, seq (step M ei) streq_short (mk_state L4 gs m) [] = OReturn (mk_state L4 gs m) (V32 b :: st) /\
+                  ((A = B /\ b = 1) \/ (A <> B /\ b = 0))) \/
+    seq (step M ei) streq_short (mk_state L4 gs m) [] = ONormal (mk_state L4 gs m) [].
+  Proof.
+    intros ei gs. pose proof HA as [A0 [A1 [A2 A3]]]. pose proof HB as [B0 [B1 [B2 B3]]].
+    assert (Wl : wrap I32 la = la) by (apply wrap_small; lia).
+    assert (Wa : wrap I32 pa = pa) by (apply wrap_small; lia).
+    assert (Wb : wrap I32 pb = pb) by (apply wrap_small; lia).
+    assert (W3 : wrap I32 3 = 3) by reflexivity. assert (W9 : wrap I32 9 = 9) by reflexivity.
+    assert (W4 : wrap I32 4 = 4) by reflexivity.
+    assert (W0 : wrap I32 0 = 0) by reflexivity. assert (W1 : wrap I32 1 = 1) by reflexivity.
+    unfold streq_short. se.
+    destruct (Z.eqb_spec pa pb) as [Same | Other].
+    { left. se. eexists 1, _. split; [reflexivity |]. left. split; [| reflexivity].
+      apply (nth_ext _ _ x00 x00 HL). intros i Hi. rewrite <- (A3 i Hi), <- (B3 i ltac:(lia)), Same. reflexivity. }
+    se. destruct (Z.ltb_spec 3 la) as [L3 | L3]; [| right; se; reflexivity].
+    assert (Q3 : (3 <? la) = true) by (apply Z.ltb_lt; exact L3).
+    destruct (half_at m pa A 0 HA ltac:(lia)) as [_ [Ia Ra]]. destruct (half_at m pb B 0 HB ltac:(lia)) as [_ [Ib Rb]].
+    cbn [Z.of_nat skipn] in Ia, Ra, Ib, Rb. rewrite Z.add_0_r in Ia, Ra, Ib, Rb.
+    assert (Va : wrap I32 (le_Z (firstn 4 A)) = le_Z (firstn 4 A)) by (rewrite <- Ra; apply wrap_wrap).
+    assert (Vb : wrap I32 (le_Z (firstn 4 B)) = le_Z (firstn 4 B)) by (rewrite <- Rb; apply wrap_wrap).
+    se. destruct (Z.ltb_spec la 9) as [L9 | L9].
+    - assert (Q9 : (la <? 9) = true) by (apply Z.ltb_lt; exact L9). left. unfold streq_ends. se.
+      destruct (Z.eqb_spec (le_Z (firstn 4 A)) (le_Z (firstn 4 B))) as [E4 | N4].
+      + destruct (half_at m pa A (List.length A - 4) HA ltac:(lia)) as [Wpa [Ia' Ra']].
+        destruct (half_at m pb B (List.length A - 4) HB ltac:(lia)) as [Wpb [Ib' Rb']].
+        assert (O : wrap I32 (la - 4) = Z.of_nat (List.length A - 4)) by (rewrite wrap_small; lia).
+        assert (Va' : wrap I32 (le_Z (firstn 4 (skipn (List.length A - 4) A))) = le_Z (firstn 4 (skipn (List.length A - 4) A))) by (rewrite <- Ra'; apply wrap_wrap).
+        assert (Vb' : wrap I32 (le_Z (firstn 4 (skipn (List.length A - 4) B))) = le_Z (firstn 4 (skipn (List.length A - 4) B))) by (rewrite <- Rb'; apply wrap_wrap).
+        se. eexists _, _. split; [reflexivity |].
+        destruct (Z.eqb_spec (le_Z (firstn 4 (skipn (List.length A - 4) A))) (le_Z (firstn 4 (skipn (List.length A - 4) B)))) as [E8 | N8].
+        * left. split; [| reflexivity]. apply (ends_eq (List.length A) eq_refl ltac:(lia)).
+          -- exact (load_eq 4 A B HL E4).
+          -- apply load_eq; [rewrite !length_skipn, HL; reflexivity | exact E8].
+        * right. split; [| reflexivity]. intros E. apply N8. rewrite E. reflexivity.
+      + se. eexists _, _. split; [reflexivity |]. right. split; [| reflexivity]. intros E. apply N4. rewrite E. reflexivity.
+    - assert (Q9 : (la <? 9) = false) by (apply Z.ltb_ge; exact L9). unfold streq_first.
+      destruct (word_at m pa A 0 HA ltac:(lia)) as [_ [Ja Sa]]. destruct (word_at m pb B 0 HB ltac:(lia)) as [_ [Jb Sb]].
+      cbn [Z.of_nat skipn] in Ja, Sa, Jb, Sb. rewrite Z.add_0_r in Ja, Sa, Jb, Sb.
+      assert (Ka : wrap I64 (le_Z (firstn 8 A)) = le_Z (firstn 8 A)) by (rewrite <- Sa; apply wrap_wrap).
+      assert (Kb : wrap I64 (le_Z (firstn 8 B)) = le_Z (firstn 8 B)) by (rewrite <- Sb; apply wrap_wrap).
+      se.
+      destruct (Z.eqb_spec (le_Z (firstn 8 A)) (le_Z (firstn 8 B))) as [E8 | N8]; cbn [negb]; se; [right; reflexivity |].
+      left. eexists 0, _. split; [reflexivity |]. right. split; [| reflexivity]. intros E. apply N8. rewrite E. reflexivity.
+  Qed.
+End StrEq.
+
 Definition f_streq : func :=
-  mk_func [I32; I32; I32; I32] [I32] [] (streq_pre ++ [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32]).
+  mk_func [I32; I32; I32; I32] [I32] [] (streq_pre ++ streq_short ++ [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32]).
 
 Theorem streq_inst : forall L, nth_error (pl_funcs L) 0 = Some f_strcmp ->
   inst_ok GirWasm.alloc L (PBin OEq) [YS; YS] YB f_streq.
@@ -336,13 +435,24 @@ Proof.
     { unfold streq_pre. cbn [seq step exec_basic nth_error as_t eval_rel bool_val negb block_out bt_arity mkval s_locals s_globals s_mem].
       rewrite Wla, Wlb, Nl. cbn [negb seq step exec_basic block_out bt_arity mkval Datatypes.length Nat.eqb List.app].
       change (wrap I32 0) with 0. reflexivity. }
-    rewrite P. cbv beta iota.
+    rewrite P. cbv beta iota. clear P. rewrite seq_app.
+    assert (Hab : list_byte_of_string a = list_byte_of_string b <-> a = b).
+    { split; [| congruence]. intros Q. rewrite <- (string_of_list_byte_of_string a), <- (string_of_list_byte_of_string b), Q. reflexivity. }
+    assert (Ll : List.length (list_byte_of_string a) = List.length (list_byte_of_string b)) by (rewrite !list_byte_of_string_length; exact Lab).
+    pose proof (streq_short_spec M pa pb _ _ m Ha Hb Ll (exec (S F) M) gs) as Sh. rewrite !list_byte_of_string_length in Sh.
+    rewrite <- Lab. destruct Sh as [[v [st' [Sh Hv]]] | Sh]; rewrite Sh.
+    { cbn [call_out Datatypes.length Nat.leb firstn List.app s_locals s_globals s_mem].
+      destruct Hv as [[Q ->] | [Q ->]]; rewrite Hab in Q.
+      - subst b. unfold value_eqb. destruct (value_eq_dec (VStr a) (VStr a)); [reflexivity | congruence].
+      - replace (value_eqb (VStr a) (VStr b)) with false; [reflexivity |].
+        symmetry. apply Bool.not_true_iff_false. intros X. apply value_eqb_eq in X. congruence. }
+    clear Sh.
     change (seq ?e [ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3; ICall 1; IEqz I32] ?s ?t)
       with (seq e ([ILocalGet 0; ILocalGet 1; ILocalGet 2; ILocalGet 3] ++ [ICall 1; IEqz I32]) s t).
     rewrite seq_app.
     match goal with |- context [seq ?e (ICall ?k :: ?r)] => remember (seq e (ICall k :: r)) as REST eqn:HR end.
     cbn [seq step exec_basic nth_error s_locals]. subst REST. cbn [seq].
-    rewrite (strcmp_str M F 1 (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] pa pb a b Hstr Ha Hb ltac:(lia)).
+    pose proof (strcmp_str M F 1 (mk_state [V32 pa; V32 (Z.of_nat (String.length a)); V32 pb; V32 (Z.of_nat (String.length b))] gs m) [] pa pb a b Hstr Ha Hb ltac:(lia)) as Sc. rewrite <- Lab in Sc. rewrite Sc. clear Sc.
     cbn [seq step exec_basic as_t]. unfold cmp_val.
     replace (value_eqb (VStr a) (VStr b)) with (match str_cmp a b with Eq => true | _ => false end).
     - destruct (str_cmp a b); call_done.

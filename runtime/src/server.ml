@@ -1274,6 +1274,10 @@ let vint n = VInt (Zint.z_of_int n)
 
 let declared st name = List.mem_assoc name st.program.Elab.rels
 
+(* the program that was checked, for one that runs in its place ([on_demand]) *)
+let rewritten : (prog * prog) list ref = ref []
+let as_checked p = match List.assq_opt p !rewritten with Some q -> q | None -> p
+
 (* [key name ks] and [answered f src k t kt] check a key and an answer on
    the next state for state relations, and [state_rows r] gives its facts of
    [r]; [state']: the next state, as a list only if some check reads it (dev
@@ -1288,7 +1292,7 @@ let violations_gen (p : Elab.program) ~(before : db Lazy.t) (inputs : db) ~key ~
   let state_rel name = is_state p name in
   let state' = if !dev_mode then Lazy.force state' else [] in
   let derived =
-    lazy (match tick_d (fuel ()) p.Elab.prog (Lazy.force before) inputs with Some (d, _) -> Some d | None -> None)
+    lazy (match tick_d (fuel ()) (as_checked p.Elab.prog) (Lazy.force before) inputs with Some (d, _) -> Some d | None -> None)
   in
   (* the tick's facts of a relation that is not state ([None]: they could
      not be computed again) *)
@@ -1502,6 +1506,35 @@ let later f = match !deferred with Some q -> Queue.add (Send f) q | None -> f ()
    answered, and the main loop ends the server ([serve]). *)
 exception Sandbox_stop of string
 
+(* Outputs kept to answer the same request again while the state stays as it
+   is (Page_reuse, opt-in: OL_REUSE=1; OL_REUSE=check also runs the tick and
+   stops the server if it differs). Never in a sandbox: how fast an answer
+   comes would tell whether someone else asked the same. [at]: the state
+   they are for. *)
+let reuse_mode = ref (match Sys.getenv_opt "OL_REUSE" with Some ("1" | "check" as m) -> Some m | _ -> None)
+
+type reuse = { pages : Cur.step Page_reuse.t; mutable at : Cur.t }
+
+let reuse : reuse option ref = ref None
+let reuse_hits = ref 0
+
+(* the kept outputs for [st]'s program and state *)
+let pages st =
+  if !reuse_mode = None || !Elab.sandbox || !certified_mode || !dev_mode then None
+  else begin
+    let p = st.program.Elab.prog in
+    let r =
+      match !reuse with
+      | Some r when r.pages.Page_reuse.p == p -> r
+      | _ ->
+          let r = { pages = Page_reuse.plan p; at = st.cur } in
+          reuse := Some r;
+          r
+    in
+    if r.at != st.cur then (Page_reuse.clear r.pages; r.at <- st.cur);
+    Some r
+  end
+
 (* Makes a step current: stores its state change, then hands the outputs
    on. The step must start from the current state (it is the next state
    with what it carries, and the delta from the current one). *)
@@ -1514,6 +1547,10 @@ let commit_step st (sp : Cur.step) out : outcome =
       Printf.printf "  storage failed: %s (tick rolled back)\n" e;
       Failed "storage failed, so this tick was rolled back\n"
   | () ->
+      (* a step that adds and deletes nothing leaves the state as it was *)
+      (match !reuse with
+       | Some r when r.at == st.cur && Cur.adds sp = [] && Cur.dels sp = [] -> r.at <- Cur.next sp
+       | _ -> ());
       st.cur <- Cur.next sp;
       st.nfacts <- st.nfacts + List.length (Cur.adds sp) - List.length (Cur.dels sp);
       st.ticks <- st.ticks + 1;
@@ -1655,6 +1692,21 @@ let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
   | Some _ when not (Cur.fast (sandbox_cur st) inputs) ->
       failed "This request would take the full evaluator, which a sandbox does not run\n"
   | _ ->
+  let kept = pages st in
+  match Option.bind kept (fun r -> Page_reuse.find r.pages inputs) with
+  | Some (sp, out) -> (
+      incr reuse_hits;
+      if !reuse_mode = Some "check" then begin
+        match tick (fuel ()) st.program.Elab.prog (db_of st) inputs with
+        | Some (s, o) when db_eqb s (db_of st) && db_eqb o out -> ()
+        | _ -> Printf.printf "OL_REUSE=check: kept outputs differ from the tick's\n%!"; exit 3
+      end;
+      match violations_step st.program inputs sp out with
+      | _ :: _ as errs ->
+          if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
+          failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
+      | [] -> commit ~unchanged:true st ([], out))
+  | None ->
   match next () with
   | None when !Elab.sandbox -> raise (Sandbox_stop "sandbox Wasm execution failed; the server stops before committing")
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
@@ -1676,7 +1728,14 @@ let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
       | _ :: _ as errs ->
           if not !quiet then List.iter (fun e -> Printf.printf "  outcome violated: %s (tick rolled back)\n" e) errs;
           failed ("Outcome violated, so this tick was rolled back:\n\n" ^ String.concat "\n" errs ^ "\n")
-      | [] -> ( match commit_step st sp out with Failed msg -> failed msg | res -> res))
+      | [] -> (
+          match commit_step st sp out with
+          | Failed msg -> failed msg
+          | res ->
+              (match kept with
+               | Some r when r.at == st.cur -> Page_reuse.keep r.pages inputs sp out
+               | _ -> ());
+              res))
 
 (* ---------- parallel ticks ----------
 
@@ -2544,6 +2603,21 @@ and migrate_locked p path =
 
 (* [tick] works on a strictly sorted state and keeps it so
    (Termination.tick_state_sorted); [add_facts _ []] establishes that. *)
+(* The program to run, with views evaluated only for the keys a tick asks
+   about (Demand_plan, opt-in: OL_DEMAND=1): the same states and outputs on
+   every run from facts of state relations with facts of input relations
+   ([ticks_dm]), as [load_state] and [input_ok] see to. Checks made while it
+   runs about views it may not have use the first ([as_checked]). Not
+   for a sandbox, a certificate or a cost bound: those speak of the program
+   as it was checked. *)
+let on_demand (p : Elab.program) =
+  if Sys.getenv_opt "OL_DEMAND" <> Some "1" || !Elab.sandbox || !certified_mode then p
+  else begin
+    let q = Demand_plan.prog ~say:(fun l -> Printf.printf "%s\n%!" l) p.Elab.prog in
+    if q != p.Elab.prog then rewritten := (q, p.Elab.prog) :: !rewritten;
+    { p with Elab.prog = q }
+  end
+
 let load_state (p : Elab.program) ~db_path =
   let mk db last_rid store =
     (* The proofs cover runs that start from a state of state facts only

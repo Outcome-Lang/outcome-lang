@@ -962,6 +962,8 @@ let () =
         | None, [] -> None
         | None, _ -> prerr_endline "--remote-workers needs --worker-key FILE (the secret its workers were started with)"; exit 2
       in
+      (* remote workers run the program as it was checked *)
+      let p = if remote_workers = [] && not (List.mem "--cert" rest) then Server.on_demand p else p in
       (try
          (match arg "--cert" rest with
           | Some cert_wasm ->
