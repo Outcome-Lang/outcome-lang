@@ -102,7 +102,7 @@ Definition show_int_ref (z : Z) : string :=
 (** The fast path: with integers extracted to native big integers, division
     and remainder by 10 are single machine operations, so digits come off the
     bottom directly. [show_int_eq] proves it prints exactly what [show_int_ref]
-    does. Beyond 19 digits it falls back to the reference. *)
+    does. Beyond 19 digits the digits come from [big_digits] below. *)
 (* Integer literals are top-level constants so the extracted code builds them
    once, not on every call. *)
 Definition z_1 : Z := 1.  Definition z_2 : Z := 2.  Definition z_3 : Z := 3.
@@ -133,9 +133,72 @@ Fixpoint dec_digits (fuel : nat) (n : Z) (acc : list ascii) : list ascii :=
 
 Definition dec_bound : Z := 10000000000000000000.
 
+(** *** Long numbers
+
+    Taking one digit at a time from a number of [n] digits (or adding one at
+    a time to it) costs the square of [n], and the text of a number may come
+    from a client. A long number is split in halves instead: its digits in
+    base [b] are its digits in base [b * b], each split in two, and the value
+    of digits in base [b] is the value in base [b * b] of the digits taken in
+    pairs. So nearly all the work is in a few multiplications and divisions
+    of long numbers, which the big integer library does in less than
+    quadratic time. The fuel bounds the number of squarings (64: more digits
+    than any memory holds); when it runs out, the reference is used. *)
+Definition big_fuel : nat := 8 * 8.
+
+(** The digits [l] (the most significant first) of base [b * b], as digits
+    of base [b], the least significant first, before [acc]. *)
+Fixpoint halve_go (b : Z) (l acc : list Z) : list Z :=
+  match l with
+  | [] => acc
+  | y :: r => let qr := Z.div_eucl y b in halve_go b r (snd qr :: fst qr :: acc)
+  end.
+
+(** The digits of [n] in base [b], the most significant first. *)
+Fixpoint big_digits (fuel : nat) (b n : Z) : option (list Z) :=
+  if Z.ltb n b then Some [n]
+  else
+    match fuel with
+    | O => None
+    | S f =>
+        match big_digits f (b * b)%Z n with
+        | Some (y :: r) =>
+            Some (rev_append
+                    (halve_go b r (if Z.ltb y b then [y] else let qr := Z.div_eucl y b in [snd qr; fst qr])) [])
+        | _ => None
+        end
+    end.
+
+(** Pairs of digits [l] (the least significant first) of base [b], as digits
+    of base [b * b], the most significant first, before [acc]. *)
+Fixpoint pair_go (b : Z) (l acc : list Z) : list Z :=
+  match l with
+  | x :: y :: r => pair_go b r ((x + b * y)%Z :: acc)
+  | [x] => x :: acc
+  | [] => acc
+  end.
+
+(** The value of the digits [l] in base [b], the least significant first:
+    by definition, and computed. *)
+Fixpoint big_value_ref (b : Z) (l : list Z) : Z :=
+  match l with [] => 0 | d :: r => d + b * big_value_ref b r end%Z.
+
+Fixpoint big_value (fuel : nat) (b : Z) (l : list Z) : Z :=
+  match l with
+  | [] => 0%Z
+  | [x] => x
+  | _ => match fuel with
+         | O => big_value_ref b l
+         | S f => big_value f (b * b)%Z (rev_append (pair_go b l []) [])
+         end
+  end.
+
 Definition show_pos (p : positive) : string :=
   if Z.ltb (Zpos p) dec_bound then string_of_list_ascii (dec_digits 19 (Zpos p) [])
-  else digits_str (pos_digits p).
+  else match big_digits big_fuel z_ten (Zpos p) with
+       | Some ds => string_of_list_ascii (map digit_char_z ds)
+       | None => digits_str (pos_digits p)
+       end.
 
 Definition show_int (z : Z) : string :=
   match z with
@@ -250,9 +313,123 @@ Proof.
   inversion H as [|x l Hd Hr]; subst. simpl. rewrite digit_char_z_nat by lia. apply IH. exact Hr.
 Qed.
 
+(** [big_value] and [big_digits] are the values and the digits they say. *)
+
+Lemma big_value_app : forall b l1 l2,
+  big_value_ref b (l1 ++ l2) = big_value_ref b l1 + b ^ Z.of_nat (length l1) * big_value_ref b l2.
+Proof.
+  intros b l1 l2. induction l1 as [|d l1 IH]; [cbn [app big_value_ref length Z.of_nat Z.pow]; lia |].
+  cbn [app big_value_ref length]. rewrite Nat2Z.inj_succ, Z.pow_succ_r, IH by lia. ring.
+Qed.
+
+Fixpoint dig_pairs (b : Z) (l : list Z) : list Z :=
+  match l with x :: y :: r => (x + b * y) :: dig_pairs b r | _ => l end.
+
+Lemma dig_pairs_ind : forall (P : list Z -> Prop), P [] -> (forall x, P [x]) ->
+  (forall x y r, P r -> P (x :: y :: r)) -> forall l, P l.
+Proof.
+  intros P H0 H1 H2 l. assert (G : P l /\ forall x, P (x :: l)); [| tauto].
+  induction l as [|x l [IH1 IH2]]; [split; auto |]. split; [apply IH2 |]. intros y. apply H2, IH1.
+Qed.
+
+Lemma pair_go_rev : forall b l acc, pair_go b l acc = rev (dig_pairs b l) ++ acc.
+Proof.
+  intros b l. induction l as [| x | x y r IH] using dig_pairs_ind; intros acc; [reflexivity | reflexivity |].
+  cbn [pair_go dig_pairs rev]. rewrite IH, <- app_assoc. reflexivity.
+Qed.
+
+Lemma dig_pairs_value : forall b l, big_value_ref (b * b) (dig_pairs b l) = big_value_ref b l.
+Proof.
+  intros b l. induction l as [| x | x y r IH] using dig_pairs_ind; [reflexivity | cbn; ring |].
+  cbn [dig_pairs big_value_ref]. rewrite IH. ring.
+Qed.
+
+Theorem big_value_eq : forall fuel b l, big_value fuel b l = big_value_ref b l.
+Proof.
+  induction fuel as [|f IH]; intros b [|x [|y r]]; cbn [big_value]; try reflexivity;
+    try (cbn [big_value_ref]; ring).
+  rewrite IH, rev_append_rev, app_nil_r, pair_go_rev, app_nil_r, rev_involutive. apply dig_pairs_value.
+Qed.
+
+Lemma halve_go_ok : forall b l acc, 0 < b -> Forall (fun d => 0 <= d < b * b) l -> Forall (fun d => 0 <= d < b) acc ->
+  Forall (fun d => 0 <= d < b) (halve_go b l acc) /\
+  big_value_ref b (halve_go b l acc) =
+    big_value_ref (b * b) (rev l) + (b * b) ^ Z.of_nat (length l) * big_value_ref b acc /\
+  exists pre, halve_go b l acc = pre ++ acc.
+Proof.
+  intros b l. induction l as [|y r IH]; intros acc Hb Hl Ha.
+  - cbn [halve_go rev big_value_ref length Z.of_nat Z.pow]. split; [exact Ha |]. split; [lia | exists []; reflexivity].
+  - inversion Hl as [|y' r' Hy Hr]; subst. cbn [halve_go rev length].
+    change (snd (Z.div_eucl y b)) with (Z.modulo y b). change (fst (Z.div_eucl y b)) with (Z.div y b).
+    pose proof (Z.mod_pos_bound y b Hb) as Bm. pose proof (Z.div_mod y b ltac:(lia)) as DM.
+    assert (Bd : 0 <= y / b < b) by (split; [apply Z.div_pos; lia | apply Z.div_lt_upper_bound; lia]).
+    destruct (IH (Z.modulo y b :: Z.div y b :: acc) Hb Hr) as [F [V [pre P]]].
+    { constructor; [exact Bm |]. constructor; [exact Bd | exact Ha]. }
+    split; [exact F |]. split.
+    + rewrite V, big_value_app, length_rev, Nat2Z.inj_succ, Z.pow_succ_r by lia. cbn [big_value_ref].
+      replace (y mod b + b * (y / b + b * big_value_ref b acc)) with (y + b * b * big_value_ref b acc) by lia. ring.
+    + exists (pre ++ [Z.modulo y b; Z.div y b]). rewrite P, <- app_assoc. reflexivity.
+Qed.
+
+Theorem big_digits_ok : forall fuel b n ds, 1 < b -> 0 < n -> big_digits fuel b n = Some ds ->
+  Forall (fun d => 0 <= d < b) ds /\ big_value_ref b (rev ds) = n /\ exists d r, ds = d :: r /\ 0 < d.
+Proof.
+  induction fuel as [|f IH]; intros b n ds Hb Hn H; cbn [big_digits] in H;
+    (destruct (Z.ltb n b) eqn:E; [apply Z.ltb_lt in E; injection H as <- | apply Z.ltb_ge in E]).
+  1, 3: split; [constructor; [lia | constructor] |]; split; [cbn; ring | exists n, []; split; [reflexivity | lia]].
+  - discriminate.
+  - destruct (big_digits f (b * b) n) as [[|y r]|] eqn:D; try discriminate. injection H as <-.
+    destruct (IH (b * b) n (y :: r) ltac:(nia) Hn D) as [F [V [d [r' [Ed Hd]]]]]. injection Ed as <- <-.
+    inversion F as [|y' r' Hy Hr]; subst y' r'.
+    set (top := if Z.ltb y b then [y] else let qr := Z.div_eucl y b in [snd qr; fst qr]).
+    assert (T : Forall (fun d => 0 <= d < b) top /\ big_value_ref b top = y /\ exists pre d, top = pre ++ [d] /\ 0 < d).
+    { unfold top. destruct (Z.ltb y b) eqn:Ey; [apply Z.ltb_lt in Ey | apply Z.ltb_ge in Ey].
+      - split; [constructor; [lia | constructor] |]. split; [cbn; ring | exists [], y; split; [reflexivity | lia]].
+      - cbv zeta. change (snd (Z.div_eucl y b)) with (Z.modulo y b). change (fst (Z.div_eucl y b)) with (Z.div y b).
+        pose proof (Z.mod_pos_bound y b ltac:(lia)) as Bm. pose proof (Z.div_mod y b ltac:(lia)) as DM.
+        assert (Bd : 0 < y / b < b) by (split; [apply Z.div_str_pos; lia | apply Z.div_lt_upper_bound; lia]).
+        split; [constructor; [exact Bm | constructor; [lia | constructor]] |].
+        split; [cbn [big_value_ref]; lia | exists [Z.modulo y b], (Z.div y b); split; [reflexivity | lia]]. }
+    destruct T as [Ft [Vt [pre0 [d0 [Et Hd0]]]]].
+    destruct (halve_go_ok b r top ltac:(lia) Hr Ft) as [Fs [Vs [pre Ps]]].
+    rewrite rev_append_rev, app_nil_r. split; [apply Forall_rev, Fs |]. split.
+    + rewrite rev_involutive, Vs, Vt. cbn [rev] in V. rewrite big_value_app, length_rev in V. cbn [big_value_ref] in V. lia.
+    + rewrite Ps, Et, !rev_app_distr. exists d0, (rev pre0 ++ rev pre). split; [reflexivity | exact Hd0].
+Qed.
+
+Lemma canon_d_app : forall l d, Forall (fun d => 0 <= d < 10) l -> 0 < d < 10 -> canon_d (l ++ [d]).
+Proof.
+  intros l d H Hd. induction H as [|x l Hx Hl IH]; cbn [app]; [apply cd_one, Hd | apply cd_cons; assumption].
+Qed.
+
+Lemma lval_big : forall l, lval l = big_value_ref 10 l.
+Proof. induction l as [|d l IH]; [reflexivity |]. cbn [lval big_value_ref]. rewrite IH. reflexivity. Qed.
+
+Lemma digits_str_las : forall ds acc,
+  fold_left (fun acc d => String (digit_char d) acc) ds (string_of_list_ascii acc) =
+  string_of_list_ascii (rev_append (map digit_char ds) acc).
+Proof. induction ds as [|d ds IH]; intros acc; [reflexivity |]. cbn [fold_left map rev_append]. apply (IH (digit_char d :: acc)). Qed.
+
+Lemma big_digits_str : forall p ds, big_digits big_fuel z_ten (Zpos p) = Some ds ->
+  string_of_list_ascii (map digit_char_z ds) = digits_str (pos_digits p).
+Proof.
+  intros p ds H. destruct (big_digits_ok big_fuel 10 (Zpos p) ds ltac:(lia) ltac:(lia) H) as [F [V [d [r [E Hd]]]]].
+  destruct (pos_digits_ok p) as [Cp Lp].
+  assert (C : canon_d (rev ds)).
+  { subst ds. inversion F as [|d' r' Hd' Hr]; subst. cbn [rev]. apply canon_d_app; [apply Forall_rev, Hr | lia]. }
+  assert (R : rev ds = map Z.of_nat (pos_digits p)).
+  { apply canon_d_unique; [exact C | exact Cp |]. rewrite Lp, lval_big. exact V. }
+  symmetry. etransitivity; [exact (digits_str_las (pos_digits p) []) |]. symmetry.
+  rewrite rev_append_rev, app_nil_r. f_equal.
+  rewrite <- (rev_involutive ds), R, map_rev, map_map. f_equal. apply map_ext_in. intros x Hx.
+  apply digit_char_z_nat. pose proof (canon_d_digits _ Cp) as Fp. rewrite Forall_forall in Fp.
+  specialize (Fp (Z.of_nat x) (in_map Z.of_nat _ _ Hx)). lia.
+Qed.
+
 Lemma show_pos_eq : forall p, show_pos p = digits_str (pos_digits p).
 Proof.
-  intros p. unfold show_pos. destruct (Z.ltb (Zpos p) dec_bound) eqn:B; [| reflexivity].
+  intros p. unfold show_pos. destruct (Z.ltb (Zpos p) dec_bound) eqn:B;
+    [| destruct (big_digits big_fuel z_ten (Zpos p)) as [ds|] eqn:D; [exact (big_digits_str p ds D) | reflexivity]].
   apply Z.ltb_lt in B.
   assert (Hb : dec_bound = 10 ^ Z.of_nat 19) by reflexivity. rewrite Hb in B.
   destruct (zdig_ok 19 (Zpos p) (conj (eq_refl : 0 < Zpos p) B)) as [Cz Lz].
@@ -277,11 +454,62 @@ Fixpoint parse_digits (l : list ascii) (acc : Z) : Z :=
       else acc
   end.
 
-Definition parse_int (s : string) : Z :=
+Definition parse_int_ref (s : string) : Z :=
   match list_ascii_of_string s with
   | c :: l => if Ascii.eqb c "-"%char then (- parse_digits l 0)%Z else parse_digits (c :: l) 0
   | [] => 0%Z
   end.
+
+(** A digit's value, from the character's bits. *)
+Definition digit_z (c : ascii) : option Z :=
+  match c with
+  | Ascii b0 b1 b2 b3 b4 b5 b6 b7 =>
+      if (negb b7 && negb b6 && b5 && b4 && negb (b3 && (b2 || b1)))%bool then
+        Some (if b3 then (if b0 then z_9 else z_8)
+              else if b2 then (if b1 then (if b0 then z_7 else z_6) else (if b0 then z_5 else z_4))
+              else if b1 then (if b0 then z_3 else z_2) else (if b0 then z_1 else 0%Z))
+      else None
+  end.
+
+(** The digits at the front of [l], the least significant first, before [acc]. *)
+Fixpoint scan_digits (l : list ascii) (acc : list Z) : list Z :=
+  match l with
+  | [] => acc
+  | c :: l' => match digit_z c with Some d => scan_digits l' (d :: acc) | None => acc end
+  end.
+
+(** Up to this many characters, one digit at a time is the fastest. *)
+Definition short_digits : nat := 5 * 8.
+
+(** [parse_int_ref], in less than quadratic time ([big_value]). *)
+Definition parse_int (s : string) : Z :=
+  if Nat.leb (String.length s) short_digits then parse_int_ref s
+  else
+    let digits := fun l => big_value big_fuel z_ten (scan_digits l []) in
+    match list_ascii_of_string s with
+    | c :: l => if Ascii.eqb c "-"%char then (- digits l)%Z else digits (c :: l)
+    | [] => 0%Z
+    end.
+
+Lemma digit_z_eq : forall c, digit_z c =
+  let n := nat_of_ascii c in if (Nat.leb 48 n && Nat.leb n 57)%bool then Some (Z.of_nat (n - 48)) else None.
+Proof. intros [[] [] [] [] [] [] [] []]; vm_compute; reflexivity. Qed.
+
+Lemma scan_digits_value : forall l acc,
+  big_value_ref 10 (scan_digits l acc) = parse_digits l (big_value_ref 10 acc).
+Proof.
+  induction l as [|c l IH]; intros acc; [reflexivity |]. cbn [scan_digits parse_digits]. rewrite digit_z_eq. cbv zeta.
+  destruct (Nat.leb 48 (nat_of_ascii c) && Nat.leb (nat_of_ascii c) 57)%bool; [| reflexivity].
+  rewrite IH. cbn [big_value_ref]. f_equal. unfold z_ten. ring.
+Qed.
+
+Theorem parse_int_eq : forall s, parse_int s = parse_int_ref s.
+Proof.
+  intros s. unfold parse_int. destruct (Nat.leb (String.length s) short_digits); [reflexivity |]. cbv zeta.
+  unfold parse_int_ref. unfold z_ten.
+  destruct (list_ascii_of_string s) as [|c l]; [reflexivity |].
+  rewrite !big_value_eq, !scan_digits_value. reflexivity.
+Qed.
 
 (** Character equality via bytes, which extracts to native comparison. *)
 Definition ceq (a b : ascii) : bool := Byte.eqb (byte_of_ascii a) (byte_of_ascii b).

@@ -338,8 +338,6 @@ module N :
 
   val coq_lxor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
-  val succ : Big_int_Z.big_int -> Big_int_Z.big_int
-
   val add : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
@@ -3465,6 +3463,8 @@ val digit_char : int -> char
 
 val digits_str : int list -> string
 
+val show_int_ref : Big_int_Z.big_int -> string
+
 val z_1 : Big_int_Z.big_int
 
 val z_2 : Big_int_Z.big_int
@@ -3481,6 +3481,8 @@ val z_7 : Big_int_Z.big_int
 
 val z_8 : Big_int_Z.big_int
 
+val z_9 : Big_int_Z.big_int
+
 val z_ten : Big_int_Z.big_int
 
 val digit_char_z : Big_int_Z.big_int -> char
@@ -3489,11 +3491,40 @@ val dec_digits : int -> Big_int_Z.big_int -> char list -> char list
 
 val dec_bound : Big_int_Z.big_int
 
+val big_fuel : int
+
+val halve_go :
+  Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int list ->
+  Big_int_Z.big_int list
+
+val big_digits :
+  int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int list
+  option
+
+val pair_go :
+  Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int list ->
+  Big_int_Z.big_int list
+
+val big_value_ref :
+  Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int
+
+val big_value :
+  int -> Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int
+
 val show_pos : Big_int_Z.big_int -> string
 
 val show_int : Big_int_Z.big_int -> string
 
 val parse_digits : char list -> Big_int_Z.big_int -> Big_int_Z.big_int
+
+val parse_int_ref : string -> Big_int_Z.big_int
+
+val digit_z : char -> Big_int_Z.big_int option
+
+val scan_digits :
+  char list -> Big_int_Z.big_int list -> Big_int_Z.big_int list
+
+val short_digits : int
 
 val parse_int : string -> Big_int_Z.big_int
 
@@ -4467,6 +4498,12 @@ val join0 : shape -> shape -> shape
 
 val cshape : shape -> shape -> shape
 
+val big_base : Big_int_Z.big_int
+
+val big_unit : int
+
+val zbound : Big_int_Z.big_int -> bexp option
+
 val shape_of : value -> shape
 
 val sfst : shape -> shape
@@ -5215,6 +5252,8 @@ val digit_of : char -> int option
 
 val take_digits : char list -> int list * char list
 
+val big_val_ref : int list -> Big_int_Z.big_int
+
 val big_val : int list -> Big_int_Z.big_int
 
 val canon_bs : int list -> bool
@@ -5222,6 +5261,10 @@ val canon_bs : int list -> bool
 val dec_nat : char list -> (Big_int_Z.big_int * char list) option
 
 val dec_int : char list -> (Big_int_Z.big_int * char list) option
+
+val dec_len : char list -> (int * char list) option
+
+val dec_len_ref : char list -> (int * char list) option
 
 val dec_val : ty -> char list -> (value * char list) option
 
@@ -8356,6 +8399,10 @@ val pairs_body : ctree
 
 val enum_tree : ctree
 
+val enum_win :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> value list
+  -> value list
+
 val vskip : int -> value -> value
 
 val venum_win :
@@ -9814,6 +9861,8 @@ val updN : (int -> Big_int_Z.big_int) -> bcon -> int -> Big_int_Z.big_int
 val solveN :
   bcon list -> (int -> Big_int_Z.big_int) -> int -> Big_int_Z.big_int
 
+val within0 : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
 val checkN : bcon list -> (int -> Big_int_Z.big_int) -> bool
 
 val one_per_event : rel list
@@ -9829,13 +9878,13 @@ val sandbox_symbols :
   list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
   Big_int_Z.big_int -> int -> Big_int_Z.big_int
 
-val sandbox_ok :
-  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
-  list -> (int -> Big_int_Z.big_int) -> bool
-
 val sandbox_W :
   cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
   Big_int_Z.big_int) -> Big_int_Z.big_int
+
+val sandbox_ok :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> bool
 
 val vals_okb : (int -> Big_int_Z.big_int) -> value list -> bool
 

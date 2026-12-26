@@ -115,7 +115,7 @@ Lemma parse_int_plain : forall s,
   Forall (fun c => Ascii.eqb c "-"%char = false) (list_ascii_of_string s) ->
   parse_int s = parse_digits (list_ascii_of_string s) 0.
 Proof.
-  intros s F. unfold parse_int. destruct (list_ascii_of_string s) as [|c l]; [reflexivity |].
+  intros s F. rewrite parse_int_eq. unfold parse_int_ref. destruct (list_ascii_of_string s) as [|c l]; [reflexivity |].
   inversion F as [|? ? Hc _]; subst. rewrite Hc. reflexivity.
 Qed.
 
@@ -126,7 +126,7 @@ Proof.
   - rewrite parse_int_plain; [apply parse_digits_str |].
     rewrite digits_str_list. apply Forall_forall. intros c Hc. apply in_rev in Hc.
     apply in_map_iff in Hc as [d [<- _]]. apply digit_char_not_minus.
-  - unfold parse_int. cbn [list_ascii_of_string]. rewrite Ascii.eqb_refl, parse_digits_str. reflexivity.
+  - rewrite parse_int_eq. unfold parse_int_ref. cbn [list_ascii_of_string]. rewrite Ascii.eqb_refl, parse_digits_str. reflexivity.
 Qed.
 
 (** ** The guard *)
