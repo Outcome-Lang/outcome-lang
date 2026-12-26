@@ -14,7 +14,13 @@
    remembered too, with the step budget they failed under: a remembered
    failure can only make the compiler try less, never accept more.
    `--fresh` (or OL_NO_CACHE=1) proves everything again. Sandboxed compiles
-   never read or write proof files, which may come from the untrusted program. *)
+   never read or write proof files, which may come from the untrusted program.
+
+   A source tree can come from anyone, with a proof file in it. So one is
+   believed only if this user's ol wrote it: its last line is an HMAC-SHA256 of
+   the rest under a key kept outside the tree ([mac_key]). A file without the
+   right one is proved again and replaced; it is never an error. With no key to
+   be had, nothing is read from disk or written there. *)
 
 module C = Oc_core
 
@@ -22,21 +28,93 @@ module C = Oc_core
    bigger budget may still prove it) *)
 type res = Holds | Fails of int * bool
 
-let memo : (Digest.t, res) Hashtbl.t = Hashtbl.create 1024
+(* an obligation's key: a SHA-256, in hex *)
+type key = string
+
+let memo : (key, res) Hashtbl.t = Hashtbl.create 1024
 
 (* what the current program used, to save *)
-let used : (Digest.t, unit) Hashtbl.t = Hashtbl.create 1024
-let from_disk : (Digest.t, unit) Hashtbl.t = Hashtbl.create 1024
+let used : (key, unit) Hashtbl.t = Hashtbl.create 1024
+let from_disk : (key, unit) Hashtbl.t = Hashtbl.create 1024
 let hits = ref 0
 let proved = ref 0
 let path : string option ref = ref None
 let disabled = Sys.getenv_opt "OL_NO_CACHE" <> None
 
-let build_id = lazy (try Digest.to_hex (Digest.file Sys.executable_name) with _ -> "unknown-build")
+(* This build of the checker. One that cannot read its own executable has no
+   name to share with another run: its results stay in this process. *)
+let build = lazy (try Some (Olcrypto.sha256_hex (In_channel.with_open_bin Sys.executable_name In_channel.input_all)) with _ -> None)
+let build_id = lazy (Option.value ~default:"this-process" (Lazy.force build))
 
 (* Avoid concatenating [build_id] onto a large marshaled obligation buffer. *)
-let key (o : C.oblig) : Digest.t =
-  Digest.string (Lazy.force build_id ^ Digest.string (Marshal.to_string o [ Marshal.No_sharing ]))
+let key (o : C.oblig) : key =
+  Olcrypto.sha256_hex (Lazy.force build_id ^ Olcrypto.sha256_hex (Marshal.to_string o [ Marshal.No_sharing ]))
+
+let is_key s = String.length s = 64 && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s
+
+(* Writes [path] whole or not at all, through a new file of this process's own:
+   what is at [path] is replaced, and a link someone left there, or at the name
+   of the new file, is never written through. *)
+let replace_file ?(perm = 0o644) path contents =
+  let tmp = Printf.sprintf "%s.%d.tmp" path (Unix.getpid ()) in
+  (try Sys.remove tmp with Sys_error _ -> ());
+  try
+    let oc = open_out_gen [ Open_wronly; Open_creat; Open_excl; Open_binary ] perm tmp in
+    Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc contents; flush oc);
+    Sys.rename tmp path
+  with e -> (try Sys.remove tmp with Sys_error _ -> ()); raise e
+
+(* The system's random bytes. [ol] sets its own source, for systems without
+   /dev/urandom. *)
+let random_bytes : (int -> string) ref =
+  ref (fun n -> In_channel.with_open_bin "/dev/urandom" (fun ic -> really_input_string ic n))
+
+(* Where the key is kept: OL_CACHE_KEY_FILE, or ol/proofcache.key in the user's
+   configuration directory. *)
+let key_file () =
+  let dir var sub = match Sys.getenv_opt var with
+    | Some d when d <> "" && not (Filename.is_relative d) -> Some (List.fold_left Filename.concat d sub)
+    | _ -> None in
+  match Sys.getenv_opt "OL_CACHE_KEY_FILE" with
+  | Some f when f <> "" -> Some f
+  | _ -> List.find_map (fun (var, sub) -> dir var (sub @ [ "ol"; "proofcache.key" ]))
+           [ ("XDG_CONFIG_HOME", []); ("HOME", [ ".config" ]); ("APPDATA", []) ]
+
+(* The key proof files are signed with, made the first time. None when there is
+   none to be had. *)
+let mac_key : string option Lazy.t = lazy (
+  let long k = if String.length k >= 32 then Some k else None in
+  match (Sys.getenv_opt "OL_CACHE_KEY", key_file ()) with
+  | Some k, _ when k <> "" -> long k
+  | _, None -> None
+  | _, Some f -> (
+      let read () = long (String.trim (In_channel.with_open_bin f In_channel.input_all)) in
+      let rec make_dir d =
+        if not (Sys.file_exists d) then begin make_dir (Filename.dirname d); Sys.mkdir d 0o700 end in
+      try
+        if Sys.file_exists f then read ()
+        else begin
+          make_dir (Filename.dirname f);
+          let raw = !random_bytes 32 in
+          let k = String.concat "" (List.init 32 (fun i -> Printf.sprintf "%02x" (Char.code raw.[i]))) in
+          replace_file ~perm:0o600 f (k ^ "\n");
+          (* the key of whoever came last, if two made one at once *)
+          read ()
+        end
+      with Sys_error _ | End_of_file | Failure _ | Invalid_argument _ -> None))
+
+let mac contents = Option.map (fun k -> Olcrypto.hmac_hex k contents) (Lazy.force mac_key)
+
+(* The signed part of a proof file, if this user's ol wrote it *)
+let verified text =
+  match String.rindex_from_opt text (String.length text - 2) '\n' with
+  | exception Invalid_argument _ -> None
+  | None -> None
+  | Some i -> (
+      let body = String.sub text 0 (i + 1) in
+      match mac body with
+      | Some m when String.sub text (i + 1) (String.length text - i - 1) = "mac " ^ m ^ "\n" -> Some body
+      | _ -> None)
 
 let note k =
   if Hashtbl.mem from_disk k && not (Hashtbl.mem used k) then incr hits;
@@ -48,7 +126,7 @@ let remember k r =
   Hashtbl.replace used k ()
 
 (* what is known of [o] under the current budget *)
-let known (o : C.oblig) : (Digest.t * res option) =
+let known (o : C.oblig) : (key * res option) =
   let k = key o in
   match Hashtbl.find_opt memo k with
   | Some Holds -> note k; (k, Some Holds)
@@ -148,18 +226,18 @@ let known_failure (o : C.oblig) = match snd (known o) with Some (Fails (_, gave)
    (Cache.prop_ob_ok). *)
 let record (o : C.oblig) (r : res) = remember (key o) r
 
-let header () = "ol proof cache 2 " ^ Lazy.force build_id
+let header () = "ol proof cache 3 " ^ Lazy.force build_id
 
 (* What this compile used and what the verified checker said of each: the
    proofs an admission artifact keeps (runtime/bin/admitted.ml). *)
-let snapshot () : (Digest.t * res) list =
+let snapshot () : (key * res) list =
   Hashtbl.fold (fun k () acc -> match Hashtbl.find_opt memo k with Some r -> (k, r) :: acc | None -> acc) used []
 
 (* Set while loading an admission artifact: the results its admission
    compile recorded, from the operator-owned artifact (never from a file
    beside the program), installed by [start] even in a sandbox. The keys
    include this build's identity, so another build's results never match. *)
-let admitted : (Digest.t * res) list option ref = ref None
+let admitted : (key * res) list option ref = ref None
 
 (* Starts the cache for the program in [file]: [fresh] skips what earlier
    compiles found on disk. [sandbox] also discards in-memory results from
@@ -172,40 +250,31 @@ let start ?(sandbox = false) ~fresh (file : string) =
   hits := 0;
   proved := 0;
   Option.iter (List.iter (fun (k, r) -> Hashtbl.replace memo k r; Hashtbl.replace from_disk k ())) !admitted;
-  if disabled || sandbox then path := None
+  if disabled || sandbox || Lazy.force build = None || Lazy.force mac_key = None then path := None
   else begin
     let dir = Filename.concat (Filename.dirname file) ".ol-cache" in
     let p = Filename.concat dir (Filename.basename file ^ ".proofs") in
     path := Some p;
     if (not fresh) && Sys.file_exists p then
       try
-        let ic = open_in_bin p in
-        Fun.protect ~finally:(fun () -> close_in ic) (fun () ->
-            if input_line ic = header () then
-              try
-                while true do
-                  let line = input_line ic in
-                  match String.split_on_char ' ' line with
-                  | [ h ] -> (
-                      match Digest.from_hex h with
-                      | k ->
-                          if not (Hashtbl.mem memo k) then Hashtbl.replace memo k Holds;
-                          Hashtbl.replace from_disk k ()
-                      | exception Invalid_argument _ -> ())
-                  | [ h; b; g ] -> (
-                      match (Digest.from_hex h, int_of_string_opt b) with
-                      | k, Some b ->
-                          if not (Hashtbl.mem memo k) then Hashtbl.replace memo k (Fails (b, g = "1"));
-                          Hashtbl.replace from_disk k ()
-                      | _, None -> ()
-                      | exception Invalid_argument _ -> ())
-                  | _ -> ()
-                done
-              with End_of_file -> ())
+        match Option.map (String.split_on_char '\n') (verified (In_channel.with_open_bin p In_channel.input_all)) with
+        | Some (first :: entries) when first = header () ->
+            let add k r =
+              if not (Hashtbl.mem memo k) then Hashtbl.replace memo k r;
+              Hashtbl.replace from_disk k ()
+            in
+            List.iter
+              (fun line ->
+                match String.split_on_char ' ' line with
+                | [ k ] when is_key k -> add k Holds
+                | [ k; b; g ] when is_key k -> Option.iter (fun b -> add k (Fails (b, g = "1"))) (int_of_string_opt b)
+                | _ -> ())
+              entries
+        | _ -> ()
       with Sys_error _ | End_of_file -> ()
   end
 
-(* Saves what this program used. *)
+(* Saves what this program used, signed. *)
 let finish () =
   match !path with
   | None -> ()
@@ -213,18 +282,17 @@ let finish () =
       try
         let dir = Filename.dirname p in
         if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
-        let tmp = p ^ ".tmp" in
-        let oc = open_out_bin tmp in
-        output_string oc (header () ^ "\n");
+        let b = Buffer.create 65536 in
+        Buffer.add_string b (header () ^ "\n");
         Hashtbl.iter
           (fun k () ->
             match Hashtbl.find_opt memo k with
-            | Some Holds -> output_string oc (Digest.to_hex k ^ "\n")
-            | Some (Fails (b, g)) -> Printf.fprintf oc "%s %d %d\n" (Digest.to_hex k) b (if g then 1 else 0)
+            | Some Holds -> Buffer.add_string b (k ^ "\n")
+            | Some (Fails (n, g)) -> Printf.bprintf b "%s %d %d\n" k n (if g then 1 else 0)
             | None -> ())
           used;
-        close_out oc;
-        Sys.rename tmp p
+        let body = Buffer.contents b in
+        Option.iter (fun m -> replace_file p (body ^ "mac " ^ m ^ "\n")) (mac body)
       with Sys_error _ -> ())
 
 let stats () = (!hits, !proved)

@@ -39,8 +39,7 @@ class NetPortChecks(unittest.TestCase):
 
     def test_granted_and_unsandboxed(self):
         for grants in [None, net.parse_grants('{"KEY":"API.EXAMPLE:8443"}')]:
-            response = Mock(status=200)
-            response.read.return_value = b"echo a-secret"
+            response = self.response([b"echo a-", b"secret"])
             response.__enter__ = Mock(return_value=response)
             response.__exit__ = Mock(return_value=False)
             with patch.dict(net.os.environ, {"KEY": "a-secret"}), \
@@ -337,7 +336,8 @@ class NetPortChecks(unittest.TestCase):
             conn.connect()
         sock_ctor.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
         fake_sock.connect.assert_called_once_with(("93.184.216.34", 8443))
-        ctx.wrap_socket.assert_called_once_with(fake_sock, server_hostname="api.example")
+        ctx.wrap_socket.assert_called_once_with(fake_sock, server_hostname="api.example", do_handshake_on_connect=False)
+        wrapped_sock.do_handshake.assert_called_once_with()
         self.assertIs(conn.sock, wrapped_sock)
 
     def test_sandbox_proxy_handler_skips_proxy_for_pinned_requests(self):
@@ -345,6 +345,194 @@ class NetPortChecks(unittest.TestCase):
         pinned_req = net.urllib.request.Request("http://api.example/hit")
         pinned_req._ol_pinned_addrs = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, ("93.184.216.34", 80))]
         self.assertIsNone(handler.proxy_open(pinned_req, "http://127.0.0.1:1", "http"))
+
+    # ---------- what a request is made of ----------
+
+    def ask(self, contract, fields, grants=None, env=None):
+        """The status and body of a request that must not reach the network."""
+        with patch.dict(net.os.environ, env or {}, clear=True), \
+                patch.object(net.socket, "getaddrinfo", side_effect=self.public_dns), \
+                patch.object(net.opener, "open", side_effect=AssertionError("sent")) as opening, \
+                patch.object(net, "send") as send:
+            net.request("ask", contract, fields, grants)
+            opening.assert_not_called()
+            name, reply = send.call_args.args
+            self.assertEqual((name, reply[:len(fields)]), ("ask_reply", fields))
+            return reply[-2], reply[-1]
+
+    def test_framing_and_routing_headers_are_the_ports(self):
+        for h in ["Host", "host", "Content-Length", "content_length", "Transfer-Encoding", "Connection", "Upgrade",
+                  "TE", "Trailer", "Expect", "Proxy-Authorization", "proxy_connection", "X-Forwarded-Host"]:
+            c = dict(self.contract(), headers=[[h, [["text", "x"]]]])
+            with self.subTest(header=h):
+                status, body = self.ask(c, [b"q"])
+                self.assertEqual((status, body), (0, b"a request does not set the header " + h.encode()))
+
+    def test_a_secret_no_header_can_carry_is_never_quoted(self):
+        for value in ["sk-live-0123\n", "sk-live-0123\r\nX: y", "sk-live-0123\u2026", "sk-live-0123\x7f"]:
+            for grants in [None, {"KEY": "api.example:8443"}]:
+                with self.subTest(value=value, grants=grants):
+                    status, body = self.ask(self.contract(), [b"q"], grants, {"KEY": value})
+                    self.assertEqual(status, 0)
+                    self.assertIn(b"the secret KEY has a character no header can carry", body)
+                    self.assertNotIn(b"0123", body)
+
+    def test_an_error_never_quotes_a_secret(self):
+        with patch.dict(net.os.environ, {"KEY": "hush-hush"}), patch.object(net, "send") as send, \
+                patch.object(net.opener, "open", side_effect=OSError("bad reply: Bearer hush-hush")):
+            net.request("ask", self.contract(), [b"q"])
+        self.assertEqual(send.call_args.args, ("ask_reply", [b"q", 0, b"bad reply: Bearer *********"]))
+
+    def test_secrets_that_overlap_are_masked_whole(self):
+        for secrets in [[b"abc", b"abcdef-9"], [b"abcdef-9", b"abc"]]:
+            self.assertEqual(net.mask(b"[abcdef-9] abc", secrets), b"[********] ***")
+        # and one that begins inside the other, or inside itself
+        self.assertEqual(net.mask(b"-abcdefg-", [b"abcd", b"cdefg"]), b"-*******-")
+        self.assertEqual(net.mask(b"xababax", [b"aba"]), b"x*****x")
+        self.assertEqual(list(net.pieces(self.reader(b"data: abcdef-9\n\n"), "sse", 99, [b"abc", b"abcdef-9"])), [b"********"])
+
+    def test_a_plain_http_secret_goes_to_this_machine_only(self):
+        c = self.contract("http://api.example/ask")
+        self.assertEqual(self.ask(c, [b"q"], None, {"KEY": "k"})[0], 0)
+        self.assertEqual(self.ask(self.contract("http://localhost.evil.example/"), [b"q"], None, {"KEY": "k"})[0], 0)
+        for url, env in [("http://localhost:8799/ask", {}), ("http://127.0.0.1/ask", {}), ("http://[::1]:8799/ask", {}),
+                         ("http://api.example/ask", {"OL_NET_ALLOW_HTTP_SECRETS": "1"}),
+                         ("http://api.example/ask", {"OL_NET_ALLOW_HTTP_SECRETS": "other.example, API.example"})]:
+            with self.subTest(url=url), patch.dict(net.os.environ, dict(env, KEY="k"), clear=True):
+                secrets = []
+                req = net.prepare("ask", self.contract(url), [b"q"], None, secrets)
+                self.assertEqual((req.get_header("Authorization"), secrets), ("Bearer k", [b"k"]))
+
+        with patch.dict(net.os.environ, {"OL_NET_ALLOW_HTTP_SECRETS": "other.example,api.example:8080"}):
+            self.assertEqual(self.ask(c, [b"q"], None, {"KEY": "k"})[0], 0)
+
+    def test_a_hole_of_no_field_is_status_zero(self):
+        status, body = self.ask(dict(self.contract(), headers=[], body='{"a":{{q}},"b":{{nope}}}'), [b"q"])
+        self.assertEqual(status, 0)
+        self.assertIn(b"{{nope}}, which is not one of its fields", body)
+
+    def test_addresses_that_are_not_the_public_network(self):
+        for a in ["168.63.129.16", "192.88.99.1", "fec0::1", "::ffff:168.63.129.16", "64:ff9b::a9fe:a9fe", "64:ff9b:1::1",
+                  "2002:7f00:1::1", "2001:0:1::1", "fd00:ec2::254", "100.100.100.200", "192.0.0.192", "nonsense"]:
+            self.assertTrue(net._is_disallowed_ip(a, fail_closed=True), a)
+        for a in ["93.184.216.34", "168.63.129.15", "2606:2800:220:1:248:1893:25c8:1946", "::ffff:93.184.216.34"]:
+            self.assertFalse(net._is_disallowed_ip(a, fail_closed=True), a)
+
+    def test_the_operator_allows_one_private_service(self):
+        c = dict(method="GET", url="http://127.0.0.1:8799/x", fields=[], fixed=[], headers=[])
+        for allowed, url, ok in [("127.0.0.1:8799", c["url"], True), ("a:1, 127.0.0.1:8799", c["url"], True),
+                                 ("127.0.0.1:8799", "http://127.0.0.1:8798/x", False), ("127.0.0.1", c["url"], False),
+                                 ("", c["url"], False), ("1", c["url"], True), ("0", c["url"], False)]:
+            with self.subTest(allowed=allowed, url=url), patch.dict(net.os.environ, {"OL_NET_ALLOW_PRIVATE": allowed}, clear=True):
+                if ok:
+                    self.assertTrue(net.check_url(url, {})[1])
+                else:
+                    self.assertRaises(PermissionError, net.check_url, url, {})
+
+    # ---------- what the port survives ----------
+
+    def test_an_integer_too_long_is_answered(self):
+        for digits in [b"9" * 4001, b"9" * 100000, b"-" + b"9" * 5000]:
+            name, fields = net.decode(b"ask " + digits + b" 1:q")
+            self.assertEqual((name, fields[1]), ("ask", b"q"))
+            self.assertEqual(net.enc(fields[0]), digits)
+            c = dict(self.contract(), headers=[], fields=["n", "q"])
+            status, body = self.ask(c, fields)
+            self.assertEqual((status, body), (0, b"a number of more than 4000 digits is not sent"))
+        self.assertEqual(net.decode(b"ask " + b"9" * 4000)[1], [int("9" * 4000)])
+
+    def test_a_bad_message_does_not_end_the_port(self):
+        body = b"ask 1:q"
+        bad = [b"ask x", b"ask 99:short", b"ask -1:q", b"ask " + b"9" * 5000 + b":q", b"ask 1.5"]
+        frames = b"".join(str(len(m)).encode() + b"\n" + m for m in bad + [body])
+        inp = Mock(buffer=io.BytesIO(frames))
+        with patch.object(net.sys, "argv", ["olnet.py", json.dumps({"ask": self.contract()}), "{}"]), \
+                patch.object(net.sys, "stdin", inp), patch.object(net.threading, "Thread") as thread, \
+                patch.object(net.sys, "stderr", io.StringIO()) as said:
+            net.main()
+        self.assertEqual(said.getvalue().count("cannot be read"), len(bad))
+        self.assertEqual(thread.call_args.kwargs["args"], ("ask", self.contract(), [b"q"], {}))
+        for head in [b"-5\nask 1:q", b"five\nask 1:q"]:
+            with patch.object(net.sys, "argv", ["olnet.py", "{}", "{}"]), \
+                    patch.object(net.sys, "stdin", Mock(buffer=io.BytesIO(head))), patch.object(net.threading, "Thread"), \
+                    self.assertRaises(SystemExit):
+                net.main()
+
+    def test_no_thread_is_an_answer(self):
+        inp = Mock(buffer=io.BytesIO(b"7\nask 1:q7\ntap 1:q"))
+        contracts = {"ask": self.contract(), "tap": self.stream_contract()}
+        with patch.object(net.sys, "argv", ["olnet.py", json.dumps(contracts)]), patch.object(net.sys, "stdin", inp), \
+                patch.object(net.threading, "Thread", side_effect=[Mock(), RuntimeError("can't start new thread"), RuntimeError("no")]), \
+                patch.object(net, "send") as send:
+            net.main()
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["ask_reply", "tap_reply"])
+        for c in send.call_args_list:
+            self.assertEqual(c.args[1], [b"q", 0, b"the net port has no thread for this request"])
+        self.assertEqual(net.streams, {})
+
+    def test_a_reply_is_text_cut_between_characters(self):
+        self.assertEqual(net.text_of("ab\u00e9".encode(), 3), b"ab")
+        self.assertEqual(net.text_of(b"a\xffb", 9), "a\ufffdb".encode())
+        for part in [b"x" * (net.MAX_BODY - 1) + "\u00e9".encode() + b"yy", b"x" * net.MAX_BODY + b"y"]:
+            r = self.response([part[i:i + 65536] for i in range(0, len(part), 65536)])
+            r.__enter__ = Mock(return_value=r)
+            r.__exit__ = Mock(return_value=False)
+            with patch.object(net.opener, "open", return_value=r), patch.object(net, "send") as send:
+                net.request("ask", dict(self.contract(), headers=[]), [b"q"])
+            body = send.call_args.args[1][-1]
+            self.assertLessEqual(len(body), net.MAX_BODY)
+            self.assertEqual(set(body.decode("utf-8")), {"x"})
+
+    def test_a_reply_that_trickles_is_given_up(self):
+        """Headers, or a body, that come a byte at a time: each read is in time, the whole is not."""
+        stop = threading.Event()
+
+        def drip(conn, first, byte):
+            try:
+                conn.recv(65536)
+                conn.sendall(first)
+                while not stop.wait(0.05):
+                    conn.sendall(byte)
+            except OSError:
+                pass
+
+        def serve(srv, first, byte):
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                threading.Thread(target=drip, args=(conn, first, byte), daemon=True).start()
+
+        stream = dict(self.contract(), headers=[], stream="lines", frame=64)
+        whole = dict(self.contract(), headers=[])
+        ok = b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n"
+        threading.Thread(target=net.watch_due, daemon=True).start()
+        for what, first, byte, contract, expected in [
+                ("headers", b"HTTP/1.1 200 OK\r\nX: ", b"x", whole, b"no whole reply within 1 seconds"),
+                ("body", ok, b"x", whole, b"no whole reply within 1 seconds"),
+                ("a stream's headers", b"HTTP/1.1 200 OK\r\nX: ", b"x", stream, b""),
+                ("a stream's piece", ok, b"x", stream, b"the stream broke: no whole piece within 1 seconds")]:
+            srv = socket.create_server(("127.0.0.1", 0))
+            threading.Thread(target=serve, args=(srv, first, byte), daemon=True).start()
+            c = dict(contract, url="http://127.0.0.1:%d/" % srv.getsockname()[1])
+            with self.subTest(what=what), patch.object(net, "DEADLINE", 1), patch.object(net, "PIECE_WAIT", 1), \
+                    patch.object(net, "send") as send:
+                began = net.time.monotonic()
+                if contract is stream:
+                    st, _ = net.open_stream("ask", [b"q"])
+                    run = threading.Thread(target=net.stream, args=("ask", c, [b"q"], st), daemon=True)
+                else:
+                    run = threading.Thread(target=net.request, args=("ask", c, [b"q"]), daemon=True)
+                run.start()
+                run.join(10)
+                self.assertFalse(run.is_alive(), "still waiting")
+                self.assertLess(net.time.monotonic() - began, 5)
+                self.assertEqual(send.call_args.args[1][:2], [b"q", 0])
+                self.assertIn(expected, send.call_args.args[1][2])
+            srv.close()
+        stop.set()
+        self.assertEqual(net.streams, {})
 
 
 if __name__ == "__main__":

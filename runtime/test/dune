@@ -102,7 +102,7 @@
 (test
  (name sandbox_cache)
  (modules sandbox_cache)
- (libraries oc_core ollang unix)
+ (libraries oc_core ollang olcrypto unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
 
 (test
@@ -403,3 +403,27 @@
     (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KA)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KK)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KD))))))))))
+
+; What a sandboxed compile reads: its own directory, std/, and the operator's policy.
+(test
+ (name sandbox_sources)
+ (modules sandbox_sources)
+ (libraries oc_core ollang zarith unix))
+
+; An admission artifact: a round trip, old versions, and proof files that must not reach it.
+(rule
+ (alias runtest)
+ (deps admitted_checks.py ../bin/ol.exe)
+ (action (run python3 %{dep:admitted_checks.py} %{dep:../bin/ol.exe})))
+
+; int(s) in a sandbox, whose Wasm holds the integers of 63 bits: none past them, not a trap.
+(rule
+ (alias runtest)
+ (deps sandbox_ints.py ../bin/ol.exe)
+ (action (run python3 %{dep:sandbox_ints.py} %{dep:../bin/ol.exe})))
+
+; Programs whose types, fns, lets, nots or page parts stand for more code than fits.
+(test
+ (name expansion_checks)
+ (modules expansion_checks)
+ (libraries oc_core ollang zarith unix))

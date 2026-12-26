@@ -87,6 +87,37 @@ def port_memory_kb(server_pid):
     return total
 
 
+def grants(ol, tmp):
+    """--secret NAME=HOST: the secret goes to that host only, whether ol checks or runs, sandboxed or not."""
+    program = Path(tmp) / "sends.ol"
+    program.write_text("""input request(rid: int, method: str, path: str)
+to net ping(x: str) post "https://a.example/x" header "K" = secret PING_KEY
+  x from "hi" when request[path = "/ping"].
+ping(rid, "hi") :- request(rid, _, "/ping").
+""")
+
+    def said(*args):
+        try:
+            r = subprocess.run([ol, *map(str, args)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("net_stream_checks: ol %s runs, with a secret for another host" % args[0])
+        return r.returncode, r.stdout + r.stderr
+
+    elsewhere = "the secret PING_KEY is given for b.example, not for a.example"
+    for args, code, needle in [
+            (["check", program], 0, "secret PING_KEY"),
+            (["check", program, "--secret", "PING_KEY=a.example"], 0, "secret PING_KEY"),
+            (["check", program, "--secret", "OTHER=b.example"], 0, "secret PING_KEY"),
+            (["check", program, "--secret", "PING_KEY=b.example"], 1, elsewhere),
+            (["check", program, "--sandbox", "--secret", "PING_KEY=b.example"], 1, elsewhere),
+            (["check", program, "--sandbox", "--secret", "OTHER=b.example"], 1, "gets only the secrets it is given; PING_KEY is not"),
+            (["check", program, "--secret", "PING_KEY"], 2, "--secret takes NAME=HOST"),
+            (["run", program, "--port", PORT, "--bind", "127.0.0.1", "--secret", "PING_KEY=b.example"], 1, elsewhere)]:
+        r, out = said(*args)
+        if r != code or needle not in out:
+            raise SystemExit("net_stream_checks: ol %s: exit %d, expected %d and %r in:\n%s" % (" ".join(map(str, args)), r, code, needle, out))
+
+
 def main():
     ol = os.path.abspath(sys.argv[1])
     mock = load_mock()
@@ -134,7 +165,8 @@ def main():
         log = open(os.path.join(tmp, "ol.log"), "wb")
         env = dict(os.environ, ANSWER_KEY="sk-test-123", OL_PORTS=str(ROOT / "runtime" / "ports"), OL_STD=str(ROOT / "std"))
         server = subprocess.Popen(
-            [ol, "run", str(EXAMPLE / "stream.ol"), "--port", str(PORT), "--db", os.path.join(tmp, "state.sqlite")],
+            [ol, "run", str(EXAMPLE / "stream.ol"), "--port", str(PORT), "--bind", "127.0.0.1", "--allow-cross-origin-post",
+             "--db", os.path.join(tmp, "state.sqlite")],
             stdout=log, stderr=subprocess.STDOUT, env=env, cwd=tmp)
         try:
             wait_for("the server", lambda: get("/") == "no stories yet\n")
@@ -195,6 +227,9 @@ def main():
             server.wait()
             log.close()
             service.shutdown()
+    with tempfile.TemporaryDirectory(prefix="ol-net-") as tmp:
+        grants(sys.argv[1], tmp)
+    print("net port: a granted secret goes to its host only")
     print("net stream: events arrive as ticks, the program closes an endless stream, and the port waits for each tick")
 
 

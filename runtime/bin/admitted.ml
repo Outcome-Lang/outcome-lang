@@ -25,7 +25,7 @@ let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let file_hash f = hash (read f)
 let compiler_digest = lazy (file_hash Sys.executable_name)
 let compiler () = Lazy.force compiler_digest
-let magic = "OL-ADMITTED-3\n"
+let magic = "OL-ADMITTED-4\n"
 let limit = 256 * 1024 * 1024
 
 let rec policies dir =
@@ -58,14 +58,14 @@ let produced (p : Elab.program) =
 
 (* ---------- the manifest ---------- *)
 
-let proofs_cd (l : (Digest.t * Proofcache.res) list) =
+let proofs_cd (l : (Proofcache.key * Proofcache.res) list) =
   Cdio.(list (fun (k, r) -> match r with
-    | Proofcache.Holds -> node 0 [str (Digest.to_hex k)]
-    | Proofcache.Fails (b, gave) -> node 1 [str (Digest.to_hex k); int b; bool gave]) l)
+    | Proofcache.Holds -> node 0 [str k]
+    | Proofcache.Fails (b, gave) -> node 1 [str k; int b; bool gave]) l)
 
-let proofs_of_cd t : (Digest.t * Proofcache.res) list =
-  let digest t = match Digest.from_hex (Cdio.get_str t) with
-    | k -> k | exception Invalid_argument _ -> Cdio.bad "a proof key" in
+let proofs_of_cd t : (Proofcache.key * Proofcache.res) list =
+  let digest t = let k = Cdio.get_str t in
+    if Proofcache.is_key k then k else Cdio.bad "a proof key" in
   Cdio.get_list (function
     | C.CdNode (tag, [k]) when Cdio.is_tag 0 tag -> (digest k, Proofcache.Holds)
     | C.CdNode (tag, [k; b; g]) when Cdio.is_tag 1 tag ->
@@ -90,8 +90,8 @@ let bounds_of_cd t : Server.sandbox_data =
 type manifest = {
   m_compiler : string; m_entry : string; m_profile : string;
   m_dependencies : (string * string) list; m_policies : (string * string) list;
-  m_proofs : (Digest.t * Proofcache.res) list; m_produced : string;
-  m_client : ((Digest.t * Proofcache.res) list * string) option;
+  m_proofs : (Proofcache.key * Proofcache.res) list; m_produced : string;
+  m_client : ((Proofcache.key * Proofcache.res) list * string) option;
   m_bounds : Server.sandbox_data;
   (* The admitted budget: this deployment's linear-memory ceiling in bytes (the
      claim the builder checked, at most the host cap), and the program/contract
@@ -164,9 +164,11 @@ let load dir file =
   if not !Elab.sandbox then failwith "--admitted requires --sandbox --strict";
   let bytes = Cdio.read_file ~limit (Filename.concat dir "program.admitted") in
   let n = String.length magic in
+  if String.starts_with ~prefix:"OL-ADMITTED-" bytes && not (String.starts_with ~prefix:magic bytes) then
+    failwith "admitted artifact was written by another version of ol: admit the program again (ol check --emit-admitted)";
   if String.length bytes < n + 130 || String.sub bytes 0 n <> magic
      || bytes.[n + 64] <> '\n' || bytes.[n + 129] <> '\n' then
-    failwith "invalid admitted artifact header (written by another version of ol? rebuild)";
+    failwith "invalid admitted artifact header: not an admitted artifact, or a damaged one; admit the program again";
   if String.sub bytes n 64 <> compiler () then failwith "admitted artifact compiler changed; rebuild";
   let payload = String.sub bytes (n + 130) (String.length bytes - n - 130) in
   if hash payload <> String.sub bytes (n + 65) 64 then failwith "corrupt admitted artifact";
