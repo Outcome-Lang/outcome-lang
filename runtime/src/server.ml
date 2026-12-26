@@ -1234,6 +1234,43 @@ let expand_and_validate ?expanded st ev =
       in
       Ok (List.map (fun (r, vs) -> (Lexer.intern r, vs)) facts)
 
+(* A request has at most OL_MAX_FIELDS (2000) form fields (its query's and
+   its body's together), headers, and cookies: the core keeps the first of
+   each name ([Platform.first_keys]), which takes time in their number
+   squared, on the one thread that serves everybody. *)
+let max_fields = match Option.bind (Sys.getenv_opt "OL_MAX_FIELDS") int_of_string_opt with Some n when n > 0 -> n | _ -> 2000
+
+(* how many [sep]-separated parts [s] has, none if it is empty *)
+let parts sep s = if s = "" then 0 else String.fold_left (fun n c -> if c = sep then n + 1 else n) 1 s
+
+(* An event as the core gets it, or the status and text to refuse it with.
+   Every request passes here before the core expands it: ol run's ([handle])
+   and a hosted instance's ([Instance.event_inputs]). *)
+let admit_event (ev : event) : (event, int * string) result =
+  match ev with
+  | EvHttp (rid, ms, meth, target, ctype, body, headers, rnd) ->
+      (* a media type is the same in any case (RFC 9110), and the core looks
+         for the form type in lower case; its parameters keep theirs *)
+      let ctype =
+        let i = Option.value ~default:(String.length ctype) (String.index_opt ctype ';') in
+        String.lowercase_ascii (String.sub ctype 0 i) ^ String.sub ctype i (String.length ctype - i)
+      in
+      let query =
+        match String.index_opt target '?' with
+        | Some i -> parts '&' (String.sub target (i + 1) (String.length target - i - 1))
+        | None -> 0
+      in
+      let form = if String.starts_with ~prefix:"application/x-www-form-urlencoded" ctype then parts '&' body else 0 in
+      let cookies =
+        List.fold_left (fun n (k, v) -> if String.lowercase_ascii k = "cookie" then n + parts ';' v else n) 0 headers
+      in
+      let refuse status what = Error (status, Printf.sprintf "the request has more than %d %s\n" max_fields what) in
+      if query + form > max_fields then refuse 413 "form fields"
+      else if List.compare_length_with headers max_fields > 0 then refuse 431 "headers"
+      else if cookies > max_fields then refuse 431 "cookies"
+      else Ok (EvHttp (rid, ms, meth, target, ctype, body, headers, rnd))
+  | _ -> Ok ev
+
 (* The input facts of one event, as the verified core defines them
    ([Platform.inputs_of]); names are interned so that the evaluator's name
    comparisons hit the physical-equality fast path. *)
@@ -1842,8 +1879,13 @@ let handle st fd (req : request) =
   let rid = next_rid st in
   let ctype = Option.value ~default:"" (List.assoc_opt "content-type" req.headers) in
   let rand = if declared st "random" || !Devtools.recorder <> None then random_hex () else "" in
-  let ev = EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, rand) in
   let close () = release fd in
+  match admit_event (EvHttp (Zint.z_of_int rid, now_z (), req.meth, req.target, ctype, req.body, req.headers, rand)) with
+  | Error (status, why) ->
+      Metrics.reply status;
+      send fd status text_plain why;
+      close ()
+  | Ok ev ->
   (* Expand once for UTF-8 text validation and input preparation. *)
   let expanded = expand_event (schema st.program) ev in
   if List.exists (fun (_, vs) -> not (List.for_all text_ok vs)) expanded then begin

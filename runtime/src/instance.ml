@@ -18,7 +18,13 @@ type t = {
 
 let identity t = t.identity
 let next_rid t = t.last_rid + 1
-let event_inputs t event = Olart.event_facts t.program.prog.decls (Server.schema t.program) event
+(* [Server.admit_event]'s limits hold here too, whether or not the host asked
+   [refused] first: an event past them gives no facts at all. *)
+let refused event = match Server.admit_event event with Ok _ -> None | Error why -> Some why
+let event_inputs t event =
+  match Server.admit_event event with
+  | Ok event -> Olart.event_facts t.program.prog.decls (Server.schema t.program) event
+  | Error _ -> []
 let stopped t = t.stopped
 let refuse s = invalid_arg ("OL instance: " ^ s)
 

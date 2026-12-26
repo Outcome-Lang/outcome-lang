@@ -215,6 +215,35 @@ def framing():
     s.stop()
 
 
+def limits():
+    s = Server("kv.ol", env={"OL_MAX_FIELDS": "500"})
+    notes = lambda: s.req("GET", "/")[2].decode()
+    # a media type is the same in any case
+    s.req("POST", "/add", "t=upper", {"Content-Type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8"})
+    check("upper" in notes(), "the form type in upper case")
+    for what, n, ok in (("500 form fields", 499, True), ("501 form fields", 500, False)):
+        st, _, body = s.req("POST", "/add", fields(n, "t=many%d" % n))
+        check(st == (200 if ok else 413) and ("many%d" % n in notes()) == ok, what, (st, body))
+    st, _, _ = s.req("GET", "/nope?" + fields(501))
+    check(st == 413, "501 query fields", st)
+    st, _, _ = s.req("POST", "/add?" + fields(300), fields(300, "t=both"))
+    check(st == 413 and "both" not in notes(), "300 query fields and 301 form fields", st)
+    end = b"Connection: close\r\n\r\n"
+    r = s.raw(b"GET / HTTP/1.1\r\n" + H + b"".join(b"X-H%d: 1\r\n" % i for i in range(600)) + end)
+    check(r.startswith(b"HTTP/1.1 431"), "600 headers", r[:40])
+    r = s.raw(b"GET / HTTP/1.1\r\n" + H + b"Cookie: " + b"; ".join(b"c%d=1" % i for i in range(600)) + b"\r\n" + end)
+    check(r.startswith(b"HTTP/1.1 431"), "600 cookies", r[:40])
+    s.stop()
+    # by default too, and before the core sees them: nobody else waits
+    s = Server("kv.ol")
+    st = []
+    worst, alone = slowest_other(s, lambda: st.append(s.req("POST", "/add", fields(40000, "t=x"), timeout=120)[0]))
+    check(st == [413] and worst < alone + 1, "40000 form fields", (st, worst, alone))
+    st, _, _ = s.req("POST", "/add", fields(1999, "t=x"))
+    check(st == 200, "2000 form fields", st)
+    s.stop()
+
+
 # ---------- the log ----------
 
 def log():
@@ -288,7 +317,7 @@ class Ws:
         self.s.close()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "log")}
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log")}
 
 
 def main():
