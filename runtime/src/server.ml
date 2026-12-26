@@ -1323,11 +1323,22 @@ let to_ports : (db -> unit) ref = ref (fun _ -> ())
    writes are synced; if that commit fails, every tick of the batch is
    rolled back instead and answered as failed. Outside a batch, effects run
    at once. *)
-type pending = Send of (unit -> unit) | Reply of (outcome -> unit) * outcome * (int * int)
+type pending =
+  | Send of (unit -> unit)
+  | Reply of (outcome -> unit) * outcome * (int * int)
+  | Abort of (unit -> unit) (* what a tick that raised says, whether or not the others are stored *)
 
 let deferred : pending Queue.t option ref = ref None
 
 let later f = match !deferred with Some q -> Queue.add (Send f) q | None -> f ()
+
+(* A sandboxed server stops, and does not commit the tick, where another
+   would roll it back and go on: a trap in the Wasm, a state past its quota,
+   a failed write. Whether that happens can depend on what the program may
+   not reveal, so going on would answer one more question about it per
+   request. Its client gets a 500, the ticks before it are stored and
+   answered, and the main loop ends the server ([serve]). *)
+exception Sandbox_stop of string
 
 (* Makes a step current: stores its state change, then hands the outputs
    on. The step must start from the current state (it is the next state
@@ -1336,12 +1347,7 @@ let commit_step st (sp : Cur.step) out : outcome =
   if not (Cur.same (Cur.prev sp) st.cur) then invalid_arg "Server.commit_step: a step from another state";
   match persist st sp with
   | exception e when !Elab.sandbox ->
-      (* a sandboxed server never drops a tick quietly: whether it did could
-         depend on what the program may not reveal *)
-      Printf.printf "  storing the tick failed: %s; a sandboxed server stops rather than drop it
-%!"
-        (Printexc.to_string e);
-      exit 1
+      raise (Sandbox_stop (Printf.sprintf "storing the tick failed: %s; a sandboxed server stops rather than drop it" (Printexc.to_string e)))
   | exception Storage.Error e ->
       Printf.printf "  storage failed: %s (tick rolled back)\n" e;
       Failed "storage failed, so this tick was rolled back\n"
@@ -1488,9 +1494,7 @@ let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
       failed "This request would take the full evaluator, which a sandbox does not run\n"
   | _ ->
   match next () with
-  | None when !Elab.sandbox ->
-      Printf.eprintf "sandbox Wasm execution failed; the server stops before committing\n%!";
-      exit 1
+  | None when !Elab.sandbox -> raise (Sandbox_stop "sandbox Wasm execution failed; the server stops before committing")
   | None -> failed "tick did not reach a fixpoint within the fuel bound"
   | Some (sp, _) when !sbox = None && cap_violations st.program sp <> [] ->
       let errs = cap_violations st.program sp in
@@ -1501,9 +1505,10 @@ let run_tick ?(what = "") ?(validated = false) st (inputs : db) : outcome =
          program may not reveal: a sandboxed server stops rather than roll
          the tick back *)
       let l = Option.get !limits in
-      Printf.printf "  the state would grow past its quota (%d facts%s, values of at most %d, integers of at most %d); a sandboxed server stops\n%!"
-        l.st_facts (if st.program.Elab.caps = [] then "" else ", and its limits") l.vsize l.int_max;
-      exit 1
+      raise
+        (Sandbox_stop
+           (Printf.sprintf "the state would grow past its quota (%d facts%s, values of at most %d, integers of at most %d); a sandboxed server stops"
+              l.st_facts (if st.program.Elab.caps = [] then "" else ", and its limits") l.vsize l.int_max))
   | Some (sp, out) -> (
       match violations_step st.program inputs sp out with
       | _ :: _ as errs ->
@@ -1540,7 +1545,21 @@ type item = { rid : int; inputs : db; what : string; finish : outcome -> unit; a
 
 let waiting : item Queue.t = Queue.create ()
 
-let log_error e = Printf.printf "error: %s\n%!" (Printexc.to_string e)
+let log_error = function
+  | Sandbox_stop _ -> () (* said once, with the shape of its request ([drain_some]) *)
+  | e -> Printf.printf "error: %s\n%!" (Printexc.to_string e)
+
+(* The shape of a tick's event, for the operator to find what stopped a
+   sandboxed server: the method, and how many input facts of each relation.
+   No values: they are the client's. *)
+let input_shape (inputs : db) =
+  let count = Hashtbl.create 16 in
+  List.iter (fun (r, _) -> Hashtbl.replace count r (1 + Option.value ~default:0 (Hashtbl.find_opt count r))) inputs;
+  let counts = List.sort compare (Hashtbl.fold (fun r n acc -> Printf.sprintf "%s %d" r n :: acc) count []) in
+  let meth =
+    match List.assoc_opt "request" inputs with Some (_ :: VStr m :: _) -> "a " ^ Metrics.plain (Metrics.short m) ^ " request" | _ -> "an event"
+  in
+  Printf.sprintf "%s with the input facts %s" meth (if counts = [] then "(none)" else String.concat ", " counts)
 
 let enqueue_inputs ?(abort = log_error) ?(validated = false) st ~what ~rid inputs finish =
   (* Serial, parallel and remote execution share this admission check. *)
@@ -1614,7 +1633,9 @@ let adapt maxw ~ran ~wasted =
 let reply st (it : item) res =
   match !deferred with Some q -> Queue.add (Reply (it.finish, res, st.written)) q | None -> it.finish res
 
-let fail_later (it : item) e = later (fun () -> it.abort e)
+let fail_later (it : item) e =
+  let f () = it.abort e in
+  match !deferred with Some q -> Queue.add (Abort f) q | None -> f ()
 
 (* how many ticks share one storage commit, at most: enough that a burst of
    writes costs one sync, few enough that the first reply does not wait long *)
@@ -1634,7 +1655,7 @@ let in_group st f =
            does not keep the others, of ticks already stored, from going out *)
         Queue.iter
           (fun it ->
-            try match it with Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res
+            try match it with Send g | Abort g -> g () | Reply (finish, res, w) -> st.written <- w; finish res
             with e -> Printf.printf "error: after a commit: %s\n%!" (Printexc.to_string e))
           q
       in
@@ -1649,10 +1670,6 @@ let in_group st f =
       (match Storage.end_group s with
        | () -> if st.ticks > ticks then Metrics.commit (Unix.gettimeofday () -. c0); flush ()
        | exception Storage.Error e ->
-           if !Elab.sandbox then begin
-             Printf.printf "  storing a batch of ticks failed: %s; a sandboxed server stops rather than drop them\n%!" e;
-             exit 1
-           end;
            Printf.printf "  storage failed: %s (the %d ticks of the batch rolled back)\n%!" e (st.ticks - ticks);
            st.cur <- before;
            st.ticks <- ticks;
@@ -1660,8 +1677,11 @@ let in_group st f =
            Queue.iter
              (function
                | Reply (finish, _, _) -> st.written <- (0, 0); finish (Failed "storage failed, so this tick was rolled back\n")
+               | Abort g -> g ()
                | Send _ -> ())
-             q);
+             q;
+           if !Elab.sandbox then
+             raise (Sandbox_stop "storing a batch of ticks failed; a sandboxed server stops rather than drop them"));
       (match raised with None -> () | Some (e, bt) -> Printexc.raise_with_backtrace e bt)
   | _ -> f ()
 
@@ -1675,6 +1695,10 @@ let drain_some st =
         incr committed_n;
         match run_tick ~what:it.what ~validated:true st it.inputs with
         | res -> reply st it res
+        | exception (Sandbox_stop why as e) ->
+            Printf.eprintf "%s\n  the tick was for %s\n%!" why (input_shape it.inputs);
+            fail_later it e;
+            raise e
         | exception e -> fail_later it e
       done
   | Some pl ->
@@ -3582,7 +3606,8 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     ws_tick ~and_then st ~what:(Printf.sprintf "port %s: %s" h.pname shown) ~quiet:false rid ev
   in
   Io.touch sock;
-  while not (Ol_platform.shutdown_requested ()) do
+  let failed = ref false in
+  (try while not (Ol_platform.shutdown_requested ()) do
     dev_poll ();
     while not (Queue.is_empty closed) do ws_closed st (Queue.pop closed) done;
     for _ = 1 to Queue.length port_events do let h, text = Queue.pop port_events in port_event h text done;
@@ -3685,12 +3710,16 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                  if flags land 2 <> 0 && not (Outq.is_empty w.outq) then ws_flush c w;
                  if flags land 1 <> 0 && Hashtbl.mem conns c && not w.closing then ws_read st c w
              | _ -> ()))
-  done;
+  done with Sandbox_stop _ -> failed := true);
   (* Graceful shutdown: stop accepting, drain in-flight ticks & replies,
-     notify WebSockets, terminate child ports, and checkpoint/close SQLite. *)
+     notify WebSockets, terminate child ports, and checkpoint/close SQLite.
+     After a [Sandbox_stop] no tick runs any more: what waits is answered
+     as failed. *)
   Io.forget sock;
   (try Unix.close sock with _ -> ());
-  drain st;
+  (try if not !failed then drain st with Sandbox_stop _ -> failed := true);
+  Queue.iter (fun (it : item) -> try it.abort (Sandbox_stop "") with _ -> ()) waiting;
+  Queue.clear waiting;
   Hashtbl.iter (fun _ h -> h.keep <- false) hconns;
   Hashtbl.fold (fun c _ acc -> c :: acc) conns []
   |> List.iter (fun c ->
@@ -3744,4 +3773,5 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   gen_report ();
   Option.iter Storage.close st.store;
   st.store <- None;
+  if !failed then exit 1;
   Printf.printf "server stopped cleanly\n%!"

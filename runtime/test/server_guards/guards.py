@@ -528,7 +528,33 @@ def netport():
     s.stop()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets", "ports", "netport")}
+SANDBOX = ["--sandbox", "--state-facts", "64", "--input-facts", "64", "--value-size", "4096"]
+
+
+def sandbox_stop():
+    """A trap stops a sandboxed server before it commits; its client is told, and the log says
+    which shape of request it was."""
+    db = os.path.join(TMP, "trap.sqlite")
+    s = Server("trap.ol", *SANDBOX, "--db", db)
+    check(s.req("POST", "/", "n=7")[2] == b"49\n", "a number that fits")
+    st, _, body = s.req("POST", "/secret-path", "n=4000000001&x=secret-value")
+    check(st == 500 and b"secret" not in body, "the client whose tick trapped", (st, body))
+    try:
+        code = s.p.wait(20)
+    except subprocess.TimeoutExpired:
+        code = None
+    check(code == 1, "the server after the trap", code)
+    log = s.text()
+    check("sandbox Wasm execution failed; the server stops before committing" in log, "the trap in the log")
+    shape = [l for l in log.splitlines() if "the tick was for a POST request" in l]
+    check(shape and "form 2" in shape[0] and "secret" not in shape[0] and "4000000001" not in shape[0], "the request's shape in the log", shape)
+    s = Server("trap.ol", *SANDBOX, "--db", db)
+    check(s.req("GET", "/")[2] == b"kept 1\n", "what was stored")
+    s.stop()
+
+
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets", "ports", "netport",
+                                                      "sandbox_stop")}
 
 
 def main():
