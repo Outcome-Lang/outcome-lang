@@ -1676,7 +1676,12 @@ request's head is at most 64 KiB (431), its body `OL_MAX_BODY` bytes (8 MiB by d
 413); a request has at most `OL_MAX_FIELDS` (2000) form fields, its query's and its body's
 together (413), and as many headers and cookies (431); it must arrive within 10 s of its
 first byte (408); an idle connection lasts 30 s, and a reply must be taken within 30 s; at
-most `OL_MAX_CONNS` connections (10000) are open, and past that a new one is closed at once.
+most `OL_MAX_CONNS` connections (10000) are open, and fewer if the process may not open that
+many files (`ulimit -n`, less some for the database and the ports). Past that a new
+connection takes the place of the one that has waited longest for its client, of the address
+that has most of those; if none waits, the new one is closed. `OL_MAX_CONNS_PER_ADDR` limits the
+connections of one address (or IPv6 /64); it is off by default, since behind a proxy every
+client has the proxy's address.
 A WebSocket message is at most 1 MiB and must come whole within `OL_WS_MESSAGE_SECS` (30;
 0 for no limit). Unfinished requests and messages together hold at most
 `OL_MAX_TOTAL_INBUF` bytes (256 MiB).

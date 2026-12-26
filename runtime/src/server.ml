@@ -315,7 +315,17 @@ let max_head = 65536
 
 let max_body = match Option.bind (Sys.getenv_opt "OL_MAX_BODY") int_of_string_opt with Some n when n >= 0 -> n | _ -> 8 lsl 20
 
-let max_conns = match Option.bind (Sys.getenv_opt "OL_MAX_CONNS") int_of_string_opt with Some n when n > 0 -> n | _ -> 10000
+(* Each connection is a descriptor, and a process has only so many
+   (ulimit -n). Some are kept for the database, the port handlers and files,
+   so that what fails at the limit is a new connection and not a tick. *)
+let max_conns =
+  let asked = match Option.bind (Sys.getenv_opt "OL_MAX_CONNS") int_of_string_opt with Some n when n > 0 -> n | _ -> 10000 in
+  let limit = Ol_platform.fd_limit () in
+  max 1 (min asked (limit - min 64 (limit / 4)))
+
+(* 0: no limit. Behind a proxy every client has the proxy's address. *)
+let max_conns_per_addr =
+  match Option.bind (Sys.getenv_opt "OL_MAX_CONNS_PER_ADDR") int_of_string_opt with Some n when n > 0 -> n | _ -> 0
 
 let max_total_inbuf =
   match Option.bind (Sys.getenv_opt "OL_MAX_TOTAL_INBUF") int_of_string_opt with Some n when n > 0 -> n | _ -> 256 lsl 20
@@ -481,12 +491,77 @@ type hconn = {
 let hconns : (Unix.file_descr, hconn) Hashtbl.t = Hashtbl.create 64
 let total_inbuf = ref 0
 
+(* whose each connection is ([Ol_platform.addr_key]), and how many each has:
+   HTTP connections and the WebSockets they became *)
+let peers : (Unix.file_descr, string) Hashtbl.t = Hashtbl.create 64
+let peer_conns : (string, int) Hashtbl.t = Hashtbl.create 64
+let conns_of who = Option.value ~default:0 (Hashtbl.find_opt peer_conns who)
+
+let peer_drop fd =
+  match Hashtbl.find_opt peers fd with
+  | None -> ()
+  | Some who ->
+      Hashtbl.remove peers fd;
+      if conns_of who <= 1 then Hashtbl.remove peer_conns who else Hashtbl.replace peer_conns who (conns_of who - 1)
+
+let peer_add fd who =
+  peer_drop fd;
+  Hashtbl.replace peers fd who;
+  Hashtbl.replace peer_conns who (conns_of who + 1)
+
 let hconn_close (h : hconn) =
   total_inbuf := max 0 (!total_inbuf - Buffer.length h.inb);
   Buffer.reset h.inb;
   Hashtbl.remove hconns h.hfd;
   Io.forget h.hfd;
+  peer_drop h.hfd;
   try Unix.close h.hfd with _ -> ()
+
+(* At the limit, connections that wait for their client (between requests,
+   in the middle of one, or for some time to take a reply) make room for a
+   new one: the oldest of the address that has the most of them. So a client
+   that opens many and says nothing loses its own, and does not keep the
+   others out. Finding them reads every connection, so some go at once, and it
+   may take a tenth of the server's time, with up to 50 ms saved for a burst;
+   past that a new connection is refused. *)
+let room_time = ref 0.05 and room_since = ref 0.
+
+let make_room () =
+  let t0 = Unix.gettimeofday () in
+  room_time := Float.min 0.05 (!room_time +. (0.1 *. Float.max 0. (t0 -. !room_since)));
+  room_since := t0;
+  !room_time > 0.
+  && begin
+       let count = Hashtbl.create 64 in
+       let of_who who = Option.value ~default:0 (Hashtbl.find_opt count who) in
+       let waiting =
+         Hashtbl.fold
+           (fun fd h acc ->
+             if h.phase = `Reading || (h.phase = `Writing && t0 -. h.since > 5.) then begin
+               let who = Option.value ~default:"" (Hashtbl.find_opt peers fd) in
+               Hashtbl.replace count who (of_who who + 1);
+               (who, h) :: acc
+             end
+             else acc)
+           hconns []
+       in
+       let first =
+         List.map (fun (who, h) -> (- of_who who, h.since, h)) waiting
+         |> List.sort (fun (n, t, _) (n', t', _) -> compare (n, t) (n', t'))
+       in
+       let some = max 1 (List.length waiting / 32) in
+       List.iteri (fun i (_, _, h) -> if i < some then hconn_close h) first;
+       room_time := !room_time -. (Unix.gettimeofday () -. t0);
+       waiting <> []
+     end
+
+let next_full_note = ref 0.
+let note_full why =
+  let now = Unix.gettimeofday () in
+  if now >= !next_full_note then begin
+    next_full_note := now +. 60.;
+    Printf.printf "warning: %s; %d HTTP connections open: those that wait for their client are closed to make room\n%!" why (Hashtbl.length hconns)
+  end
 
 (* writes what the socket takes now; then, once the reply is out, the
    connection reads the next request or closes *)
@@ -2115,6 +2190,7 @@ let drop c =
       Hashtbl.remove ws_by_fd w.fd;
       ws_hold w 0;
       Io.forget w.fd;
+      peer_drop w.fd;
       (try Unix.close w.fd with _ -> ());
       Queue.add c closed
   | None -> ()
@@ -2268,6 +2344,7 @@ let ws_open ?tls ?outq ?(early = "") ?(and_then = ignore) st fd key =
   match encrypted with
   | None ->
       Io.forget fd;
+      peer_drop fd;
       (try Unix.close fd with _ -> ())
   | Some wire ->
       let c = next_rid st in
@@ -3683,8 +3760,12 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
               | Some ph -> if ph.from_h = fd then `Port ph else `Port_in ph
               | None -> ( match !prover with Some (_, pfd, _) when pfd = fd -> `Prover | _ -> `None)))
   in
+  (* after an accept that failed for want of a descriptor or memory: when to
+     accept again (0: now). The socket would be ready at once, every time. *)
+  let accept_after = ref 0. in
   let wants fd =
     match kind_of fd with
+    | `Sock -> if !accept_after > 0. then 0 else 1
     | `Http h -> (if (h.phase = `Reading && not h.eof) || not h.tls_ready then 1 else 0) lor if Outq.is_empty h.outq then 0 else 2
     | `Ws c ->
         (match Hashtbl.find_opt conns c with
@@ -3733,6 +3814,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
        does, and connections that waited too long go *)
     let now = Unix.gettimeofday () in
     port_poll now;
+    if !accept_after > 0. && now >= !accept_after then (accept_after := 0.; Io.touch sock);
     if now >= !next_full then begin
       next_full := now +. 1.;
       hconn_sweep now;
@@ -3764,8 +3846,17 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
           let rec accept_all () =
             match Unix.accept ~cloexec:true sock with
             | c, addr ->
-                if Hashtbl.length hconns + Hashtbl.length conns >= max_conns then (try Unix.close c with _ -> ())
+                let who = Ol_platform.addr_key addr in
+                let full () =
+                  Hashtbl.length hconns + Hashtbl.length conns >= max_conns
+                  && begin
+                       note_full (Printf.sprintf "%d connections, the most this server keeps (OL_MAX_CONNS, and ulimit -n)" max_conns);
+                       not (make_room ())
+                     end
+                in
+                if (max_conns_per_addr > 0 && conns_of who >= max_conns_per_addr) || full () then (try Unix.close c with _ -> ())
                 else begin
+                  peer_add c who;
                   (try Unix.set_nonblock c with _ -> ());
                   (try Unix.setsockopt c Unix.TCP_NODELAY true with _ -> ());
                   let h_tls = Option.map Ol_tls.create_conn tls_ctx in
@@ -3777,7 +3868,14 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                   Io.touch c
                 end;
                 accept_all ()
-            | exception Unix.Unix_error _ -> ()
+            (* a client that left before it was accepted *)
+            | exception Unix.Unix_error ((Unix.ECONNABORTED | Unix.EINTR), _, _) -> accept_all ()
+            | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()
+            | exception Unix.Unix_error (e, _, _) ->
+                note_full ("accept: " ^ Unix.error_message e);
+                ignore (make_room ());
+                accept_after := Unix.gettimeofday () +. 0.5;
+                Io.set sock 0
           in
           accept_all ()
         | `None -> Io.set fd 0

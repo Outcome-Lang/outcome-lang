@@ -298,6 +298,69 @@ def sites():
 
 # ---------- the log ----------
 
+def connections():
+    """many connections that say nothing: others still get in, and the server rests"""
+    def idle(server, n, send=b""):
+        got = []
+        for _ in range(n):
+            c = socket.create_connection(("127.0.0.1", server.port), timeout=10)
+            c.sendall(send)
+            got.append(c)
+        time.sleep(0.5)
+        return got
+
+    def closed(c):
+        c.settimeout(0.2)
+        try:
+            return c.recv(1) == b""
+        except socket.timeout:
+            return False
+        except OSError:
+            return True
+
+    def cpu(server):
+        with open("/proc/%d/stat" % server.p.pid) as f:
+            a = f.read().rsplit(")", 1)[1].split()
+        return (int(a[11]) + int(a[12])) / os.sysconf("SC_CLK_TCK")
+
+    for what, send in (("idle connections", b""), ("requests that do not end", b"GET / HTTP/1.1\r\nHost: x\r\n")):
+        s = Server("kv.ol", env={"OL_MAX_CONNS": "40"})
+        held = idle(s, 60, send)
+        got = [s.req("GET", "/")[0] for _ in range(5)]
+        check(got == [200] * 5, "a request among 60 %s, with 40 allowed" % what, got)
+        gone = [closed(c) for c in held]
+        check(sum(gone) < 40 and not gone[-1], "the oldest %s make room" % what, gone)
+        [c.close() for c in held]
+        s.stop()
+
+    s = Server("kv.ol", env={"OL_MAX_CONNS_PER_ADDR": "5"})
+    held = idle(s, 8)
+    gone = [closed(c) for c in held]
+    check(gone == [False] * 5 + [True] * 3, "8 connections of one address, with 5 allowed", gone)
+    held[0].close()
+    time.sleep(0.5)
+    check(s.req("GET", "/")[0] == 200, "a connection after one was closed")
+    [c.close() for c in held]
+    s.stop()
+
+    if not sys.platform.startswith("linux"):
+        return
+    for files in (40, 200):
+        db = os.path.join(TMP, "c%d.sqlite" % files)
+        s = Server("kv.ol", "--db", db, before=["sh", "-c", 'ulimit -n %d; exec "$@"' % files, "sh"])
+        held = idle(s, files + 40)
+        t0, c0 = time.time(), cpu(s)
+        time.sleep(2)
+        used = (cpu(s) - c0) / (time.time() - t0)
+        check(used < 0.5, "a server with %d files, and more connections than that, waits (share of a core)" % files, used)
+        got = [add(s)[0] for _ in range(4)]
+        # with 40 files, some are refused while it waits for a free one
+        check(200 in got if files == 40 else got == [200] * 4, "a note stored with %d files" % files, got)
+        check("storage failed" not in s.text(), "the database's own files, with %d" % files)
+        [c.close() for c in held]
+        s.stop()
+
+
 def log():
     s = Server("ws.ol", "--db", os.path.join(TMP, "log.sqlite"))
     s.raw(b"GET /\x1b]0;x\x07\x1b[2J\x7f HTTP/1.1\r\n" + H + b"\r\n", wait=1)
@@ -749,7 +812,7 @@ def damage():
     a.stop()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "log", "websockets", "ports", "netport",
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "connections", "log", "websockets", "ports", "netport",
                                                       "sandbox_stop", "storage", "damage")}
 
 

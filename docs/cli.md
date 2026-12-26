@@ -149,7 +149,8 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_WS_PING_SECS` | WebSocket server ping keepalive interval in seconds (default `30`; `0` disables). |
 | `OL_WS_MESSAGE_SECS` | Seconds a WebSocket message has to come whole (default `30`; `0` for no limit). |
 | `OL_MAX_FIELDS` | Most form fields, headers or cookies in a request (default `2000`). |
-| `OL_MAX_BODY`, `OL_MAX_CONNS`, `OL_MAX_TOTAL_INBUF` | Most bytes in a request's body (8 MiB), open connections (10000), and bytes unfinished requests and WebSocket messages hold together (256 MiB). |
+| `OL_MAX_CONNS_PER_ADDR` | Most connections one address may have open (default: no limit; not useful behind a proxy). |
+| `OL_MAX_BODY`, `OL_MAX_CONNS`, `OL_MAX_TOTAL_INBUF` | Most bytes in a request's body (8 MiB), open connections (10000, or what `ulimit -n` leaves), and bytes unfinished requests and WebSocket messages hold together (256 MiB). |
 | `OL_CODESTYLES` | The source policy (`codestyles.ol`) to check programs against, instead of the nearest one above the entry point. The only policy a `--sandbox` compile runs. |
 | `OL_NO_CACHE` | Set to `1` to disable reading/writing `.ol-cache/` proof cache files. |
 | `OL_CACHE_KEY_FILE` | File holding the key proof cache files are signed with (default `ol/proofcache.key` in the user's configuration directory, made when missing). Files signed with another key are proved again. |

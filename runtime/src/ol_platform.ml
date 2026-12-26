@@ -7,6 +7,7 @@ external set_ipv6_v6only : Unix.file_descr -> bool -> unit = "ol_set_ipv6_v6only
 (* a pipe's end whose writes take what fits and return: [Unix.set_nonblock]
    is for sockets only on Windows *)
 external set_nonblock_pipe : Unix.file_descr -> unit = "ol_set_nonblock_pipe"
+external fd_limit : unit -> int = "ol_fd_limit"
 external install_ctrl_handler : unit -> unit = "ol_install_ctrl_handler"
 external shutdown_requested : unit -> bool = "ol_shutdown_requested"
 external request_shutdown : unit -> unit = "ol_request_shutdown"
@@ -32,6 +33,17 @@ let is_loopback_addr (addr : Unix.inet_addr) =
   s = "::1"
   || (String.length s >= 4 && String.sub s 0 4 = "127.")
   || (String.length s >= 11 && String.sub s 0 11 = "::ffff:127.")
+
+(* Who a connection is from, for limits per client: its IPv4 address, or the
+   first 64 bits of its IPv6 address, since a client commonly has all of
+   those to choose from. ([Unix.inet_addr] is the address's 4 or 16 bytes.) *)
+let addr_key = function
+  | Unix.ADDR_UNIX _ -> "unix"
+  | Unix.ADDR_INET (a, _) ->
+      let s : string = Obj.magic (a : Unix.inet_addr) in
+      if String.length s <> 16 then s
+      else if String.sub s 0 12 = "\000\000\000\000\000\000\000\000\000\000\255\255" then String.sub s 12 4
+      else String.sub s 0 8
 
 let strip_brackets s =
   let n = String.length s in

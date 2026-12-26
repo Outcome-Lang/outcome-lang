@@ -90,9 +90,61 @@ let headers () =
   require (ok "Content-Security-Policy" "default-src 'self'") "a program's own policy";
   require (not (ok "X-Content-Type-Options" "x")) "nosniff"
 
+(* The net port's script, when ol has to bring its own: in a directory that was
+   not there before, only this user's, and gone when the process is. *)
+let port_script () =
+  let tmp = Filename.temp_file "ol_script" "" in
+  Sys.remove tmp;
+  Unix.mkdir tmp 0o700;
+  let saved = Filename.get_temp_dir_name () in
+  Filename.set_temp_dir_name tmp;
+  (* what another user could have put there first *)
+  let digest = String.sub (Digest.to_hex (Digest.string Olnet_py.text)) 0 12 in
+  let planted = Filename.concat tmp ("ol-ports-" ^ Olart.version ^ "-" ^ digest) in
+  Unix.mkdir planted 0o700;
+  let write path text = let oc = open_out_bin path in output_string oc text; close_out oc in
+  let read path = let ic = open_in_bin path in let s = really_input_string ic (in_channel_length ic) in close_in ic; s in
+  write (Filename.concat planted "olnet.py") "planted";
+  let check path =
+    require (read path = Olnet_py.text) "the net port's script is not ol's own";
+    if not Sys.win32 then
+      require ((Unix.stat (Filename.dirname path)).Unix.st_perm = 0o700 && (Unix.stat path).Unix.st_perm land 0o077 = 0)
+        "others can read or change the net port's script"
+  in
+  if not Sys.win32 then begin
+    let name = Filename.concat tmp "name" in
+    (match Unix.fork () with
+     | 0 ->
+         let path = Ol_assets.write_embedded_olnet () in
+         (try check path; write name path; exit 0 with Failure e -> prerr_endline e; Unix._exit 1)
+     | pid -> require (snd (Unix.waitpid [] pid) = Unix.WEXITED 0) "the net port's script in a process of its own");
+    require (not (Sys.file_exists (Filename.dirname (read name)))) "the net port's script stayed after its process";
+    Sys.remove name
+  end;
+  let path = Ol_assets.write_embedded_olnet () in
+  check path;
+  require (Ol_assets.write_embedded_olnet () = path) "a second script in one process";
+  Sys.remove path;
+  Unix.rmdir (Filename.dirname path);
+  Sys.remove (Filename.concat planted "olnet.py");
+  Unix.rmdir planted;
+  Unix.rmdir tmp;
+  Filename.set_temp_dir_name saved
+
+(* Who a connection counts for *)
+let addresses () =
+  let key a = Ol_platform.addr_key (Unix.ADDR_INET (Unix.inet_addr_of_string a, 1)) in
+  require (key "192.0.2.1" <> key "192.0.2.2") "two IPv4 addresses";
+  require (key "192.0.2.1" = key "::ffff:192.0.2.1") "an IPv4 address over an IPv6 socket";
+  require (key "::ffff:192.0.2.1" <> key "::ffff:192.0.2.2") "two IPv4 addresses over an IPv6 socket";
+  require (key "2001:db8:1:2::1" = key "2001:db8:1:2:ffff::9") "two addresses of one IPv6 network";
+  require (key "2001:db8:1:2::1" <> key "2001:db8:1:3::1") "two IPv6 networks"
+
 let () =
   secrets ();
   fields ();
   markup ();
   headers ();
-  print_endline "server: secrets for the net port, its messages' fields, and a sandboxed program's pages, types and headers"
+  port_script ();
+  addresses ();
+  print_endline "server: the net port's secrets, script and messages, whom a connection counts for, and a sandboxed program's pages, types and headers"
