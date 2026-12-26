@@ -675,6 +675,26 @@ def sandbox_stop():
     s.stop()
 
 
+def checked():
+    """checked_add, _sub, _mul and _neg say none where the sum has no room in
+    Wasm's ints: they do not stop the server on the way there."""
+    try:
+        s = Server("checked.ol", *SANDBOX)
+    except Stop as e:
+        if "wasmtime unavailable" not in str(e):
+            raise
+        print("checked: not run, this ol was built without wasmtime")
+        return
+    lo, hi = -2 ** 62, 2 ** 62 - 1
+    word = lambda n: str(n) if lo <= n <= hi else "none"
+    for a, b in [(2, 3), (hi, 1), (1, hi), (hi, hi), (lo, -1), (-1, lo), (lo, lo), (lo, 1), (hi, -1), (0, lo), (lo, hi), (hi, lo), (5, -1), (-1, 5), (-5, -1),
+                 (hi, -2), (-2, hi), (3, -(2 ** 62) // 3), (10 ** 10, 10 ** 10), (-2, 2 ** 61), (2 ** 61, -2), (2 ** 61, 2), (0, 0)]:
+        st, _, body = s.req("POST", "/", "a=%d&b=%d" % (a, b))
+        want = " ".join(map(word, (a + b, a - b, a * b, -a)))
+        check((st, body.decode()) == (200, want), "checked arithmetic of %d and %d" % (a, b), (st, body))
+    s.stop()
+
+
 INIT = """state thing(n: int, s: str) { key n. keep. }
 input request(rid: int, method: str, path: str)
 output response(rid: int, status: int, ctype: str, body: str)
@@ -1008,7 +1028,7 @@ def numbers():
 
 
 SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "connections", "log", "websockets", "ports", "netport",
-                                                      "sandbox_stop", "storage", "damage", "files",
+                                                      "sandbox_stop", "checked", "storage", "damage", "files",
                                                       "worker", "port", "libraries")}
 # runs only by its name
 LATER = {"numbers": numbers}

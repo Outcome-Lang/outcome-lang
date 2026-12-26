@@ -7,7 +7,9 @@
    6. refine inside option<T> and list<T> + read-only base coercion
    7. Static Wasm 62-bit overflow checking + checked_add/sub/mul/neg
    8. Fmt.format_source (comment preservation + idempotence over std/ & examples/)
-   9. Oltest.run_file (declarative test blocks: http, tick, assert, reject) *)
+   9. Oltest.run_file (declarative test blocks: http, tick, assert, reject)
+   10. refinements made inside a fold  11, 12. checked_* and --check-overflow
+   13. rules that read a total view *)
 
 module C = Oc_core
 
@@ -195,5 +197,97 @@ test "negative invariant regression" {
     let rs = Olc.Oltest.run_file test_file in
     require (List.length rs = 2) "expected 2 test blocks";
     List.iter (fun (r : Olc.Oltest.test_result) -> require r.ok ("ol test failed: " ^ r.name ^ ": " ^ r.message)) rs);
+
+  (* 10. What a fold's body constructs is proved of any element, not of a value
+     outside the fold that has the element's name *)
+  let refused src = match Elab.compile ~file:"refused.ol" src with _ -> false | exception Ast.Error _ -> true in
+  let fold_src kind var of_ = Printf.sprintf {|
+refine Pos = int where value > 0.
+input ev(rid: int, v: int)
+input num(rid: int, n: int)
+view xs(rid: int, l: list<int>)
+output out(rid: int, ps: list<Pos>)
+xs(rid, collect(n)) :- num(rid, n).
+out(rid, %s l from nil<Pos> with (%s, acc) => Pos(%s) :: acc) :- ev(rid, v), v > 0, xs(rid, l).
+|} kind var of_ in
+  List.iter
+    (fun kind ->
+      require (not (refused (fold_src kind "w" "v"))) (kind ^ ": the outer value, which the rule checks, must be accepted");
+      require (refused (fold_src kind "w" "w")) (kind ^ ": an unchecked element must be refused");
+      require (refused (fold_src kind "v" "v")) (kind ^ ": an unchecked element named as a checked value must be refused");
+      require (refused (Printf.sprintf {|
+refine Pos = int where value > 0.
+input ev(rid: int, v: int)
+input num(rid: int, n: int)
+view xs(rid: int, l: list<int>)
+output out(rid: int, ps: list<Pos>)
+xs(rid, collect(n)) :- num(rid, n).
+out(rid, %s l from nil<Pos> with (v, acc) => if v > 0 then (%s l from acc with (v, a) => Pos(v) :: a) else acc) :- ev(rid, _), xs(rid, l).
+|} kind kind)) (kind ^ ": an inner fold's element is not the outer one's"))
+    [ "fold"; "foldl" ];
+
+  (* 11. --check-overflow looks into checked_*'s arguments, and accepts checked_* *)
+  let overflows e =
+    Elab.check_overflow := true;
+    Fun.protect ~finally:(fun () -> Elab.check_overflow := false) (fun () ->
+      (Elab.compile ~file:"ovf.ol" (Printf.sprintf
+        "input ev(rid: int, a: int, b: int)\noutput out(rid: int, n: option<int>)\nout(rid, %s) :- ev(rid, a, b)." e)).Elab.overflow_report <> [])
+  in
+  List.iter (fun e -> require (not (overflows e)) (e ^ " is in range by itself"))
+    [ "checked_add(a, b)"; "checked_sub(a, b)"; "checked_mul(a, b)"; "checked_neg(a)"; "checked_add(a, 1)" ];
+  List.iter (fun e -> require (overflows e) (e ^ ": the argument's own arithmetic must be reported"))
+    [ "checked_add(a * a, b)"; "checked_add(a, b * b)"; "checked_sub(a, b + b)"; "checked_mul(a, b * b)"; "checked_neg(a + b)" ];
+
+  (* 12. checked_* against the definition: some(r) exactly where r is in range *)
+  let in62 r = Z.leq min62 r && Z.leq r max62 in
+  let opt r = if in62 r then C.VInr (C.VInt r) else C.VInl C.VUnit in
+  let pd = Elab.compile ~file:"checked_def.ol" {|
+input ev(rid: int, a: int, b: int)
+output out(rid: int, s: option<int>, d: option<int>, p: option<int>, n: option<int>)
+out(rid, checked_add(a, b), checked_sub(a, b), checked_mul(a, b), checked_neg(a)) :- ev(rid, a, b).
+|} in
+  let edges =
+    List.concat_map (fun n -> let v = Z.of_string n in [ v; Z.neg v; Z.succ v; Z.pred v ])
+      [ "0"; "2"; "2147483648"; "2305843009213693952"; "4611686018427387902" ]
+    @ [ min62; max62 ]
+    |> List.filter in62 |> List.sort_uniq Z.compare
+  in
+  List.iter (fun a -> List.iter (fun b ->
+      let _, o = run_tick pd [] [ ("ev", [ z 1; C.VInt a; C.VInt b ]) ] in
+      require (List.mem ("out", [ z 1; opt (Z.add a b); opt (Z.sub a b); opt (Z.mul a b); opt (Z.neg a) ]) o)
+        (Printf.sprintf "checked_* of %s and %s" (Z.to_string a) (Z.to_string b))) edges) edges;
+
+  (* 13. A rule reading a total view gives what the view's own facts give *)
+  let totals consumer = Elab.compile ~file:"totals.ol" ({|
+input ev(rid: int, k: int)
+input item(rid: int, x: int)
+input grp(rid: int, y: int)
+input fact(rid: int, x: int, y: int, z: int)
+view total(rid: int, x: int, y: int, n: int)
+view same(rid: int, x: int, y: int, n: int)
+view one(rid: int, x: int, n: int)
+output out(rid: int, a: int, b: int, n: int)
+total(rid, x, y, count0()) :- item(rid, x), grp(rid, y), fact(rid, x, y, z).
+same(rid, x, x, count0()) :- item(rid, x), fact(rid, x, _, z).
+one(rid, x, count0()) :- item(rid, x), fact(rid, x, y, z).
+|} ^ consumer) in
+  let facts = [ ("ev", [ z 1; z 5 ]); ("item", [ z 1; z 1 ]); ("item", [ z 1; z 3 ]); ("grp", [ z 1; z 1 ]); ("grp", [ z 1; z 2 ]);
+                ("fact", [ z 1; z 1; z 2; z 9 ]) ] in
+  let outs consumer =
+    let _, o = run_tick (totals consumer) [] facts in
+    List.sort compare (List.filter_map (function "out", _ :: vs -> Some (List.map (function C.VInt i -> Z.to_int i | _ -> -1) vs) | _ -> None) o)
+  in
+  let expect what consumer want =
+    let got = outs consumer in
+    let show l = String.concat " " (List.map (fun f -> "(" ^ String.concat "," (List.map string_of_int f) ^ ")") l) in
+    require (got = want) (Printf.sprintf "%s: got %s, not %s" what (show got) (show want))
+  in
+  expect "a total" "out(rid, x, y, n) :- ev(rid, _), item(rid, x), grp(rid, y), total(rid, x, y, n)." [ [ 1; 1; 0 ]; [ 1; 2; 1 ]; [ 3; 1; 0 ]; [ 3; 2; 0 ] ];
+  expect "a total, its groups' names the other way round"
+    "out(rid, y, x, n) :- ev(rid, _), item(rid, x), grp(rid, x), grp(rid, y), total(rid, y, x, n)." [ [ 1; 1; 0 ] ];
+  expect "a total of one variable twice" "out(rid, x, y, n) :- ev(rid, _), item(rid, x), item(rid, y), same(rid, x, y, n)."
+    [ [ 1; 1; 1 ]; [ 3; 3; 0 ] ];
+  expect "a total of any group" "out(rid, 0, 0, n) :- ev(rid, _), item(rid, _), one(rid, _, n)." [ [ 0; 0; 0 ]; [ 0; 0; 1 ] ];
+  expect "a total compared after it is read" "out(rid, x, 0, n) :- ev(rid, k), item(rid, x), one(rid, x, n), n = k - 4." [ [ 1; 0; 1 ] ];
 
   print_endline "phase3_checks: generics, std/lists, foldl, collect0/sum0/count0, raw_*, otherwise, nested refine, overflow+checked_*, ol fmt, ol test ALL PASSED"

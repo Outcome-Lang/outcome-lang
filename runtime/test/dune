@@ -493,7 +493,7 @@
 (rule
  (alias runtest)
  (deps (glob_files server_guards/*) ../ports/olport.py ../ports/olnet.py ../bin/ol.exe)
- (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits numbers sites connections log websockets ports netport sandbox_stop storage damage files worker port libraries)))
+ (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing limits numbers sites connections log websockets ports netport sandbox_stop checked storage damage files worker port libraries)))
 
 (test
  (name server_checks)

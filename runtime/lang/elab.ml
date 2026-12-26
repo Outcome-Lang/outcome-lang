@@ -354,6 +354,13 @@ let rec rename_free x x' (e : C.expr) : C.expr =
   | C.ECons (a, b) -> C.ECons (r a, r b)
   | C.EFold (l, i, y, acc, b) -> C.EFold (r l, r i, y, acc, if y = x || acc = x then b else r b)
 
+(* What a fold's body has to prove of its element [x] and accumulator [acc] it
+   has to prove of any: under names of its own, so nothing known of a value
+   outside the fold that has the same name is taken for theirs. *)
+let emit_fold_obs c x acc obs =
+  let x' = fresh c x and acc' = fresh c acc in
+  emit_refine_obs (List.map (fun (rn, rp, ob) -> (rn, rp, rename_free acc acc' (rename_free x x' ob))) obs)
+
 (* [let x = a in b], with x renamed apart *)
 let bind_let x a b = let x' = bound_name x in C.ELet (x', a, if x = x' then b else rename_free x x' b)
 
@@ -897,7 +904,8 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
         | _ -> error l.pos "fold needs a list, but this is a %s" (show_sty tl)
       in
       let ci, ti = elab c env i in
-      let cb = want ti (elab c ((x, te) :: (acc, ti) :: env) b) b in
+      let cb, obs_b = with_refine_obs (fun () -> want ti (elab c ((x, te) :: (acc, ti) :: env) b) b) in
+      emit_fold_obs c x acc obs_b;
       let x' = bound_name x and acc' = bound_name acc in
       (C.EFold (cl, ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | EFoldl (l, i, x, acc, b) ->
@@ -908,7 +916,8 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
         | _ -> error l.pos "foldl needs a list, but this is a %s" (show_sty tl)
       in
       let ci, ti = elab c env i in
-      let cb = want ti (elab c ((x, te) :: (acc, ti) :: env) b) b in
+      let cb, obs_b = with_refine_obs (fun () -> want ti (elab c ((x, te) :: (acc, ti) :: env) b) b) in
+      emit_fold_obs c x acc obs_b;
       let x' = bound_name x and acc' = bound_name acc in
       (C.EFold (C.EUn (C.ORev, cl), ci, x', acc', rename_free acc acc' (rename_free x x' cb)), ti)
   | ECall (f, args) -> elab_call c env p f args
@@ -1005,34 +1014,40 @@ and elab_call c env p f args =
             C.EInr (C.TUnit, C.EBin ((if f = "safe_div" then C.ODiv else C.OMod), a, d)) ),
         TyOpt TyInt )
   | ("checked_add" | "checked_sub") as f ->
-      (* Wasm in_range_62 checked arithmetic: returns none<int> when result leaves [-2^62, 2^62 - 1].
-         For in_range_62 operands a, b, a+b and a-b never overflow signed i64 in Wasm either. *)
+      (* none<int> when the result leaves in_range_62, [-2^62, 2^62 - 1]. Wasm
+         stops at an operation whose result does, so there is room for it
+         before it is done: a + b <= hi is asked as a <= hi - b (b > 0). *)
       arity 2;
       let a = arg 0 TyInt and b = arg 1 TyInt in
-      let lo = C.EConst (C.VInt (Z.of_string "-4611686018427387904"), C.TInt) in
-      let hi = C.EConst (C.VInt (Z.of_string "4611686018427387903"), C.TInt) in
-      let op = if f = "checked_add" then C.OAdd else C.OSub in
-      let r = "%chk_r" in
-      let vr = C.EVar r in
-      let in_bounds = C.EBin (C.OAnd, C.EBin (C.OLe, lo, vr), C.EBin (C.OLe, vr, hi)) in
+      let z n = C.EConst (C.VInt (Z.of_string n), C.TInt) in
+      let lo = z "-4611686018427387904" and hi = z "4611686018427387903" and zero = z "0" in
+      let va = C.EVar "%chk_a" and vb = C.EVar "%chk_b" and vr = C.EVar "%chk_r" in
+      let bin o x y = C.EBin (o, x, y) in
+      let op, room =
+        if f = "checked_add" then
+          (C.OAdd, C.EIf (bin C.OLt zero vb, bin C.OLe va (bin C.OSub hi vb), bin C.OLe (bin C.OSub lo vb) va))
+        else (C.OSub, C.EIf (bin C.OLt vb zero, bin C.OLe va (bin C.OAdd hi vb), bin C.OLe (bin C.OAdd lo vb) va))
+      in
+      let none_i = C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)) in
+      let in_bounds = bin C.OAnd (bin C.OLe lo vr) (bin C.OLe vr hi) in
       ( C.ELet
-          ( r,
-            C.EBin (op, a, b),
-            C.EIf (in_bounds, C.EInr (C.TUnit, vr), C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit))) ),
+          ( "%chk_a", a,
+            C.ELet
+              ( "%chk_b", b,
+                C.EIf (room, C.ELet ("%chk_r", bin op va vb, C.EIf (in_bounds, C.EInr (C.TUnit, vr), none_i)), none_i) ) ),
         TyOpt TyInt )
   | "checked_neg" ->
       arity 1;
       let a = arg 0 TyInt in
       let lo = C.EConst (C.VInt (Z.of_string "-4611686018427387904"), C.TInt) in
-      let x = "%chk_a" in
-      let vx = C.EVar x in
+      let va = C.EVar "%chk_a" and vr = C.EVar "%chk_r" in
+      let none_i = C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)) in
       ( C.ELet
-          ( x,
-            a,
+          ( "%chk_a", a,
             C.EIf
-              ( C.EBin (C.OLt, lo, vx),
-                C.EInr (C.TUnit, C.EUn (C.ONeg, vx)),
-                C.EInl (C.TInt, C.EConst (C.VUnit, C.TUnit)) ) ),
+              ( C.EBin (C.OLt, lo, va),
+                C.ELet ("%chk_r", C.EUn (C.ONeg, va), C.EIf (C.EBin (C.OLe, lo, vr), C.EInr (C.TUnit, vr), none_i)),
+                none_i ) ),
         TyOpt TyInt )
   | "checked_mul" ->
       (* Overflow-safe even in Wasm i64: tests magnitude via division before multiplying.
@@ -1052,11 +1067,19 @@ and elab_call c env p f args =
             C.EBin (C.OAnd, C.EBin (C.OLt, va, zero), C.EBin (C.OLt, zero, vb)),
             C.EBin (C.OAnd, C.EBin (C.OLt, zero, va), C.EBin (C.OLt, vb, zero)) )
       in
-      let neg_limit =
-        C.EIf
-          ( C.EBin (C.OEq, C.EBin (C.OMod, hi, vab), C.EBin (C.OSub, vab, one)),
-            C.EBin (C.OAdd, vq, one),
-            vq )
+      (* |a| |b| <= hi, or one more where the product is negative: asked of
+         |a| - 1, since the limit itself can be 2^62 (b = -1) *)
+      let fits =
+        C.EBin
+          ( C.OOr,
+            C.EBin (C.OLe, vaa, vq),
+            C.EBin
+              ( C.OAnd,
+                is_neg,
+                C.EBin
+                  ( C.OAnd,
+                    C.EBin (C.OEq, C.EBin (C.OMod, hi, vab), C.EBin (C.OSub, vab, one)),
+                    C.EBin (C.OLe, C.EBin (C.OSub, vaa, one), vq) ) ) )
       in
       let body =
         C.EIf
@@ -1081,7 +1104,7 @@ and elab_call c env p f args =
                                   ( "%chk_q",
                                     C.EBin (C.ODiv, hi, vab),
                                     C.EIf
-                                      ( C.EBin (C.OLe, vaa, C.EIf (is_neg, neg_limit, vq)),
+                                      ( fits,
                                         some_i (C.EBin (C.OMul, va, vb)),
                                         none_i ) ) ) ) ) ) ) )
       in
@@ -1335,27 +1358,32 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
           C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)),
           C.SInr (C.TUnit, C.SBin ((if f = "safe_div" then C.SDiv else C.SMod), s a, s d)) )
   | ECall ((("checked_add" | "checked_sub") as f), [ a; b ]) ->
-      let lo = C.SConst (C.VInt (Z.of_string "-4611686018427387904"), C.TInt) in
-      let hi = C.SConst (C.VInt (Z.of_string "4611686018427387903"), C.TInt) in
-      let op = if f = "checked_add" then C.SAdd else C.SSub in
-      let vr = C.SVar "%chk_r" in
+      let z n = C.SConst (C.VInt (Z.of_string n), C.TInt) in
+      let lo = z "-4611686018427387904" and hi = z "4611686018427387903" and zero = z "0" in
+      let va = C.SVar "%chk_a" and vb = C.SVar "%chk_b" and vr = C.SVar "%chk_r" in
+      let bin o x y = C.SBin (o, x, y) in
+      let op, room =
+        if f = "checked_add" then
+          (C.SAdd, C.SIf (bin C.SLt zero vb, bin C.SLe va (bin C.SSub hi vb), bin C.SLe (bin C.SSub lo vb) va))
+        else (C.SSub, C.SIf (bin C.SLt vb zero, bin C.SLe va (bin C.SAdd hi vb), bin C.SLe (bin C.SAdd lo vb) va))
+      in
+      let none_i = C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)) in
+      let in_bounds = bin C.SAnd (bin C.SLe lo vr) (bin C.SLe vr hi) in
       C.SLet
-        ( "%chk_r",
-          C.SBin (op, s a, s b),
-          C.SIf
-            ( C.SBin (C.SAnd, C.SBin (C.SLe, lo, vr), C.SBin (C.SLe, vr, hi)),
-              C.SInr (C.TUnit, vr),
-              C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)) ) )
+        ( "%chk_a", s a,
+          C.SLet
+            ( "%chk_b", s b,
+              C.SIf (room, C.SLet ("%chk_r", bin op va vb, C.SIf (in_bounds, C.SInr (C.TUnit, vr), none_i)), none_i) ) )
   | ECall ("checked_neg", [ a ]) ->
       let lo = C.SConst (C.VInt (Z.of_string "-4611686018427387904"), C.TInt) in
-      let vx = C.SVar "%chk_a" in
+      let va = C.SVar "%chk_a" and vr = C.SVar "%chk_r" in
+      let none_i = C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)) in
       C.SLet
-        ( "%chk_a",
-          s a,
+        ( "%chk_a", s a,
           C.SIf
-            ( C.SBin (C.SLt, lo, vx),
-              C.SInr (C.TUnit, C.SUn (C.ONeg, vx)),
-              C.SInl (C.TInt, C.SConst (C.VUnit, C.TUnit)) ) )
+            ( C.SBin (C.SLt, lo, va),
+              C.SLet ("%chk_r", C.SUn (C.ONeg, va), C.SIf (C.SBin (C.SLe, lo, vr), C.SInr (C.TUnit, vr), none_i)),
+              none_i ) )
   | ECall ("checked_mul", [ a; b ]) ->
       let z n = C.SConst (C.VInt (Z.of_string n), C.TInt) in
       let zero = z "0" and one = z "1" in
@@ -1370,11 +1398,19 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
             C.SBin (C.SAnd, C.SBin (C.SLt, va, zero), C.SBin (C.SLt, zero, vb)),
             C.SBin (C.SAnd, C.SBin (C.SLt, zero, va), C.SBin (C.SLt, vb, zero)) )
       in
-      let neg_limit =
-        C.SIf
-          ( C.SBin (C.SEq, C.SBin (C.SMod, hi, vab), C.SBin (C.SSub, vab, one)),
-            C.SBin (C.SAdd, vq, one),
-            vq )
+      (* |a| |b| <= hi, or one more where the product is negative: asked of
+         |a| - 1, since the limit itself can be 2^62 (b = -1) *)
+      let fits =
+        C.SBin
+          ( C.SOr,
+            C.SBin (C.SLe, vaa, vq),
+            C.SBin
+              ( C.SAnd,
+                is_neg,
+                C.SBin
+                  ( C.SAnd,
+                    C.SBin (C.SEq, C.SBin (C.SMod, hi, vab), C.SBin (C.SSub, vab, one)),
+                    C.SBin (C.SLe, C.SBin (C.SSub, vaa, one), vq) ) ) )
       in
       let body =
         C.SIf
@@ -1399,7 +1435,7 @@ let rec surf (c : ctx) (env : (string * sty) list) (e : expr) : C.sexpr =
                                   ( "%chk_q",
                                     C.SBin (C.SDiv, hi, vab),
                                     C.SIf
-                                      ( C.SBin (C.SLe, vaa, C.SIf (is_neg, neg_limit, vq)),
+                                      ( fits,
                                         some_i (C.SBin (C.SMul, va, vb)),
                                         none_i ) ) ) ) ) ) ) )
       in
@@ -5487,8 +5523,9 @@ let overflow_warnings cdecls (props : C.props) (rules : (C.rule * pos) list) : s
       let obs = ref [] in
       let rec walk st (e : C.expr) =
         match e with
-        (* Skip internal checked_add/sub/mul/neg wrappers which explicitly guard bounds *)
-        | C.ELet (("%chk_r" | "%chk_a"), a, _) -> walk st a
+        (* checked_add, _sub, _mul and _neg stay in range themselves; their arguments need not *)
+        | C.ELet ("%chk_a", a, C.ELet ("%chk_b", b, _)) -> walk st a; walk st b
+        | C.ELet ("%chk_a", a, _) -> walk st a
         | C.EBin (((C.OAdd | C.OSub | C.OMul) as o), a, b) ->
             if not (is_const a && is_const b) then
               obs := (o, Option.map (fun (w, _, bs) -> (w e, bs)) st) :: !obs;
@@ -5873,6 +5910,11 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
             r1 = r2 && List.length es1 = List.length es2 && List.for_all2 eeq es1 es2
         | _ -> false
       in
+      (* [x = e] and [x in e] after [x] has a value compare with it: with the
+         default written in its place there would be nothing to compare with *)
+      let binds_again x =
+        List.exists (function LBind (y, _, _) | LSome (y, _, _) -> y = x | LIn (ys, _, _) -> List.mem x ys | LNot _ | LExpr _ -> false)
+      in
       let unfold_rule = function
         | DRule (nx, h, body) when h.hagg = None && not (List.exists (fun (vn, _, _, _, _) -> vn = h.hname) total_list) ->
             let rec go branches =
@@ -5890,19 +5932,26 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
                                   let rev = List.rev args in
                                   (List.rev (List.tl rev), List.hd rev)
                                 in
+                                (* The view's row with the default is there for the groups [anc] holds
+                                   of. The groups are different variables (V(x, x) has no row for two
+                                   different values), each given a value here (V(_, n) asks for some
+                                   group's), and replaced all at once, as the arguments can have the
+                                   same names in another order. *)
+                                let gxs = List.filter_map (fun og -> match og.e with EVar gx -> Some gx | _ -> None) orig_gs in
                                 let anc_ok =
-                                  List.for_all2 (fun og _ -> match og.e with EVar _ -> true | _ -> false) orig_gs g_args
+                                  List.length (List.sort_uniq compare gxs) = List.length orig_gs
+                                  && List.for_all (fun ga -> match ga.e with EVar _ | EInt _ | EStr _ | EBool _ -> true | _ -> false) g_args
                                   &&
+                                  let nth i = "%grp" ^ string_of_int i in
+                                  let step1 = List.mapi (fun i gx -> (gx, { e = EVar (nth i); pos = lp })) gxs in
+                                  let step2 = List.mapi (fun i ga -> (nth i, ga)) g_args in
                                   let renamed_anc =
-                                    List.fold_left2
-                                      (fun ls og ga ->
-                                        match og.e with EVar gx -> List.map (subst_lit gx ga) ls | _ -> ls)
-                                      anc orig_gs g_args
+                                    List.fold_left (fun ls (x, by) -> List.map (subst_lit x by) ls) anc (step1 @ step2)
                                   in
                                   List.for_all (fun al -> List.exists (lit_eq_ignoring_pos al) prefix) renamed_anc
                                 in
                                 (match res_e.e with
-                                 | EVar x when anc_ok && not (List.mem x seen_vars) && enum_of c x = None ->
+                                 | EVar x when anc_ok && not (List.mem x seen_vars) && enum_of c x = None && not (binds_again x tail) ->
                                      Some (List.rev prefix, lp, ne, g_args, x, dflt, tail)
                                  | _ -> find_cand (seen_vars @ lit_vars_s lit) (lit :: prefix) tail)
                             | _ -> find_cand (seen_vars @ lit_vars_s lit) (lit :: prefix) tail)
