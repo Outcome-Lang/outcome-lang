@@ -12,7 +12,7 @@ import { namedColumns, resolveNamed } from "./named";
 import { partitionError } from "./partition";
 import { BodyLit, alternatives, checkOneSided } from "./formulas";
 import {
-  Column, Decl, EnumCase, Expr, Head, Literal, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq,
+  Column, Decl, EnumCase, Expr, Head, Literal, MAX_TYPE_PARTS, Name, Param, Role, RuleDecl, Span, TBool, TInt, TStr, TUnit, Ty, showTy, tyEq,
   StackStmt, childExprs, mapStack, unchecked,
 } from "./ast";
 
@@ -233,6 +233,8 @@ interface RuleInfo {
   bodyRels: [string, boolean][];
   agg: boolean;
   generative: boolean;
+  /** The expressions read for it, every fn call written out. */
+  nodes: number;
 }
 
 /** A relation the compiler makes (a route's view, R#updated, answer_response): declared at [at]. */
@@ -243,6 +245,24 @@ const madeRel = (name: string, role: Role, cols: [string, Ty][], at: Decl, what:
     via: { kind: "made", what, decl: at }, pos: at.pos, start: at.start, end: at.end,
   };
 };
+
+/**
+ * What the compiler writes out for a rule, a program and a property at most, in expression
+ * nodes: a fn is written out at each call, so a few dozen lines can stand for any number.
+ * Here they are the steps the checker takes, which are about as many.
+ */
+const MAX_RULE_NODES = 1_000_000;
+const MAX_PROGRAM_NODES = 25_000_000;
+const MAX_PROPERTY_NODES = 20_000;
+
+/** Inputs that bundle many elements, and the column that names one: a contract says which it means. */
+const ELEMENT_KEYS: Record<string, string> = { request: "path", form: "key", segment: "pos", ws_arg: "pos", header: "name", cookie: "name" };
+
+/** Headers that frame or route a request, which a contract does not set (- for _, small letters). */
+const RESERVED_HEADERS = [
+  "host", "content-length", "transfer-encoding", "connection", "keep-alive", "upgrade", "te", "trailer", "expect",
+  "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip",
+];
 
 /** Where the compiler puts an error it has no declaration for: line 1, column 1. */
 const FILE_START: Span & { pos: number } = { pos: 0, start: 0, end: 1 };
@@ -265,6 +285,11 @@ class Checker {
   private fresh = 0;
   /** What every file of the whole program declares (see declContext). */
   context?: Context;
+  /** The expressions [elab] may still read, and what to say when that is not enough. */
+  private left = MAX_RULE_NODES;
+  private tooMuch = (e: Expr): never =>
+    this.fail(e.pos, e,
+      `with every fn call written out, this comes to more than ${MAX_RULE_NODES} expression nodes (a fn that calls another twice doubles it at each level): keep the results of parts of it in views`);
 
   constructor(private src: string) {}
 
@@ -307,6 +332,11 @@ class Checker {
     return undefined;
   }
 
+  /** A case of an enum, with values or without: a constant. */
+  isCase(x: string): boolean {
+    return !!this.enumOf(x) || !!this.unionCase(x);
+  }
+
   /** Capitalized names are enum cases, never variables. */
   notACase(pos: number, span: Span, x: string): void {
     if (x !== "" && x[0] >= "A" && x[0] <= "Z" && !this.enumOf(x) && !this.unionCase(x)) {
@@ -316,17 +346,56 @@ class Checker {
     }
   }
 
+  private typeSizes = new Map<string, number>();
+
+  /** The parts of a type with its newtypes and enums written out; one that contains itself would have no end. */
+  typeSize(pos: number, span: Span, t: Ty): number {
+    const go = (inside: string[], t: Ty): number => {
+      const sum = (ts: Ty[]): number =>
+        ts.reduce((n, x) => {
+          const k = n + go(inside, x);
+          if (k > MAX_TYPE_PARTS) this.fail(pos, span, `this type has more than ${MAX_TYPE_PARTS} parts with the types it names written out`);
+          return k;
+        }, 1);
+      switch (t.t) {
+        case "enum": {
+          const known = this.typeSizes.get(t.name);
+          if (known !== undefined) return known;
+          if (inside.includes(t.name))
+            this.fail(pos, span,
+              `the type ${t.name} contains itself (${[...inside, t.name].join(" -> ")}): a value has a fixed size here; keep its parts as facts, each with the id of what it is part of`);
+          const nom = this.nominalOf(t.name), un = this.unionOf(t.name);
+          const k = go([...inside, t.name],
+            nom ? nom.base : un ? { t: "rec", fs: un.cases.flatMap((c): [string, Ty][] => [["", TUnit], ...c.fields.map((f): [string, Ty] => [f.name.name, f.ty])]) } : TStr);
+          this.typeSizes.set(t.name, k);
+          return k;
+        }
+        case "list": case "opt": return sum([t.elem]);
+        case "pair": return sum([t.a, t.b]);
+        case "result": return sum([t.ok, t.err]);
+        case "rec": return sum(t.fs.map(([, x]) => x));
+        default: return 1;
+      }
+    };
+    return go([], t);
+  }
+
   /** A type a program writes: its enums must be declared. */
   checkTy(pos: number, span: Span, t: Ty): void {
+    this.typeSize(pos, span, t);
+    this.checkTyNames(pos, span, t);
+  }
+
+  private checkTyNames(pos: number, span: Span, t: Ty): void {
     switch (t.t) {
       case "enum":
         if (!this.enums.has(t.name) && !this.nominalOf(t.name) && !this.unionOf(t.name))
           this.fail(pos, span, `unknown type ${t.name} (declare it: enum ${t.name} = A | B., or newtype ${t.name} = int.)`);
         return;
-      case "list": case "opt": this.checkTy(pos, span, t.elem); return;
-      case "result": this.checkTy(pos, span, t.ok); this.checkTy(pos, span, t.err); return;
-      case "pair": this.checkTy(pos, span, t.a); this.checkTy(pos, span, t.b); return;
-      case "rec": t.fs.forEach(([, x]) => this.checkTy(pos, span, x)); return;
+      case "list": case "opt": this.checkTyNames(pos, span, t.elem); return;
+      case "result": this.checkTyNames(pos, span, t.ok); this.checkTyNames(pos, span, t.err); return;
+      case "pair": this.checkTyNames(pos, span, t.a); this.checkTyNames(pos, span, t.b); return;
+      case "rec": t.fs.forEach(([, x]) => this.checkTyNames(pos, span, x)); return;
     }
   }
 
@@ -380,6 +449,7 @@ class Checker {
   }
 
   elab(env: Env, e: Expr): Ty {
+    if (--this.left < 0) this.tooMuch(e);
     switch (e.k) {
       case "int": return TInt;
       case "str": return TStr;
@@ -973,15 +1043,15 @@ class Checker {
     // a body with || is one rule per alternative (formulas.ts): each is checked
     const isRel = (f: string) => this.isFact(f);
     const alts = alternatives(lits, isRel, (p, sp, m) => this.fail(p, sp, m));
-    checkOneSided(alts, h.agg ? [...h.args, h.agg] : h.args, isRel, (x) => !!this.enumOf(x) || !!this.unionCase(x), (p, sp, m) => this.fail(p, sp, m));
+    checkOneSided(alts, h.agg ? [...h.args, h.agg] : h.args, isRel, (x) => this.isCase(x), (p, sp, m) => this.fail(p, sp, m));
+    this.left = MAX_RULE_NODES * alts.length;
     const bodies = alts.map((alt) => this.elabBody(alt));
     const bodyRels = bodies.flatMap((b) => b.bodyRels);
     const binds = bodies.some((b) => b.binds);
     const copies = h.args.every((a) => a.k === "var" || a.k === "int" || a.k === "str" || a.k === "bool" || a.k === "unit");
     const agg = !!h.aggCall;
-    const info = { head: n, pos: h.pos, span: h.name, bodyRels, agg, generative: !copies || binds || agg };
     for (const { env } of bodies) this.checkHead(h, ri, env, onlyCols);
-    return info;
+    return { head: n, pos: h.pos, span: h.name, bodyRels, agg, generative: !copies || binds || agg, nodes: MAX_RULE_NODES * alts.length - this.left };
   }
 
   checkHead(h: Head, ri: RelInfo, env: Env, onlyCols?: number[]): void {
@@ -1112,7 +1182,16 @@ class Checker {
       } else if (this.mentionsRel(e)) {
         this.fail(e.pos, e, "facts in a property can only be combined with && and || (not negated or computed with)");
       } else {
-        const t = this.elab(env, e);
+        this.left = MAX_PROPERTY_NODES;
+        const rule = this.tooMuch;
+        this.tooMuch = () => this.fail(e.pos, e, `with every fn and let written out, this property comes to more than ${MAX_PROPERTY_NODES} expression nodes: say it of a view's column instead`);
+        let t: Ty;
+        try {
+          t = this.elab(env, e);
+        } finally {
+          this.tooMuch = rule;
+          this.left = MAX_RULE_NODES;
+        }
         if (!tyEq(t, TBool)) this.fail(e.pos, e, `a property's condition must be a bool, but this is a ${showTy(t)}`);
       }
     };
@@ -1131,14 +1210,16 @@ class Checker {
     if (ri.role !== "state") this.fail(d.pos, d.rel, `eventually starts from a fact of the state; ${d.rel.name} is not state`);
     if (d.args.length !== ri.cols.length) this.fail(d.pos, d.rel, `${d.rel.name} has ${ri.cols.length} columns`);
     const env: Env = [];
+    // a case is a constant the column is compared with
+    const names = (a: Expr): a is Expr & { k: "var" } => a.k === "var" && !this.isCase(a.name);
     d.args.forEach((a, i) => {
-      if (a.k === "var" && !lookup(env, a.name)) {
+      if (names(a) && !lookup(env, a.name)) {
         env.unshift([a.name, ri.cols[i].ty]);
         this.varTypes.set(a.start, ri.cols[i].ty);
       }
     });
     d.args.forEach((a, i) => {
-      if (a.k === "var" || a.k === "wild") return;
+      if (names(a) || a.k === "wild") return;
       const t = this.elab(env, a);
       if (!tyEq(t, ri.cols[i].ty)) this.fail(a.pos, a, `expected ${showTy(ri.cols[i].ty)} here but this has type ${showTy(t)}`);
     });
@@ -1206,6 +1287,19 @@ class Checker {
           if (d.base.t === "html") this.fail(d.pos, d.name, `${d.name.name}: html cannot be a newtype's base (html is checked as it is made)`);
           this.nominals.set(d.name.name, { name: d.name, base: d.base, pred: d.pred, decl: d });
         });
+      }
+    }
+    // a type that contains itself, or has more parts than a machine holds, is no type
+    for (const d of decls)
+      if ((d.d === "enum" && d.cases.some((c) => c.fields.length)) || d.d === "nominal")
+        this.attempt(() => this.typeSize(d.pos, d.name, { t: "enum", name: d.name.name }));
+    for (const n of [...this.nominals.keys(), ...this.unions.keys()]) {
+      try {
+        this.typeSize(0, FILE_START, { t: "enum", name: n });
+      } catch (e) {
+        if (!(e instanceof Fail)) throw e;
+        this.nominals.delete(n);
+        this.unions.delete(n);
       }
     }
     for (const d of decls) {
@@ -1455,6 +1549,10 @@ class Checker {
     }
     for (const n of ["unrouted", "route#any"])
       if (declared(n)) this.attempt(() => this.fail(first.pos, first, `${n} is the routes': it cannot be declared too`));
+    for (const d of decls)
+      if (d.d === "rule" && !d.update && d.head.name.name === "unrouted")
+        this.attempt(() =>
+          this.fail(d.head.pos, d.head.name, "unrouted is the routes': it holds for the requests of no route's shape, and no other rule adds to it"));
     for (const n of ["route#any", "unrouted"]) {
       const d = madeRel(n, "view", [["rid", TInt]], first, n === "unrouted" ? "requests of no route's shape" : "requests of some route's shape");
       if (!this.rels.has(n)) this.rels.set(n, { name: d.name, role: "view", cols: d.cols, decl: d });
@@ -1484,6 +1582,9 @@ class Checker {
         if (decls.some((x) => x.d === "rel" && x.name.name === v))
           this.fail(d.pos, t.rel, `answers ... else ... names its answers view ${v}, but the program declares ${v} too`);
       }
+      for (const r of decls)
+        if (r.d === "rule" && !r.update && d.targets.some((t) => r.head.name.name === `answer_${t.rel.name}`))
+          this.fail(r.head.pos, r.head.name, `${r.head.name.name} is the view answers ... else makes: write a rule for its target instead`);
       const target = d.targets.find((t) => t.rel.name === dflt.name.name);
       if (!target) this.fail(dflt.pos, dflt.name, `the default answer must be a fact of one of the targets (${d.targets.map((t) => t.rel.name).join(", ")})`);
       const tcols = cols(target.rel);
@@ -1517,9 +1618,144 @@ class Checker {
 
   // ---------- programs ----------
 
+  /**
+   * A name with a # is a view the compiler makes (todo#missing, tab#next, a route's toggle#bad): a program
+   * reads these, and never writes them or names anything so. The compiler's no_made_names.
+   */
+  madeName(d: Decl): void {
+    const own = (pos: number, n: Name) => {
+      if (n.name.includes("#"))
+        this.fail(pos, n,
+          `${n.name} is a view the compiler makes, and only the compiler's rules say what is in it: read it in a rule's body, but do not declare it, write a rule for it or name anything else with a #`);
+    };
+    switch (d.d) {
+      case "rel": case "init": case "fn": case "type": case "extern": case "route": case "nominal": case "net": own(d.pos, d.name); break;
+      case "rule": own(d.head.pos, d.head.name); break;
+      case "answers": if (d.dflt) own(d.dflt.pos, d.dflt.name); break;
+      case "enum": own(d.pos, d.name); d.cases.forEach((c) => own(d.pos, c.name)); break;
+      case "checked": this.madeName(d.inner); break;
+    }
+  }
+
+  /**
+   * A case of an enum is a constant wherever it is read, so it cannot also name a value: Admin = role(u)
+   * would name the role and test nothing, where Admin == role(u) was meant. The compiler's no_case_names.
+   */
+  caseNames(d: Decl): void {
+    const own = (pos: number, x: Name) => {
+      if (this.isCase(x.name))
+        this.fail(pos, x, `${x.name} is a case of an enum, a constant, so it cannot name a value here: test for it with ==, or start the name with a small letter`);
+    };
+    const ex = (e: Expr): void => {
+      if (e.k === "let" || e.k === "match") own(e.pos, e.x);
+      else if (e.k === "fold") { own(e.pos, e.x); own(e.pos, e.acc); }
+      else if (e.k === "matchCases") e.cases.forEach((c) => c.vars.forEach((v) => own(c.name.start, v)));
+      childExprs(e).forEach(ex);
+    };
+    const head = (h: Head) => { h.args.forEach(ex); if (h.agg) ex(h.agg); };
+    switch (d.d) {
+      case "rule":
+        head(d.head);
+        for (const l of d.body) {
+          if (l.l === "not") { l.args.forEach(ex); continue; }
+          if (l.l === "bind" || l.l === "some") own(l.pos, l.x);
+          else if (l.l === "in") l.xs.forEach((x) => own(l.pos, x));
+          ex(l.e);
+        }
+        break;
+      case "answers": if (d.dflt) head(d.dflt); break;
+      case "fn": d.params.forEach((p) => own(d.pos, p.name)); ex(d.body); break;
+      case "prop":
+        for (const a of d.args) if (a.k === "var") own(a.pos, { name: a.name, start: a.start, end: a.end });
+        ex(d.rhs);
+        break;
+      case "nominal": if (d.pred) ex(d.pred); break;
+      case "checked": this.caseNames(d.inner); break;
+    }
+  }
+
+  /**
+   * The value of a function without parameters (or of a module's value parameter) is read as admin(). The bare
+   * name would be a new name, which matches anything: role(u, admin) would hold for every role. So in a rule or a
+   * property it is an error, unless the rule gives it the constant (admin = admin()) or an expression names a value
+   * of its own with it. The compiler's no_constant_names.
+   */
+  constantNames(d: Decl, constants: Set<string>): void {
+    const name = (env: string[], pos: number, span: Span, x: string) => {
+      if (constants.has(x) && !env.includes(x))
+        this.fail(pos, span,
+          `${x} is a constant here (a function without parameters, or a value the module is given): write ${x}() for its value, or call the value named here something else`);
+    };
+    const ex = (env: string[], e: Expr): void => {
+      switch (e.k) {
+        case "var": name(env, e.pos, e, e.name); return;
+        case "let": ex(env, e.a); ex([e.x.name, ...env], e.b); return;
+        case "fold": ex(env, e.l); ex(env, e.init); ex([e.x.name, e.acc.name, ...env], e.body); return;
+        case "match": ex(env, e.e); ex(env, e.none); ex([e.x.name, ...env], e.some); return;
+        case "matchCases": ex(env, e.e); e.cases.forEach((c) => ex([...c.vars.map((v) => v.name), ...env], c.body)); return;
+        case "stack": {
+          const own = (ss: StackStmt[]): string[] => ss.flatMap((s) => (s.k === "local" ? [s.name.name] : s.k === "loop" ? [s.name.name, ...own(s.body)] : []));
+          const inner = [...own(e.statements), ...env];
+          childExprs(e).forEach((x) => ex(inner, x));
+          return;
+        }
+        default: childExprs(e).forEach((x) => ex(env, x));
+      }
+    };
+    const body = (lits: BodyLit[], outer: string[]): string[] => {
+      const env = [...outer, ...lits.flatMap((l) => (l.l === "bind" && l.e.k === "call" && l.e.f.name === l.x.name && !l.e.args.length ? [l.x.name] : []))];
+      for (const l of lits) {
+        if (l.l === "notall") { l.alts.forEach((a) => body(a, env)); continue; }
+        if (l.l === "not") { l.args.forEach((a) => ex(env, a)); continue; }
+        if (l.l === "bind" || l.l === "some") name(env, l.pos, l.x, l.x.name);
+        else if (l.l === "in") l.xs.forEach((x) => name(env, l.pos, x, x.name));
+        ex(env, l.e);
+      }
+      return env;
+    };
+    switch (d.d) {
+      case "rule":
+        for (const alt of alternatives(d.body, (f) => this.isFact(f), (p, sp, m) => this.fail(p, sp, m))) {
+          const env = body(alt, []);
+          [...d.head.args, ...(d.head.agg ? [d.head.agg] : [])].forEach((a) => ex(env, a));
+        }
+        break;
+      case "prop": d.args.forEach((a) => ex([], a)); ex([], d.rhs); break;
+      case "eventually": [...d.args, ...d.conds, d.deadline, ...d.goals.flatMap((g) => g.args)].forEach((a) => ex([], a)); break;
+      case "checked": this.constantNames(d.inner, constants); break;
+    }
+  }
+
+  /** What can be told of a request's contract without its rules: the compiler's net_contract says the rest. */
+  netContract(d: Decl & { d: "net" }): void {
+    const host = (/^[^:]*:\/\/([^/?#]*)/.exec(d.url)?.[1] ?? "").replace(/^.*@/, "").toLowerCase();
+    if (d.url.startsWith("http://") && d.headers.some((h) => h.secret) && !["localhost", "127.0.0.1", "[::1]"].includes(host.replace(/:[0-9]*$/, ""))) {
+      const allowed = typeof process === "undefined" ? undefined : process.env.OL_NET_ALLOW_HTTP_SECRETS;
+      if (allowed !== "1" && !(allowed ?? "").split(",").some((h) => h.trim().toLowerCase() === host))
+        this.fail(d.pos, d.name,
+          `a request that carries a secret goes over https:// (http:// is for this machine: localhost). If ${host} is a private address that never crosses a network, say so with OL_NET_ALLOW_HTTP_SECRETS=${host}`);
+    }
+    for (const h of d.headers) {
+      const n = h.name.toLowerCase().replace(/_/g, "-");
+      if (n.startsWith("proxy-") || RESERVED_HEADERS.includes(n))
+        this.fail(d.pos, h.span, `a contract does not set the header ${h.name}: the platform frames and routes the request`);
+    }
+    for (const s of d.sources) {
+      const r = s.rel.name, k = Object.hasOwn(ELEMENT_KEYS, r) ? ELEMENT_KEYS[r] : undefined, ri = this.rels.get(r);
+      if (!k || s.elem || ri?.role !== "input" || (s.col?.name === "rid" && ri.cols[0]?.name.name === "rid")) continue;
+      this.fail(s.rel.start, s.rel, `${r} holds many elements; say which: ${r}[${k} = ...] (for example ${r}[${k} = "q"])`);
+    }
+  }
+
   /** [declOnly]: only what the program declares, for the other files of the program it is in (declContext). */
   program(decls: Decl[], modules: Module[] = [], declOnly = false): void {
     const self = decls;
+    // the same declaration again is one declaration; two that differ are an error (and the first counts)
+    const again = repeated(decls.map((d) => ({ d })));
+    for (const [d, r] of again)
+      if (r.differs) this.attempt(() => this.fail(d.pos, nameOf(d), twice(r.what, at(this.src, r.first.d.pos))));
+    decls = decls.filter((d) => !again.has(d));
+    for (const d of decls) this.attempt(() => this.madeName(d));
     // a page is its rules (written out by expandPages, with the errors found doing so);
     // a part is in the pages whose tags use it
     for (const d of decls)
@@ -1548,8 +1784,12 @@ class Checker {
       for (const [n, x] of c.nominals) if (!this.nominals.has(n)) this.nominals.set(n, x);
       for (const [n, t] of c.aliases) if (!this.aliases.has(n)) this.aliases.set(n, t);
     }
-    // a module's names for types are its users' too
-    decls = resolveTypes(decls, this.aliases);
+    // a module's names for types are its users' too (a declaration with a type that has no end is left out)
+    const typeFail = (p: number, sp: Span, m: string) => this.fail(p, sp, m);
+    for (const d of decls)
+      if (d.d === "type" && !this.attempt(() => resolveTypes([{ ...d, ty: { t: "enum", name: d.name.name } }], this.aliases, typeFail)))
+        this.aliases.delete(d.name.name);
+    decls = decls.flatMap((d) => this.attempt(() => resolveTypes([d], this.aliases, typeFail)) ?? []);
     this.declareTypes(decls);
     // module instances: [use FILE as m with ...]
     const instances = new Set<string>();
@@ -1563,14 +1803,23 @@ class Checker {
         return r ? [r] : [];
       });
     }
+    if (!declOnly)
+      decls = decls.filter((d) => this.attempt(() => { this.caseNames(d); return true; }) || !(d.d === "rule" || unchecked(d).d === "prop"));
     for (const d of decls) if (d.d === "fn" || d.d === "paramConst") this.fnNames.add(d.name.name);
     for (const d of declOnly ? [] : decls) {
       if (d.d !== "rule") continue;
       this.attempt(() => {
         const isRel = (f: string) => this.isFact(f);
         const alts = alternatives(d.body, isRel, (p, sp, m) => this.fail(p, sp, m));
-        checkOneSided(alts, d.head.agg ? [...d.head.args, d.head.agg] : d.head.args, isRel, (x) => !!this.enumOf(x) || !!this.unionCase(x), (p, sp, m) => this.fail(p, sp, m));
+        checkOneSided(alts, d.head.agg ? [...d.head.args, d.head.agg] : d.head.args, isRel, (x) => this.isCase(x), (p, sp, m) => this.fail(p, sp, m));
       });
+    }
+    if (!declOnly) {
+      const constants = new Set([
+        ...[...this.fns.values()].flatMap((f) => (f.params.length ? [] : [f.name.name])),
+        ...decls.flatMap((d) => (d.d === "paramConst" || (d.d === "fn" && !d.params.length) ? [d.name.name] : [])),
+      ]);
+      if (constants.size) for (const d of decls) this.attempt(() => this.constantNames(d, constants));
     }
     // instances whose module could not be read (an unsaved file, a missing module):
     // what names them is not checked here
@@ -1620,7 +1869,7 @@ class Checker {
       this.attempt(() => {
         if (!d.body) return;
         if ("template" in d.body) {
-          for (const [, hole] of d.body.template.matchAll(/\{\{([^}]*)\}\}/g))
+          for (const [, hole] of d.body.template.matchAll(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g))
             if (!d.fields.some((f) => f.name.name === hole))
               this.fail(d.pos, d.name, `the body template of ${d.name.name} has {{${hole}}}, which is not one of its fields`);
           if (["GET", "DELETE"].includes(d.method))
@@ -1671,7 +1920,7 @@ class Checker {
     const stateCols = (r: string): Column[] | undefined => {
       const d = [...decls, ...others].find((x): x is Decl & { d: "rel" } => x.d === "rel" && !x.via && x.role === "state" && x.name.name === r);
       // a column's type may be a name another file gives a type
-      return d && (resolveTypes([d], this.aliases)[0] as Decl & { d: "rel" }).cols;
+      return d && (this.attempt(() => resolveTypes([d], this.aliases, typeFail)[0]) as (Decl & { d: "rel" }) | undefined)?.cols;
     };
     this.desugarUpdates(decls, stateCols, (n) => declaredNames.has(n), others);
     // routes: the views of their requests
@@ -1710,9 +1959,15 @@ class Checker {
       }
     }
     // a call of a built-in's name is the built-in, so a function of that name could never be called
-    for (const d of decls)
-      if (d.d === "fn" && BUILTIN_NAMES.includes(d.name.name))
-        this.attempt(() => this.fail(d.pos, d.name, `${d.name.name} is a built-in function; name this function differently`));
+    for (const d of decls) {
+      if (d.d !== "fn") continue;
+      const n = d.name.name;
+      this.attempt(() => {
+        if ([...BUILTIN_NAMES, "safe_div", "safe_mod"].includes(n)) this.fail(d.pos, d.name, `${n} is a built-in function; name this function differently`);
+        if (this.unionCase(n) || this.nominalOf(n))
+          this.fail(d.pos, d.name, `${n} is already a type or a case of an enum, which a call of it makes; name this function differently`);
+      });
+    }
     // node, text, attr, click, submitted and field are the page's, even without a page block
     for (const pr of PAGE_RELS) {
       const ri = this.rels.get(pr.name);
@@ -1800,6 +2055,7 @@ class Checker {
     for (const d of decls) {
       if (d.d !== "fn") continue;
       for (const p of d.params) this.varTypes.set(p.name.start, p.ty);
+      this.left = MAX_RULE_NODES;
       const ret = this.attempt(() => this.elab(paramEnv(d.params), d.body));
       const fn = this.fns.get(d.name.name)!;
       if (fn.decl === d) fn.ret = ret;
@@ -1818,6 +2074,7 @@ class Checker {
     // answers ... else: the default answer, and the answer_ views
     this.answersElse(decls);
     const nowRules: RuleInfo[] = [];
+    let nodes = 0;
     for (const d of decls) {
       if (d.d !== "rule" || ruleUnread(d)) continue;
       let only: number[] | undefined;
@@ -1829,7 +2086,15 @@ class Checker {
       }
       const info = this.attempt(() => this.elabRule(d.next, d.head, d.body, d, only));
       if (info && !d.next) nowRules.push(info);
+      nodes += info?.nodes ?? 0;
+      if (nodes > MAX_PROGRAM_NODES) {
+        this.attempt(() =>
+          this.fail(d.head.pos, d.head.name,
+            `with every fn call written out, this program comes to more than ${MAX_PROGRAM_NODES} expression nodes: keep the results of its largest fns in views`));
+        break;
+      }
     }
+    this.left = MAX_RULE_NODES;
     this.stratify(nowRules);
     for (const d of decls) {
       if (d.d !== "init") continue;
@@ -1897,6 +2162,7 @@ class Checker {
         if (ri.role !== "state") this.fail(d.pos, d.name, `limit ${d.name.name}: only a state relation has a limit`);
       });
     }
+    for (const d of decls) if (d.d === "net") this.attempt(() => this.netContract(d));
     // The compiler checks partitions last, after the proofs.
     const pe = partitionError(decls, decls.filter((d): d is RuleDecl => d.d === "rule"), this.rels, this.src);
     if (pe) this.attempt(() => this.fail(pe.pos, pe.span, pe.message));
@@ -2057,19 +2323,31 @@ function paramEnv(params: Param[]): Env {
  * a module) is resolved here, in every declaration's types and the types written in
  * expressions (nil<T>, none<T>, ok<T>(x)).
  */
-export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
+export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>, fail: (pos: number, span: Span, message: string) => never): Decl[] {
   if (!aliases.size) return decls;
+  // where the type being resolved is
+  let pos = 0, span: Span = FILE_START;
   const ty = (t: Ty): Ty => {
-    switch (t.t) {
-      case "enum": { const a = aliases.get(t.name); return a ? ty(a) : t; }
-      case "list": return { t: "list", elem: ty(t.elem) };
-      case "opt": return { t: "opt", elem: ty(t.elem) };
-      case "result": return { t: "result", ok: ty(t.ok), err: ty(t.err) };
-      case "pair": return { t: "pair", a: ty(t.a), b: ty(t.b) };
-      case "rec": return { t: "rec", fs: t.fs.map(([f, x]): [string, Ty] => [f, ty(x)]) };
-      default: return t;
-    }
+    let parts = 0;
+    const go = (inside: string[], t: Ty): Ty => {
+      if (++parts > MAX_TYPE_PARTS) fail(pos, span, `this type has more than ${MAX_TYPE_PARTS} parts with the types it names written out`);
+      switch (t.t) {
+        case "enum": {
+          if (inside.includes(t.name)) fail(pos, span, `the type ${t.name} contains itself (${[...inside, t.name].join(" -> ")})`);
+          const a = aliases.get(t.name);
+          return a ? go([...inside, t.name], a) : t;
+        }
+        case "list": return { t: "list", elem: go(inside, t.elem) };
+        case "opt": return { t: "opt", elem: go(inside, t.elem) };
+        case "result": return { t: "result", ok: go(inside, t.ok), err: go(inside, t.err) };
+        case "pair": return { t: "pair", a: go(inside, t.a), b: go(inside, t.b) };
+        case "rec": return { t: "rec", fs: t.fs.map(([f, x]): [string, Ty] => [f, go(inside, x)]) };
+        default: return t;
+      }
+    };
+    return go([], t);
   };
+  const tyOf = (e: Expr, t: Ty): Ty => { pos = e.pos; span = e; return ty(t); };
   const ex = (e: Expr): Expr => {
     switch (e.k) {
       case "stack": return { ...e, statements: mapStack(e.statements, ex), result: ex(e.result) };
@@ -2078,9 +2356,9 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
       case "bin": return { ...e, a: ex(e.a), b: ex(e.b) };
       case "un": case "proj": case "field": return { ...e, a: ex(e.a) };
       case "named": return { ...e, e: ex(e.e) };
-      case "ok": case "err": return { ...e, ty: ty(e.ty), a: ex(e.a) };
+      case "ok": case "err": return { ...e, ty: tyOf(e, e.ty), a: ex(e.a) };
       case "tuple": case "list": return { ...e, es: e.es.map(ex) };
-      case "nil": case "none": return { ...e, ty: ty(e.ty) };
+      case "nil": case "none": return { ...e, ty: tyOf(e, e.ty) };
       case "if": return { ...e, c: ex(e.c), a: ex(e.a), b: ex(e.b) };
       case "let": return { ...e, a: ex(e.a), b: ex(e.b) };
       case "fold": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
@@ -2101,6 +2379,8 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
   const head = (h: Head): Head => ({ ...h, args: h.args.map(ex), agg: h.agg && ex(h.agg) });
   const cols = (cs: Column[]): Column[] => cs.map((c) => ({ ...c, ty: ty(c.ty) }));
   return decls.map((d): Decl => {
+    pos = d.pos;
+    span = nameOf(d);
     switch (d.d) {
       case "rel": return { ...d, cols: cols(d.cols) };
       case "rule": return { ...d, head: head(d.head), body: d.body.map(lit) };
@@ -2116,6 +2396,84 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>): Decl[] {
       default: return d;
     }
   });
+}
+
+/** The name a declaration declares, or all of it when it has none. */
+const nameOf = (d: Decl): Span => ("name" in d ? d.name : d);
+
+/** What a declaration declares, when a program may declare it again, and all it says of it. */
+function repeatable(d: Decl): { what: string; says: unknown }[] {
+  switch (d.d) {
+    case "rel":
+      if (d.via) return [];
+      return [
+        { what: d.name.name, says: [d.role, d.cols] },
+        ...(d.port ? [{ what: `the port of ${d.name.name}`, says: d.port.name.name }] : []),
+      ];
+    case "fn": return [{ what: `fn ${d.name.name}`, says: [d.params, d.body] }];
+    case "type": return [{ what: `type ${d.name.name}`, says: d.ty }];
+    case "extern": return [{ what: `extern ${d.name.name}`, says: d.cmd }];
+    case "share": return [{ what: `share ${d.name.name}`, says: d.to ?? null }];
+    case "prefer": return [{ what: `prefer for ${d.name.name}`, says: d.kind }];
+    case "limit": return [{ what: `limit ${d.name.name}`, says: d.n }];
+    default: return [];
+  }
+}
+
+/**
+ * The declarations of [all] that declare what an earlier one does: a module declares the
+ * relations it reads, so the same declaration may come again (positions aside). Two that
+ * differ would give one file's rules a meaning that file does not say. The end of the
+ * compiler's expand_uses.
+ */
+function repeated<T extends { d: Decl }>(all: T[]): Map<Decl, { what: string; differs: boolean; first: T }> {
+  const text = (x: unknown) => JSON.stringify(x, (k, v) => (k === "pos" || k === "start" || k === "end" ? undefined : v));
+  const firsts = new Map<string, { says: unknown; first: T }>();
+  const out = new Map<Decl, { what: string; differs: boolean; first: T }>();
+  for (const x of all)
+    for (const { what, says } of repeatable(x.d)) {
+      const f = firsts.get(what);
+      if (!f) firsts.set(what, { says, first: x });
+      else if (!out.get(x.d)?.differs) out.set(x.d, { what, differs: text(f.says) !== text(says), first: f.first });
+    }
+  return out;
+}
+
+const twice = (what: string, where: string) =>
+  `${what} is declared twice, and the two differ (the other is at ${where}): give one of them another name`;
+
+/** "line:col", the way the compiler counts (columns in UTF-8 bytes). */
+function at(src: string, pos: number): string {
+  const line = src.lastIndexOf("\n", pos - 1) + 1;
+  return `${src.slice(0, line).split("\n").length}:${new TextEncoder().encode(src.slice(line, pos)).length + 1}`;
+}
+
+/**
+ * Two files of a program that declare one name differently: an error in this file ([self]) if one of
+ * the two is here, else, for a program, at the [use] that brings the second.
+ */
+function differing(c: Checker, prog: Program, self: Decl[]): void {
+  interface From extends Source { use?: Decl & { d: "use" } }
+  const all: { d: Decl; from: From }[] = [];
+  const visit = (ds: Decl[], from: From, ms: Module[]) => {
+    for (const d of ds) {
+      const m = d.d === "use" ? ms.find((x) => x.use === d) : undefined;
+      if (!m) all.push({ d, from });
+      // an instance's names are its own (m.NAME)
+      else if (!m.use.as) visit(m.decls, { file: m.file, src: m.src, use: from.use ?? m.use }, m.modules);
+    }
+  };
+  visit(prog.decls, { file: prog.file, src: prog.src }, prog.modules);
+  const here = new Set(self);
+  for (const [d, r] of repeated(all)) {
+    const second = all.find((x) => x.d === d)!;
+    if (!r.differs || r.first.from === second.from) continue;
+    const other = here.has(d) || !here.has(r.first.d) ? r.first : second;
+    const mine = here.has(d) ? d : here.has(r.first.d) ? r.first.d : prog.decls === self ? second.from.use : undefined;
+    if (!mine) continue;
+    const where = `${other.from.file ? `${other.from.file}:` : ""}${at(other.from.src, other.d.pos)}`;
+    c.attempt(() => c.fail(mine.pos, mine.d === "use" ? mine.fileSpan : nameOf(mine), twice(r.what, where)));
+  }
 }
 
 /** Strongly connected components (Tarjan); returns a component number per node. */
@@ -2183,7 +2541,10 @@ export function expandPages(decls: Decl[], src: string, modules: Module[], file?
   const parts = new Map<string, PartInfo>();
   for (const { d, from } of all) {
     if (d.d !== "part") continue;
-    if (parts.has(d.name.name)) d.errors = [{ pos: d.pos, start: d.name.start, end: d.name.end, message: `there is already a part called ${d.name.name}` }];
+    const same = parts.get(d.name.name);
+    // (a file read again for an instance)
+    if (same && same.decl !== d && from.file && same.file === from.file && same.decl.pos === d.pos) continue;
+    if (same) d.errors = [{ pos: d.pos, start: d.name.start, end: d.name.end, message: `there is already a part called ${d.name.name}` }];
     else parts.set(d.name.name, { decl: d, ...from });
   }
   // the names in a part that are not its variables: enum cases and constants
@@ -2246,6 +2607,7 @@ export function check(decls: Decl[], src = "", modules: Module[] = [], file?: st
   const { parts, widgets } = expandPages(prog.decls, prog.src, prog.modules, prog.file);
   const c = new Checker(src);
   if (prog.modules.length) c.context = declContext(prog);
+  differing(c, prog, decls);
   c.program(decls, modules);
   return {
     errors: c.errors, rels: c.rels, fns: c.fns, varTypes: c.varTypes, enums: c.enums, nominals: c.nominals, unions: c.unions, aliases: c.aliases,

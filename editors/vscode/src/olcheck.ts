@@ -216,6 +216,8 @@ export function interpret(code: number | null, out: string, err: string, checked
     const r: CompilerResult = { kind: "error", line: Number(m[2]), col: Number(m[3]), message: m[4].trimEnd() };
     const norm = (p: string) => p.replace(/\\/g, "/");
     if (checked && norm(m[1]) !== norm(checked)) r.other = path.posix.relative(path.posix.dirname(norm(checked)), norm(m[1]));
+    // other places in the program ("the other is at FILE:1:1"): not by the name of the copy that was checked
+    if (checked) r.message = r.message.split(`${checked}:`).join(r.other ? "this file:" : "");
     return r;
   }
   const detail = (err || out).trim().split("\n").slice(-5).join("\n");

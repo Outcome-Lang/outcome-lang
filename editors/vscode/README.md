@@ -77,7 +77,8 @@ Language support for `.ol` programs: a language server plus syntax highlighting.
   apps (`desktop`, `terminal`, the host's relations), single-quoted strings and the `\r \e \'`
   escapes, and inputs read from a stored table. The comma form of `answers` is a warning, as in
   the compiler. Proofs (including a refinement's condition where a value is made) and the
-  contracts of `to net` are only checked by the compiler.
+  contracts of `to net` are checked by the compiler; while you type, only their headers, where their
+  secrets go and how their sources are written.
 - **Semantic highlighting**: relations get the `relation` token type with an
   `input`/`state`/`view`/`output` modifier, so you can color them by role. For example:
 
