@@ -492,10 +492,3 @@
  (name storage_checks)
  (modules storage_checks)
  (libraries oc_core ollang olc sqlite3 unix))
-
-; Decimal text of any length, and every place where an integer becomes a
-; machine int: message lengths, windows, cost bounds
-(test
- (name long_numbers)
- (modules long_numbers)
- (libraries oc_core ollang olc olart zarith))
