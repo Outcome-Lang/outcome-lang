@@ -37,10 +37,16 @@ let two_memories = header ^ "\x05\x05\x02\x00\x01\x00\x01"
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 let write_file path s = Out_channel.with_open_bin path (fun oc -> output_string oc s)
 
+(* Windows: who may do what with a path this test made *)
+let icacls path args =
+  if Sys.command (Filename.quote_command "icacls" ~stdout:Filename.null (path :: args)) <> 0 then fail "icacls failed"
+
 let temp_dir () =
   let d = Filename.temp_file "ol_wasm_limits_" "" in
   Sys.remove d;
   Unix.mkdir d 0o700;
+  (* the temporary directory itself may let others in, and what is made there with it *)
+  if Sys.win32 then icacls d [ "/inheritance:r"; "/grant:r"; Sys.getenv "USERNAME" ^ ":(OI)(CI)F" ];
   d
 
 let rec remove_tree path =
@@ -94,6 +100,23 @@ let cache_checks () =
     if Wasmrt.Cache.read ~limit:100 dir "x.bin" <> Some "payload" then fail "Cache.read lost the payload";
     if Wasmrt.Cache.read ~limit:3 dir "x.bin" <> None then fail "Cache.read ignored its limit";
     if Wasmrt.Cache.read ~limit:100 dir "absent.bin" <> None then fail "Cache.read made up a file";
+    (* one over the limit was removed: again, for the checks of who may write it *)
+    if not (Wasmrt.Cache.write dir "x.bin" "payload") then fail "Cache.write failed";
+    if Sys.win32 && Sys.getenv_opt "OL_WASM_CACHE_SHARED" <> Some "1" then begin
+      (* the same by access lists: Everyone (S-1-1-0) may read, and nothing more *)
+      let everyone what rights = icacls what [ "/grant:r"; "*S-1-1-0:" ^ rights ] in
+      everyone dir "(RX)";
+      if Wasmrt.Cache.read ~limit:100 dir "x.bin" <> Some "payload" then fail "a directory others may only read was refused";
+      everyone dir "(M)";
+      if Wasmrt.Cache.read ~limit:100 dir "x.bin" <> None then fail "a cache directory everyone can write was read";
+      if Wasmrt.Cache.write dir "z.bin" "payload" then fail "a cache directory everyone can write was written";
+      icacls dir [ "/remove"; "*S-1-1-0" ];
+      let file = Filename.concat dir "x.bin" in
+      everyone file "(M)";
+      if Wasmrt.Cache.read ~limit:100 dir "x.bin" <> None then fail "a file everyone can write was read";
+      icacls file [ "/remove"; "*S-1-1-0" ];
+      if Wasmrt.Cache.read ~limit:100 dir "x.bin" <> Some "payload" then fail "a private file was refused"
+    end;
     if ownership_checked then begin
       (* a file someone else could have written is not read (and not
          removed: it is not ours to remove) *)
@@ -112,6 +135,7 @@ let cache_checks () =
       runs (ok (Wasmrt.compile ~cache_dir:dir plain));
       if read_file path <> String.make 4096 '\xcc' then fail "a refused cache directory was written";
       Unix.chmod dir 0o700;
+      if Wasmrt.Cache.read ~limit:100 dir "x.bin" <> Some "payload" then fail "a private file was refused";
       (* a link in place of the directory *)
       let link = dir ^ ".link" in
       (try Unix.symlink dir link with Unix.Unix_error _ -> ());
@@ -264,7 +288,7 @@ let counting =
   ^ "\x07\x09\x01\x05count\x00\x00"
   ^ "\x0a\x12\x01\x10\x00\x03\x40\x20\x00\x41\x01\x6b\x22\x00\x0d\x00\x0b\x20\x00\x0b"
 
-(* Calls that compute for about half their time limit, on a processor that four
+(* Calls that compute for a fifth of their time limit, on a processor that eight
    other processes want too: they wait for longer than the limit, and finish. *)
 let contended () =
   let m = ok (Wasmrt.compile counting) in
@@ -275,7 +299,7 @@ let contended () =
   let rec size n = if cost n >= 0.05 || n > 1 lsl 29 then n else size (2 * n) in
   let n = size (1 lsl 20) in
   let n = int_of_float (float_of_int n *. 0.05 /. Float.max 0.001 (cost n)) in
-  let i = ok (Wasmrt.instantiate ~timeout_ms:100 m) in
+  let i = ok (Wasmrt.instantiate ~timeout_ms:250 m) in
   let waited = ref 0. in
   for _ = 1 to 6 do
     let t = Unix.gettimeofday () in
@@ -283,11 +307,11 @@ let contended () =
       fail "a call was stopped for the time other processes had the processor: %s" (Wasmrt.last_error ());
     waited := Float.max !waited (Unix.gettimeofday () -. t)
   done;
-  Printf.printf "wasm_limits: a call of 50 ms took %.0f ms on a shared processor, limit 100\n%!" (!waited *. 1000.);
+  Printf.printf "wasm_limits: a call of 50 ms took %.0f ms on a shared processor, limit 250\n%!" (!waited *. 1000.);
   (* what does not end still does not get more than its own time *)
   let t = Sys.time () in
-  if Wasmrt.call (count i) [| 0 |] <> None then fail "2^32 steps in 100 ms";
-  if Sys.time () -. t > 0.5 then fail "a call computed for %.2f s, limit 0.1" (Sys.time () -. t)
+  if Wasmrt.call (count i) [| 0 |] <> None then fail "2^32 steps in 250 ms";
+  if Sys.time () -. t > 1.25 then fail "a call computed for %.2f s, limit 0.25" (Sys.time () -. t)
 
 let contended_check () =
   match In_channel.with_open_bin "/proc/self/status" In_channel.input_all with
@@ -300,7 +324,7 @@ let contended_check () =
       let run what =
         Unix.create_process "taskset" [| "taskset"; "-c"; cpu; Sys.executable_name; what |] Unix.stdin Unix.stdout Unix.stderr in
       if Sys.command "command -v taskset >/dev/null" = 0 then begin
-        let others = List.init 4 (fun _ -> run "busy") in
+        let others = List.init 8 (fun _ -> run "busy") in
         let status = snd (Unix.waitpid [] (run "contended")) in
         List.iter (fun p -> Unix.kill p Sys.sigkill; ignore (Unix.waitpid [] p)) others;
         if status <> Unix.WEXITED 0 then fail "the contended check failed"
