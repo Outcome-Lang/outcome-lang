@@ -79,7 +79,15 @@ static lib_handle open_lib(const char *path)
   if (strchr(path, '\\') != NULL || strchr(path, '/') != NULL) {
     return LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
   }
-  return LoadLibraryA(path);
+  /* A bare name: beside ol.exe, in System32, or on the PATH. LoadLibrary
+     would look in the current directory too, before the PATH, and ol may be
+     run in a directory whose files are someone else's. */
+  HMODULE h = LoadLibraryExA(path, NULL, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (h) return h;
+  const char *dirs = getenv("PATH");
+  char full[MAX_PATH];
+  DWORD n = dirs ? SearchPathA(dirs, path, NULL, sizeof(full), full, NULL) : 0;
+  return n > 0 && n < sizeof(full) ? LoadLibraryExA(full, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) : NULL;
 #else
   return dlopen(path, RTLD_LAZY | RTLD_LOCAL);
 #endif
@@ -115,14 +123,12 @@ static int ensure_openssl(void)
     "libssl-3-x64.dll",
     "libssl-3.dll",
     "C:\\Program Files\\Git\\mingw64\\bin\\libssl-3-x64.dll",
-    "C:\\msys64\\mingw64\\bin\\libssl-3-x64.dll",
     NULL
   };
   const char *crypto_candidates[] = {
     "libcrypto-3-x64.dll",
     "libcrypto-3.dll",
     "C:\\Program Files\\Git\\mingw64\\bin\\libcrypto-3-x64.dll",
-    "C:\\msys64\\mingw64\\bin\\libcrypto-3-x64.dll",
     NULL
   };
 #elif defined(__APPLE__)

@@ -3341,9 +3341,15 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
         let art = client_artifact c in
         let olc = Olart.encode art in
         [ asset ?gz "/ol.js" "text/javascript; charset=utf-8" (read js);
-          asset "/client.olc" "text/plain; charset=utf-8" olc;
-          (* the plans ol.js would build from it, built here once (Olart.plan_blob) *)
-          asset "/client.plan" "text/plain; charset=utf-8" (Olart.plan_blob olc art) ]
+          asset "/client.olc" "text/plain; charset=utf-8" olc ]
+        (* the plans ol.js would build from it, built here once (Olart.plan_blob).
+           Their format has no integer beyond 32 bits: a program with one (a
+           time in milliseconds) is served without, and ol.js builds them *)
+        @ (match Olart.plan_blob olc art with
+           | blob -> [ asset "/client.plan" "text/plain; charset=utf-8" blob ]
+           | exception Failure why ->
+               Printf.printf "client.plan is not served (%s): browsers build the plans themselves\n%!" why;
+               [])
         (* in a sandbox, it is told so: its URLs may then only lead back here *)
         @ (match dom with
            | Some dom_path ->

@@ -60,7 +60,7 @@ Compile, verify, and serve an OL program over HTTP/1.1 and WebSockets.
 | `--workers N` | Parallel tick worker count (default `min(8, cores)`; `1` for serial execution). |
 | `--remote-workers H:P,...` | Offload batch ticks to remote `ol worker` processes (requires `--worker-key`). |
 | `--worker-key FILE` | Shared secret file authenticating remote worker connections. |
-| `--record LOG` | Append every tick event to a replay log file. |
+| `--record LOG` | Write the state and every tick event to a new replay log file (it has users' form fields and cookies; a file it creates is readable by you only). |
 | `--metrics` | Expose Prometheus metrics at `GET /_ol/metrics` (loopback clients only). |
 | `--secret NAME=HOST` | Grant host environment secret `NAME` exclusively to outbound `to net` host `HOST` (or `HOST:PORT`; repeatable). A contract that sends it elsewhere is refused, with `--sandbox` or without; with `--sandbox`, so is one that uses a secret not granted. |
 | `--allow-cross-origin-post` | Accept form posts and other state-changing requests that pages of other sites send (as `OL_ALLOW_CROSS_ORIGIN_POST=1`). |

@@ -812,8 +812,144 @@ def damage():
     a.stop()
 
 
+def files():
+    """a recording is its user's, and a client whose plans cannot be shipped is still served"""
+    log = os.path.join(TMP, "events.log")
+    s = Server("kv.ol", "--record", log)
+    check(add(s)[0] == 200, "a note while recording")
+    s.stop()
+    if os.name != "nt":
+        check(os.stat(log).st_mode & 0o077 == 0, "the mode of a recording", oct(os.stat(log).st_mode))
+
+    # a client program with an integer the plans' format has no room for
+    d = os.path.join(TMP, "app")
+    os.makedirs(os.path.join(d, "web"))
+    for name, text in (("web/olweb.bc.js", "// ol.js"),
+                       ("page.ol", "input see(rid: int, n: int)\nto server hi(n: int).\nfrom server ok(n: int).\n"
+                                   "hi(rid, n) :- see(rid, n), n > %d.\n"),
+                       ("app.ol", "input request(rid: int, method: str, path: str)\n"
+                                  "output response(rid: int, status: int, ctype: str, body: str)\n"
+                                  "response(rid, 200, \"text/plain\", \"x\") :- request(rid, _, _).\n"
+                                  "from client hi(n: int).\nto client ok(n: int).\nok(rid, c, n) :- hi(rid, c, n).\n"
+                                  "serve client \"page.ol\".\n")):
+        with open(os.path.join(d, name), "w") as f:
+            f.write(text)
+    page = open(os.path.join(d, "page.ol")).read()
+    for n, plan in ((1000, 200), (1700000000000, 404)):
+        with open(os.path.join(d, "page.ol"), "w") as f:
+            f.write(page % n)
+        s = Server(os.path.join(d, "app.ol"), env={"OL_WEB_DIR": os.path.join(d, "web")})
+        got = s.req("GET", "/client.olc")[0]
+        check(got == 200, "the client with the integer %d" % n, got)
+        body = s.req("GET", "/client.plan")
+        check(body[0] == plan or (plan == 404 and b"OLP" not in body[2] and "client.plan is not served" in s.text()),
+              "its plans", body)
+        s.stop()
+
+
+def worker():
+    """a worker that has no descriptor for a connection goes on (Linux)"""
+    if not sys.platform.startswith("linux"):
+        return
+    import resource
+    key, port = os.path.join(TMP, "key"), free_port()
+    with open(key, "w") as f:
+        f.write("a shared secret of the guards' own")
+    os.chmod(key, 0o600)
+    log = open(os.path.join(TMP, "worker.log"), "w+")
+    w = subprocess.Popen([OL, "worker", os.path.join(HERE, "kv.ol"), "--worker-key", key, "--listen", "127.0.0.1:%d" % port],
+                         stdout=log, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(600):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        time.sleep(0.5)
+        limits = resource.prlimit(w.pid, resource.RLIMIT_NOFILE)
+        used = {int(n) for n in os.listdir("/proc/%d/fd" % w.pid)}
+        resource.prlimit(w.pid, resource.RLIMIT_NOFILE, (min(set(range(len(used) + 1)) - used), limits[1]))
+        # the accept that waits already has its descriptor: it is the next one that fails
+        socket.create_connection(("127.0.0.1", port), timeout=5).close()
+        time.sleep(1.5)
+        check(w.poll() is None, "a worker without a descriptor for a connection", open(log.name).read()[-300:])
+        if w.poll() is None:
+            resource.prlimit(w.pid, resource.RLIMIT_NOFILE, limits)
+            c = socket.create_connection(("127.0.0.1", port), timeout=5)
+            c.sendall(b"not a link\n" * 20)
+            c.settimeout(20)
+            try:
+                while c.recv(4096):
+                    pass
+                answered = True
+            except socket.timeout:
+                answered = False
+            except OSError:
+                answered = True
+            check(answered, "the worker takes a connection once it can")
+            c.close()
+    finally:
+        if w.poll() is None:
+            w.kill()
+        w.wait()
+        log.close()
+
+
+def libraries():
+    """a library in the directory ol runs in is not loaded (Windows)"""
+    openssl = shutil.which("openssl")
+    if os.name != "nt" or not openssl:
+        return
+    d = os.path.join(TMP, "cwd")
+    os.makedirs(d)
+    for name in ("libssl-3-x64.dll", "libcrypto-3-x64.dll", "libssl-3.dll", "libcrypto-3.dll"):
+        shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "version.dll"), os.path.join(d, name))
+    cert, key = os.path.join(TMP, "cert.pem"), os.path.join(TMP, "key.pem")
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1",
+                    "-subj", "/CN=localhost"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    s = Server("kv.ol", "--tls-cert", cert, "--tls-key", key, cwd=d)
+    import ssl
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    with ctx.wrap_socket(socket.create_connection(("127.0.0.1", s.port), timeout=10)) as c:
+        c.sendall(b"GET /_ol/healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        check(c.recv(100).startswith(b"HTTP/1.1 200"), "TLS with other libraries in the directory ol runs in")
+    s.stop()
+
+
+def numbers():
+    """a long number from one client does not hold up the others. This needs
+    digits read and written in less than quadratic time in the core: until
+    then it fails, and is not among the sections run by default."""
+    s = Server("num.ol")
+    n = "1" + "0" * 79999
+    more = n[:-1] + "1"
+    got = {}
+
+    def ws():
+        w = Ws(s)
+        w.send(("n " + n).encode())
+        got["a message"] = w.recv(120, until=b"1" + b"0" * 79998 + b"1")
+        w.s.close()
+
+    # a request's head has room for 64 KiB
+    for what, work in (("a path", lambda: got.update({"a path": s.req("GET", "/n/" + n[:60000], timeout=120)[::2]})),
+                       ("a form", lambda: got.update({"a form": s.req("POST", "/n", "id=" + n, timeout=120)[::2]})),
+                       ("a message", ws)):
+        worst, alone = slowest_other(s, work)
+        check(worst < alone + 1, "others wait for a long number in " + what, (worst, alone))
+    check(got["a path"] == (200, b"one more is " + n[:59999].encode() + b"1"), "a number of 60,000 digits in a path", got["a path"])
+    check(got["a form"] == (200, b"one more is " + more.encode()), "a number of 80,000 digits in a form", got["a form"])
+    check(more.encode() in got["a message"], "a number of 80,000 digits in a message", got["a message"][-60:])
+    s.stop()
+
+
 SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "sites", "connections", "log", "websockets", "ports", "netport",
-                                                      "sandbox_stop", "storage", "damage")}
+                                                      "sandbox_stop", "storage", "damage", "files",
+                                                      "worker", "libraries")}
+# runs only by its name
+LATER = {"numbers": numbers}
 
 
 def main():
@@ -822,7 +958,7 @@ def main():
         for name in names:
             before, t0 = len(failed), time.time()
             try:
-                SECTIONS[name]()
+                {**SECTIONS, **LATER}[name]()
             except Stop as e:
                 check(False, "%s stopped" % name, None)
                 print(e)

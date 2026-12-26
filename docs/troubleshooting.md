@@ -10,7 +10,7 @@
 `ol run --tls-cert ... --tls-key ...` dynamically loads OpenSSL 3 at runtime without requiring compile-time OpenSSL opam packages.
 - **Linux**: Install `libssl3` (`sudo apt-get install libssl3` / `dnf install openssl-libs`).
 - **macOS**: Install OpenSSL 3 (`brew install openssl@3`), or point `OL_LIBSSL=/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib`.
-- **Windows**: Install Git for Windows or OpenSSL 3 for Windows, or point `OL_LIBSSL=C:\path\to\libssl-3-x64.dll`.
+- **Windows**: Install Git for Windows or OpenSSL 3 for Windows, or point `OL_LIBSSL=C:\path\to\libssl-3-x64.dll`. `ol.exe` looks beside itself, in System32, on the `PATH` and in Git's `mingw64\bin`, and not in the directory it runs in.
 
 ### Windows: missing `libsqlite3-0.dll`, `libgmp-10.dll`, or `wasmtime.dll`
 - Prebuilt Windows release archives include all required DLLs next to `ol.exe` — keep them in the same folder as `ol.exe`.
