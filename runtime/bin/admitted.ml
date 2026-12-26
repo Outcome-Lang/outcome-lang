@@ -225,4 +225,6 @@ let load dir file =
   Printf.printf "admitted artifact loaded: admission proofs reused from operator build\n%!";
   if m.m_memory < 65536 || m.m_memory > Girwasm.sandbox_memory_cap then
     failwith "invalid admitted memory budget";
+  Result.iter_error (fun why -> failwith ("invalid admitted artifact: " ^ why))
+    (Olart.Sandbox_budget.sound_bound m.m_bounds.Server.sd_w);
   program, client, Server.restore_sandbox program m.m_bounds, m.m_memory

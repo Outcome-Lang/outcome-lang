@@ -57,6 +57,10 @@ out(r,n-1) :- num(r,n), instruction(r,i), i == "-".
     done in
   damaged Olart.decode (Olart.encode art);
   damaged Olart.decode_server (Olart.encode_server server);
+  (* a negative cost bound is under every limit: never one to admit by *)
+  let bound n = Olart.Sandbox_budget.sound_bound (Big_int_Z.big_int_of_int n) in
+  assert (Result.is_error (bound (-1)) && Result.is_error (bound min_int));
+  assert (Result.is_ok (bound 0) && Result.is_ok (bound max_int));
   List.iter (fun (n, op, expected) ->
     let facts = [("num", [z 1; z n]); ("instruction", [z 1; VStr op])] in
     assert (Olart.input_error p.Elab.input_contracts p.Elab.input_keys facts = None);

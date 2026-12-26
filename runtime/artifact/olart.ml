@@ -783,6 +783,11 @@ module Sandbox_budget = struct
                (guards pr.pbody))
          props)
 
+  (* The bound that decides admission is a number of steps. The core computes it
+     with exact integers and checks what it reads as machine ones; were one ever
+     to wrap, a negative bound would be under every limit. *)
+  let sound_bound w = if Big_int_Z.sign_big_int w < 0 then Error "the sandbox cost bound came out negative" else Ok w
+
   (* [state_keys]: keys of state relations that hold of every stored state
      (proved by induction, or checked by the host on each commit). *)
   let prepare ?(intern = Fun.id) ?(mark = fun (_ : string) -> ()) ~(prog : prog) ~(props : props)
@@ -807,7 +812,7 @@ module Sandbox_budget = struct
           mark "tick bound";
           let w = sandbox_W cp keys lims sg in
           mark "complete";
-          Ok { cp; keys; lims; caps; sg; w; state_facts }
+          Result.map (fun w -> { cp; keys; lims; caps; sg; w; state_facts }) (sound_bound w)
         end
       end
     end
