@@ -90,7 +90,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // a task rather than a terminal's shell: the process gets its arguments as they are
       const name = `ol run ${path.basename(file)}`;
       const task = new vscode.Task(
-        { type: "process" }, vscode.TaskScope.Workspace, name, "outcome-lang",
+        { type: "process" }, vscode.workspace.workspaceFolders ? vscode.TaskScope.Workspace : vscode.TaskScope.Global, name, "outcome-lang",
         new vscode.ProcessExecution(plan.command, plan.args, { cwd: plan.cwd, env: plan.env }));
       task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated };
       await vscode.tasks.executeTask(task);
