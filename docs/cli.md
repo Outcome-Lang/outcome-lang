@@ -150,6 +150,9 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_WASM_SYMBOLS` | Enable symbol-column involution (`1`). |
 | `OL_WASM_RECLAIM` | Enable carried-memory reclamation (`1`). |
 | `OL_WASM_RECLAIM_MODE` | Reclaim strategy (`module` or `host`). |
+| `OL_WASM_SIMP` | Set to `1` to simplify the generated code before it is compiled to Wasm (`theories/GirSimp.v`). |
+| `OL_DEMAND` | Set to `1` to evaluate views only for the keys a tick asks about (`theories/Demand.v`). Not used in a sandbox, with `--cert` or with remote workers. |
+| `OL_REUSE` | Set to `1` to answer a repeated request from the outputs kept for it while the state is unchanged (`theories/Reuse.v`); `check` also runs the tick and stops the server if they differ. Not used in a sandbox, with `--cert` or in dev mode. |
 | `OL_DESKTOP` | Build-time flag (`1`) enabling `ol-desktop` compilation in Dune. |
 | `OL_PLAYGROUND` | Build-time flag (`1`) enabling `olplay` browser playground compilation in Dune. |
 | `WASMTIME_DIR` | Build-time path to pinned Wasmtime C API headers and library. |

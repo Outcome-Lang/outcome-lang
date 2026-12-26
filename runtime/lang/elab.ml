@@ -4738,8 +4738,10 @@ let agg_candidates () : C.props =
 
    The tuple is the value, then every variable of the body (a wildcard in a
    positive atom is a variable here too): two solutions differ in some
-   variable, so they are two elements. Without group columns, count and sum
-   are also 0 when nothing matches. *)
+   variable, so they are two elements. When the body reads more than state,
+   the group's own columns are left out: a group's solutions agree on them,
+   and a request's id then stays out of what a page shows (Page_reuse).
+   Without group columns, count and sum are also 0 when nothing matches. *)
 let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl list =
   let n = ref 0 in
   let added = ref [] in
@@ -4787,7 +4789,15 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
              let _, ta = elab c env a in
              if ta <> TyInt then error a.pos "%s(...) adds up or compares ints, but this is a %s" what (show_sty ta)
          | _ -> ());
-        let vars = List.sort_uniq compare (List.map fst env) in
+        (* a group's solutions agree on the variables that are its columns; an
+           aggregate over state alone keeps them, as the tables that are
+           maintained between ticks expect (GirDeltaAgg.store_ok) *)
+        let state r = match List.assoc_opt r c.rels with Some ri -> ri.role = RState | None -> true in
+        let of_state = List.for_all (function
+          | LExpr { e = ECall (r, _); _ } | LNot (r, _, _) -> state r
+          | _ -> true) lits in
+        let grouped x = not of_state && List.exists (fun (g : expr) -> g.e = EVar x) h.hargs in
+        let vars = List.filter (fun x -> not (grouped x)) (List.sort_uniq compare (List.map fst env)) in
         let tuple = { e = (match args @ List.map v vars with [] -> EUnit | [ a ] -> a.e | es -> ETuple es); pos = ap } in
         let _, tt = elab c env tuple in
         let aux = h.hname ^ "#agg" ^ string_of_int !n in

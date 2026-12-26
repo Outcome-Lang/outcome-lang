@@ -517,8 +517,14 @@ let exp_report (ds : C.ge list) : C.ge list =
        | _ -> prerr_endline "exp_report: definition 9 not the fused shape"; d)
     else d) ds
 
+(* OL_WASM_SIMP=1 (opt-in): tests a definition repeats are dropped and
+   branches that cannot be taken removed ([GirSimp.simp_prog], the same
+   results on every input: [simp_prog_eq]) *)
+let simp_on = Sys.getenv_opt "OL_WASM_SIMP" = Some "1"
+
 let fuse ?ni (p : C.gprog) : C.gprog =
   let p = fuse0 ?ni p in
+  let p = if simp_on then C.simp_prog p else p in
   (* Proven [GirRetain.retain_step_ok]: an unchanged replacement can keep
      the old row buffer. =0 is an A/B diagnostic, independent of fusion. *)
   (* Not under OL_WASM_LIB=proved unless asked for (OL_WASM_RETAIN=1): the
@@ -767,20 +773,32 @@ let () =
    top-level code split by what compiled it: prologue, each step
    definition, the main expression, the epilogue. Printed at exit, ranked:
    primitive instances (summed over their call sites by primitive and
-   argument types) and the step's constructs. *)
+   argument types) and the step's constructs.
+   With 'q' too (OL_WASM_VARIANT=pq): the string comparison's instructions
+   by the function or step slot that called it ("strcmp by"), and each step
+   slot's instructions with everything it calls ("inclusive"). *)
 let carried_prof : (Wasmrt.inst -> unit) ref = ref (fun _ -> ())
 
 let count_instrs (m : C.wmodule) (step_ix : int) (step_slots : (int * int) list) (nslots : int) : C.wmodule =
   let n = List.length m.C.wm_funcs in
-  let m, g0 = add_counters m (n + nslots) "prof_counts" in
-  let inc slot c = count_add (g0 + slot) c in
+  let w = n + nslots in
+  let q = variant 'q' in
+  (* the own counts; with 'q' then the comparison's by caller, the inclusive
+     counts, and the running total they are differences of *)
+  let m, g0 = add_counters m (if q then 3 * w + 1 else w) "prof_counts" in
+  let total = g0 + 3 * w in
+  let inc slot c = count_add (g0 + slot) c @ (if q then count_add total c else []) in
+  let since at from sign = [ C.IGlobalGet at; C.IGlobalGet from; C.IBin (C.I64, sign); C.IGlobalSet at ] in
+  let around slot (i : C.instr) = match i with
+    | C.ICall 1 when q -> since (g0 + w + slot) (g0 + 1) C.BSub @ [ i ] @ since (g0 + w + slot) (g0 + 1) C.BAdd0
+    | i -> [ i ] in
   let rec nested slot (i : C.instr) : C.instr =
     match i with
     | C.IBlock (bt, b) -> C.IBlock (bt, seq slot b)
     | C.ILoop (bt, b) -> C.ILoop (bt, seq slot b)
     | C.IIf0 (bt, a, b) -> C.IIf0 (bt, seq slot a, seq slot b)
     | i -> i
-  and seq slot is = inc slot (List.length is) @ List.map (nested slot) is in
+  and seq slot is = inc slot (List.length is) @ List.concat_map (fun i -> around slot (nested slot i)) is in
   let fs = List.mapi (fun k (f : C.func) ->
     if k >= n then f (* [add_counters]' function *)
     else if k <> step_ix then { f with C.fn_body = seq k f.C.fn_body }
@@ -797,7 +815,10 @@ let count_instrs (m : C.wmodule) (step_ix : int) (step_slots : (int * int) list)
             | Some (sl', is) when sl' = sl -> runs acc (Some (sl, i :: is)) r
             | Some (sl', is) -> runs ((sl', List.rev is) :: acc) (Some (sl, [ i ])) r
             | None -> runs acc (Some (sl, [ i ])) r) in
-      let code = List.concat_map (fun (sl, is) -> inc sl (List.length is) @ List.map (nested sl) is) (runs [] None body) in
+      let code = List.concat_map (fun (sl, is) ->
+        let c = inc sl (List.length is) @ List.concat_map (fun i -> around sl (nested sl i)) is in
+        if q then since (g0 + 2 * w + sl) total C.BSub @ c @ since (g0 + 2 * w + sl) total C.BAdd0 else c)
+        (runs [] None body) in
       { f with C.fn_body = code }
     end) m.C.wm_funcs in
   { m with C.wm_funcs = fs }
@@ -805,7 +826,7 @@ let count_instrs (m : C.wmodule) (step_ix : int) (step_slots : (int * int) list)
 (* the step's top-level slot boundaries: (first instruction index, slot)
    with slot 0 the prologue, 1 + d definition d, 1 + nd the main, 2 + nd
    the epilogue; and the slot names *)
-let step_layout ?(lib = blib) (k : C.gcodec) ins sts : ((int * int) list * string array) option =
+let step_layout ?(lib = blib) ?body (k : C.gcodec) ins sts : ((int * int) list * string array) option =
   let db = C.heap_base (List.length sts) in
   let c00 = { C.c_locals = [ C.I32 ]; C.c_data = []; C.c_insts = [] } in
   let (gi, pro), c0 = C.in_globals 0 ins c00 in
@@ -817,11 +838,12 @@ let step_layout ?(lib = blib) (k : C.gcodec) ins sts : ((int * int) list * strin
   (* one definition at a time, threading the globals and the state, as
      cdefs does: la.(i) is the length of the first i definitions' code *)
   let la = Array.make (nd + 1) 0 in
+  let codes = Array.make nd [] in
   let rec go i gs c = function
     | [] -> Some (gs, c)
     | d :: r -> (
         match C.cdefs lib db gs [ d ] c with
-        | Some ((gs', code), c') -> la.(i + 1) <- la.(i) + List.length code; go (i + 1) gs' c' r
+        | Some ((gs', code), c') -> codes.(i) <- code; la.(i + 1) <- la.(i) + List.length code; go (i + 1) gs' c' r
         | None -> None) in
   match go 0 (gi @ gt) c0'' defs with
   | None -> None
@@ -831,6 +853,26 @@ let step_layout ?(lib = blib) (k : C.gcodec) ins sts : ((int * int) list * strin
         match C.cexp0 lib db gs [] k.C.gk_step.C.gp_main c1 with
         | Some ((_, cm), _) -> List.length cm
         | None -> 0 in
+      (* where the definitions' code really starts in the compiled step
+         [body] (the step's frame may add instructions of its own before it):
+         the first place the code of the first definitions is found *)
+      let pre = match body with
+        | None -> pre
+        | Some b ->
+            let b = Array.of_list b in
+            let want = Array.of_list (List.concat (Array.to_list (Array.sub codes 0 (min nd 12)))) in
+            let at o = o + Array.length want <= Array.length b
+                       && (let rec eq i = i >= Array.length want || (b.(o + i) = want.(i) && eq (i + 1)) in eq 0) in
+            let rec find o = if o > Array.length b then None else if at o then Some o else find (o + 1) in
+            (match find 0 with
+             | Some o ->
+                 (* the same check on the last definition: its code where the layout puts it *)
+                 let ok = nd = 0 || (let c = Array.of_list codes.(nd - 1) in
+                   let o' = o + la.(nd - 1) in
+                   o' + Array.length c <= Array.length b
+                   && (let rec eq i = i >= Array.length c || (b.(o' + i) = c.(i) && eq (i + 1)) in eq 0)) in
+                 Printf.eprintf "wasm prof: definitions start at %d (assumed %d), the last one %s\n%!" o pre (if ok then "in place" else "MOVED: names are unreliable"); o
+             | None -> Printf.eprintf "wasm prof: definitions not found in the step: names are unreliable\n%!"; pre) in
       let slots = (0, 0) :: List.init nd (fun d -> (pre + la.(d), 1 + d))
                   @ [ (pre + all_defs, 1 + nd); (pre + all_defs + main_len, 2 + nd) ] in
       let names = Array.init (nd + 3) (fun s ->
@@ -844,37 +886,53 @@ let step_layout ?(lib = blib) (k : C.gcodec) ins sts : ((int * int) list * strin
    primitive instances named from [logged] (those asked of [lib]) *)
 let prof_instrument ?(lib = blib) (logged : (C.prim * C.gty list) list) (m : C.wmodule) (m' : C.wmodule)
     (k : C.gcodec) ins sts : C.wmodule =
-  match step_layout ~lib k ins sts with
+  let body = (List.nth m.C.wm_funcs (List.length m.C.wm_funcs - 2)).C.fn_body in
+  match step_layout ~lib ~body k ins sts with
   | None -> prerr_endline "wasm prof: no step layout"; m'
   | Some (slots, names) ->
+      (* OL_WASM_PROF_DEFS=i,j,..: these definitions in full *)
+      Option.iter (fun l -> List.iter (fun d -> match int_of_string_opt d with
+        | Some d when d < List.length k.C.gk_step.C.gp_defs ->
+            Printf.eprintf "wasm def %d: %s\n%!" d (ge_str 60 (List.nth k.C.gk_step.C.gp_defs d))
+        | _ -> ()) (String.split_on_char ',' l)) (Sys.getenv_opt "OL_WASM_PROF_DEFS");
       let n = List.length m.C.wm_funcs in
       let step_ix = n - 2 in
       carried_prof := (fun i ->
         let nslots = n + Array.length names in
         (* the memory the run left (before the counters are read out past it) *)
         Printf.eprintf "wasm prof: the memory at exit: %d bytes\n" (Wasmrt.mem_size i);
-        match read_counters i "prof_counts" nslots with
+        let q = variant 'q' in
+        match read_counters i "prof_counts" (if q then 3 * nslots + 1 else nslots) with
         | None -> prerr_endline "wasm prof: no counters"
         | Some b ->
             let get s = Int64.to_int (String.get_int64_le b (8 * s)) in
             let total = ref 0 in
-            let rows = Hashtbl.create 64 in
-            let add name c = total := !total + c; Hashtbl.replace rows name (c + Option.value ~default:0 (Hashtbl.find_opt rows name)) in
+            let rows = Hashtbl.create 64 and by = Hashtbl.create 64 and incl = Hashtbl.create 64 in
+            let put h name c = Hashtbl.replace h name (c + Option.value ~default:0 (Hashtbl.find_opt h name)) in
+            let add name c = total := !total + c; put rows name c in
             List.iteri (fun fk (f : C.func) ->
               let c = get fk in
-              if c > 0 then
+              let cs = if q then get (nslots + fk) else 0 in
+              if c > 0 || cs > 0 then
                 let name =
                   if fk = 0 then "alloc" else if fk = step_ix then "step (outside the slots)"
                   else if fk = n - 1 then "dump" else if fk = n - 3 then "load" else if fk = n - 4 then "clear" else if fk = n - 5 then "reset"
                   else match List.find_opt (fun (pr, ats) -> match lib.C.pl_inst pr ats with Some (_, g) -> g = f | None -> false) logged with
                     | Some (pr, ats) -> "prim " ^ prim_str pr ^ " [" ^ String.concat "; " (List.map gty_str ats) ^ "]"
                     | None -> Printf.sprintf "f%d ?" fk in
-                add name c) m.C.wm_funcs;
-            Array.iteri (fun s nm -> let c = get (n + s) in if c > 0 then add nm c) names;
+                add name c; if cs > 0 then put by name cs) m.C.wm_funcs;
+            Array.iteri (fun s nm -> let c = get (n + s) in if c > 0 then add nm c;
+              if q then begin
+                let cs = get (nslots + n + s) and ci = get (2 * nslots + n + s) in
+                if cs > 0 then put by nm cs; if ci > 0 then put incl nm ci end) names;
             let l = List.sort (fun (_, a) (_, b) -> compare b a) (Hashtbl.fold (fun k v a -> (k, v) :: a) rows []) in
             Printf.eprintf "wasm prof (instructions, estimated): %d in all\n" !total;
             List.iter (fun (nm, c) ->
-              Printf.eprintf "wasm prof: %6.2f%% %14d  %s\n" (100. *. float c /. float (max 1 !total)) c nm) l);
+              Printf.eprintf "wasm prof: %6.2f%% %14d  %s\n" (100. *. float c /. float (max 1 !total)) c nm) l;
+            List.iter (fun (what, h) ->
+              List.iter (fun (nm, c) -> Printf.eprintf "wasm %s: %6.2f%% %14d  %s\n" what (100. *. float c /. float (max 1 !total)) c nm)
+                (List.sort (fun (_, a) (_, b) -> compare b a) (Hashtbl.fold (fun k v a -> (k, v) :: a) h [])))
+              [ ("strcmp by", by); ("inclusive", incl) ]);
       count_instrs m' step_ix slots (Array.length names)
 
 (* ---- carried state (GirGen.genh): load, step, dump ---- *)
@@ -1327,7 +1385,7 @@ let compile_carried ?cache_dir ?theorem ?sts p k =
     | None -> generated ()
     | Some dir ->
         let options = List.map (fun n -> n, Sys.getenv_opt n)
-          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_DELTA"; "OL_WASM_RECLAIM_MODE"; "OL_WASM_OUTLINE"] in
+          ["OL_WASM_LIB"; "OL_WASM_VARIANT"; "OL_WASM_FUSE"; "OL_WASM_SIMP"; "OL_WASM_GROUP"; "OL_WASM_REACH_CACHE"; "OL_WASM_RETAIN"; "OL_WASM_CLOSURE"; "OL_WASM_APPEND"; "OL_WASM_TABFOLD"; "OL_WASM_GFOLD"; "OL_WASM_SKIP"; "OL_WASM_KEEPVIEW"; "OL_WASM_DELTA"; "OL_WASM_RECLAIM_MODE"; "OL_WASM_OUTLINE"] in
         let sha s = Digestif.SHA256.(to_hex (digest_string s)) in
         let key = sha (Marshal.to_string
           (Digest.file Sys.executable_name, Wasmrt.version, options, p, k, theorem <> None) []) in

@@ -523,7 +523,7 @@ Lemma keep_str_lv : forall o p d s k v zs zl zd zf,
 Proof.
   intros o p d s k v zs zl zd zf Ks Kl Kd Kf Hk Kv.
   cbn [In] in Hk. unfold keep_str_state.
-  destruct Hk as [<- | [<- | [<- | [<- | []]]]]; repeat destruct (Z.leb _ _); klvs.
+  Timeout 200 destruct Hk as [<- | [<- | [<- | [<- | []]]]]; repeat destruct (Z.leb _ _); klvs.
 Qed.
 
 Lemma keep_fields_lv : forall os p s k v zs zl zd zf,

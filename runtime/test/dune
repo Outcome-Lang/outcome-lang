@@ -9,6 +9,13 @@
  (modules examples_checks)
  (libraries oc_core ollang olc zarith unix))
 
+; requests answered from kept outputs (OL_REUSE) and views on demand
+; (OL_DEMAND) against the plain server, on the examples
+(test
+ (name reuse_checks)
+ (modules reuse_checks)
+ (libraries oc_core ollang olc zarith unix))
+
 (test
  (name codestyles_checks)
  (modules codestyles_checks)

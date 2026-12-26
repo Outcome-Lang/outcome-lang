@@ -11951,6 +11951,10 @@ val strcmp_loop : instr list
 
 val word_loop : instr list
 
+val four_step : instr list
+
+val same_start : instr list
+
 val f_strcmp : func
 
 val concat_pre : instr list
@@ -12600,6 +12604,20 @@ val ins_choose : Big_int_Z.big_int -> instr list
 
 val ins_merge : gty list -> instr list
 
+val ins_find_loop : Big_int_Z.big_int -> gty list -> instr list
+
+val ins_find_pre : instr list
+
+val ins_find_post : Big_int_Z.big_int -> instr list
+
+val ins_find : Big_int_Z.big_int -> gty list -> instr list
+
+val ins_tail_copy : Big_int_Z.big_int -> instr list
+
+val ins_tail : gty list -> instr list
+
+val ins_body : gty list -> instr list
+
 val ins_types : vt list
 
 val f_insrows : gty -> gty list -> func
@@ -12631,6 +12649,12 @@ val f_rowcmp_g : gty list -> func
 val f_roweq_g : gty list -> func
 
 val streq_pre : instr list
+
+val streq_ends : instr list
+
+val streq_first : instr list
+
+val streq_short : instr list
 
 val f_streq : func
 
@@ -13622,3 +13646,181 @@ val gen_extreme : bool -> int -> prog -> gcodec option
 val extreme_prog : prog -> prog
 
 val extreme_sts : bool -> int -> prog -> ty list list option
+
+val dmname : rel -> bool
+
+type dgrp = { dg_m : rel; dg_ty : ty; dg_asks : rule list;
+              dg_views : (rel * rel) list }
+
+val dg_names : dgrp -> rel list
+
+val latom : literal -> (rel * pat list) option
+
+val adom : (rel * rel) list -> rel -> bool
+
+val sub_rel : (rel * rel) list -> rel -> rel
+
+val sub_lit : (rel * rel) list -> literal -> literal
+
+val vkey : rule -> pat
+
+val vrule : rel -> rel -> (rel * rel) list -> rule -> rule
+
+val vrules : rule list list -> rel -> rule list
+
+val vblock :
+  rule list list -> rel -> (rel * rel) list -> (rel * rel) list -> rule list
+  list
+
+val block : rule list list -> dgrp -> rule list list
+
+val rd_ok : rel list -> rel -> bool
+
+val cov_pats : (string -> string) -> pat list -> pat list -> bool
+
+val lit_cov :
+  (rel * rel) list -> literal list -> (string -> string) -> literal -> bool
+
+val covers0 : (rel * rel) list -> rule -> literal list -> pat -> bool
+
+val asked : dgrp -> literal list -> pat list -> bool
+
+val usable : rel list -> rule -> dgrp -> bool
+
+val osub : dgrp -> rule -> rule
+
+val drw : rel list -> dgrp list -> rule -> rule
+
+val dropped : rel list -> rule list -> bool
+
+val pushg : dgrp list -> dgrp list -> dgrp list
+
+val dm_strata :
+  rule list list -> rel list -> dgrp list -> dgrp list list -> rule list list
+  -> rule list list
+
+val dm_pl : dgrp list -> dgrp list list -> rule list list -> dgrp list
+
+val dg_decls : reldecl list -> dgrp -> reldecl list
+
+val dm_prog : prog -> rel list -> dgrp list list -> prog
+
+val nodupb0 : rel list -> bool
+
+val ask_ok : rel list -> rel list -> rel -> rule -> bool
+
+val vrule_ok : rel list -> (rel * rel) list -> rule -> bool
+
+val views_ok :
+  rule list list -> rel list -> rel list -> rel list -> (rel * rel) list ->
+  (rel * rel) list -> bool
+
+val grp_ok :
+  rule list list -> rel list -> rel list -> rel list -> dgrp list -> dgrp ->
+  bool
+
+val grps_ok :
+  rule list list -> rel list -> rel list -> rel list -> dgrp list -> dgrp
+  list -> bool
+
+val orule_ok : rel list -> dgrp list -> rule -> bool
+
+val stratum_ok : rel list -> dgrp list -> rule list -> bool
+
+val dm_ss_ok :
+  rule list list -> rel list -> dgrp list -> dgrp list list -> rel list ->
+  rule list list -> bool
+
+val dm_ok : prog -> rel list -> dgrp list list -> bool
+
+val dm_facts_ok : prog -> db -> bool
+
+type av =
+| AU
+| AV0 of int
+| AC of gv
+| AG of int
+| AP of int * int * av
+
+val known : av -> bool
+
+val gc_eqb : gv -> gv -> bool
+
+val av_eqb : av -> av -> bool
+
+val absx : av list -> ge -> av
+
+type fact0 = (av * av) * bool
+
+val fact_is : av -> av -> fact0 -> bool
+
+val outcome_of : fact0 list -> av -> av -> bool option
+
+val test_of : av list -> ge -> (av * av) option
+
+val bind : int -> av -> av * int
+
+val binds0 : int -> av list -> av list * int
+
+val simp : int -> av list -> fact0 list -> ge -> ge
+
+val simp0 : ge -> ge
+
+val simp_prog : gprog -> gprog
+
+val sw : Big_int_Z.big_int -> Big_int_Z.big_int -> value -> value
+
+val rc : (rel * int) list -> rel -> int -> bool
+
+val ren_vs :
+  (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int -> rel -> int ->
+  value list -> value list
+
+val reuse_ren :
+  (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int -> fact -> fact
+
+val pat_ids : (rel * int) list -> rel -> int -> pat list -> string list
+
+val rule_ids : (rel * int) list -> rule -> string list
+
+val pats_ok1 :
+  (rel * int) list -> string list -> rel -> int -> pat list -> bool
+
+val plain : string list -> string -> bool
+
+val lit_idok : (rel * int) list -> rel list -> string list -> literal -> bool
+
+val head_idok :
+  (rel * int) list -> string list -> rel -> int -> expr list -> bool
+
+val idok : (rel * int) list -> rel list -> rule -> bool
+
+val cmatch : pat list -> value list -> bool
+
+val noconst : (rel * int) list -> rel -> int -> pat list -> bool
+
+val dead_lit :
+  reldecl list -> (rel * int) list -> rel list -> rel list -> db -> literal
+  -> bool
+
+val reuse_dead :
+  reldecl list -> (rel * int) list -> rel list -> rel list -> db -> rule ->
+  bool
+
+val vac : rel list -> literal -> bool
+
+val thin : rel list -> rule -> rule
+
+val reuse_prog_ok : prog -> (rel * int) list -> bool
+
+val rule_reuse :
+  reldecl list -> (rel * int) list -> rel list -> rel list -> db -> rule ->
+  bool
+
+val reuse_req_ok :
+  prog -> (rel * int) list -> rel list -> rel list -> db -> bool
+
+val reuse_outside : rel list -> db -> db
+
+val reuse_outs :
+  (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int -> db -> db

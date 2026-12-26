@@ -521,9 +521,9 @@ let engine backend p initial f =
 let measure ticks cycle =
   let reps = ref 1 in
   let sample count =
-    let start = Unix.gettimeofday () in
+    let start = Bench_clock.now () in
     for _ = 1 to count do cycle () done;
-    Unix.gettimeofday () -. start in
+    Bench_clock.now () -. start in
   let rec calibrate () =
     let elapsed = sample !reps in
     if elapsed < 0.02 && !reps < 1 lsl 20 then (reps := !reps * 2; calibrate ())
@@ -559,9 +559,9 @@ let run backend name n check_only =
   let step rid a ins =
     if diagnostics && !cold_count < 32 then begin
       incr cold_count;
-      let before = Unix.gettimeofday () in
+      let before = Bench_clock.now () in
       let out = b.step rid a ins in
-      let us = (Unix.gettimeofday () -. before) *. 1e6 in
+      let us = (Bench_clock.now () -. before) *. 1e6 in
       let entries,indexes,indexed_rows = b.cache_stats () in
       let parts,part_rows = b.rec_stats () in
       Printf.printf "APPBENCH_COLD tick=%d us=%.3f entries=%d indexes=%d indexed_rows=%d recursive_parts=%d recursive_rows=%d\n%!"
@@ -605,8 +605,8 @@ let run backend name n check_only =
   Appincrprof.reset ();
   (match Sys.getenv_opt "APPBENCH_LOOP_SECONDS" with
    | Some seconds when not check_only ->
-       let deadline = Unix.gettimeofday () +. float_of_string seconds in
-       while Unix.gettimeofday () < deadline do cycle () done
+       let deadline = Bench_clock.now () +. float_of_string seconds in
+       while Bench_clock.now () < deadline do cycle () done
    | _ -> ());
   let median,minimum,reps,samples = if check_only then (0.,0.,0,0)
     else measure (Array.length f.trace) cycle in
@@ -621,9 +621,9 @@ let run backend name n check_only =
       Array.iteri (fun i a ->
         let rid = next_id () in
         let ins = input rid a in
-        let start = Unix.gettimeofday () in
+        let start = Bench_clock.now () in
         let got = step rid a ins in
-        times.(i).(c) <- (Unix.gettimeofday () -. start) *. 1e6;
+        times.(i).(c) <- (Bench_clock.now () -. start) *. 1e6;
         same (name ^ ": per-tick output") got (with_rid rid expected.(i))) f.trace
     done;
     let middle a = let a = Array.copy a in Array.sort compare a; a.(Array.length a / 2) in
