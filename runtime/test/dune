@@ -421,3 +421,9 @@
  (alias runtest)
  (deps sandbox_ints.py ../bin/ol.exe)
  (action (run python3 %{dep:sandbox_ints.py} %{dep:../bin/ol.exe})))
+
+; Programs whose types, fns, lets, nots or page parts stand for more code than fits.
+(test
+ (name expansion_checks)
+ (modules expansion_checks)
+ (libraries oc_core ollang zarith unix))

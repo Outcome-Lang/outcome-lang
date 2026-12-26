@@ -701,6 +701,18 @@ let rec parse_decl s =
       let t = parse_type s in
       expect_sym s ".";
       if Hashtbl.mem aliases name then error p "the type %s is named twice" name;
+      (* the types it names are written out in it: not without end *)
+      let parts = ref 0 in
+      let rec count t =
+        incr parts;
+        if !parts > 10_000 then error p "the type %s has more than 10000 parts with the types it names written out" name;
+        match t with
+        | TyList t | TyOpt t -> count t
+        | TyPair (a, b) | TyResult (a, b) -> count a; count b
+        | TyRec fs -> List.iter (fun (_, t) -> count t) fs
+        | _ -> ()
+      in
+      count t;
       Hashtbl.replace aliases name t;
       DType (name, t, p)
   | KW "enum" ->
@@ -1920,6 +1932,8 @@ let template_rules ?(parts = []) ?(widgets = false) ?(is_var = fun (_ : string) 
                       error p "the part <%s> has no parameter %s (its parameters: %s)" name a (String.concat ", " params))
                   el.tattrs;
                 incr uses;
+                if !uses > 20_000 then
+                  error p "the page uses its parts more than 20000 times (a part that uses another twice doubles it at each level): repeat with {for} instead";
                 let u = !uses in
                 let rn x = if is_var x then x ^ "'" ^ string_of_int u else x in
                 let binds =

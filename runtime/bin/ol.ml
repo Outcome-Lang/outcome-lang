@@ -315,6 +315,9 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
       (fun ((r : Oc_core.rule), (pos : Ast.pos)) ->
         match Elab.with_mem_limit (fun () -> Bounds.rule r) with
         | b -> Some (r, pos, b)
+        | exception Bounds.Too_long ->
+            pr "warning: line %d: this rule's cost has a bound, too long to write out; it is left out\n" pos.line;
+            None
         | exception (Elab.Out_of_memory_limit | Out_of_memory) ->
             pr "warning: line %d: working out this rule's cost bound needed more than %d MB; it is left out
 " pos.line

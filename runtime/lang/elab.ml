@@ -125,6 +125,19 @@ type program = {
 let nominals : (string * (sty * expr option)) list ref = ref []
 let unions : (string * (string * (string * sty) list) list) list ref = ref []
 
+(* A type, a fn, an = name, a view or a page's part is written out where it is
+   used, so a few dozen lines that each use the one before twice stand for more
+   code than a machine holds. Each has a limit, ten times or more what the largest
+   programs we have come to (a rule of 1e5 nodes, a program of 2.4e6). *)
+let max_type_parts = 10_000
+let max_rule_nodes = 1_000_000
+let max_program_nodes = 25_000_000
+let max_property_nodes = 20_000 (* the largest seen has 66 *)
+let max_later_steps = 200_000_000 (* elaborating again, for properties and messages *)
+let max_inlined_nodes = 20_000 (* inline_binds leaves a name that would make more *)
+let max_unfolded_lits = 500 (* unfold_views leaves a body that would get longer *)
+let max_not_views = 1_000
+
 let nominal_of n = List.assoc_opt n !nominals
 let union_of n = List.assoc_opt n !unions
 
@@ -305,14 +318,44 @@ let not_a_case c p x =
        | Some (n, cs) -> Printf.sprintf "; %s has %s" n (String.concat ", " cs)
        | None -> "")
 
+(* The parts of a type with its newtypes and enums written out, as the core has it
+   ([core_ty]); one that contains itself would have no end. *)
+let type_sizes : (string, int) Hashtbl.t = Hashtbl.create 16
+
+let type_size p t =
+  let rec go inside t =
+    let sum ts = List.fold_left (fun n t -> let n = n + go inside t in if n > max_type_parts then too_big () else n) 1 ts in
+    match t with
+    | TyEnum n -> (
+        match Hashtbl.find_opt type_sizes n with
+        | Some k -> k
+        | None ->
+            if List.mem n inside then
+              error p "the type %s contains itself (%s): a value has a fixed size here; keep its parts as facts, each with the id of what it is part of" n
+                (String.concat " -> " (List.rev (n :: inside)));
+            let k = go (n :: inside) (match (nominal_of n, union_of n) with
+              | Some (b, _), _ -> b
+              | None, Some cs -> TyRec (List.concat_map (fun (_, fs) -> ("", TyUnit) :: fs) cs)
+              | None, None -> TyStr) in
+            Hashtbl.replace type_sizes n k;
+            k)
+    | TyList t | TyOpt t -> sum [ t ]
+    | TyPair (a, b) | TyResult (a, b) -> sum [ a; b ]
+    | TyRec fs -> sum (List.map snd fs)
+    | _ -> 1
+  and too_big () = error p "this type has more than %d parts with the types it names written out" max_type_parts in
+  go [] t
+
 (* A type a program writes: its enums must be declared. *)
-let rec check_sty c p = function
+let rec check_sty c p t = ignore (type_size p t); check_sty_names c p t
+
+and check_sty_names c p = function
   | TyEnum n when not (List.mem_assoc n c.enums) && nominal_of n = None && union_of n = None ->
       error p "unknown type %s (declare it: enum %s = A | B., or newtype %s = int.)" n n n
-  | TyList t | TyOpt t -> check_sty c p t
-  | TyResult (a, b) -> check_sty c p a; check_sty c p b
-  | TyPair (a, b) -> check_sty c p a; check_sty c p b
-  | TyRec fs -> List.iter (fun (_, t) -> check_sty c p t) fs
+  | TyList t | TyOpt t -> check_sty_names c p t
+  | TyResult (a, b) -> check_sty_names c p a; check_sty_names c p b
+  | TyPair (a, b) -> check_sty_names c p a; check_sty_names c p b
+  | TyRec fs -> List.iter (fun (_, t) -> check_sty_names c p t) fs
   | _ -> ()
 
 (* [.f] of a record, as the projections of its nest of pairs *)
@@ -501,8 +544,50 @@ let with_record p (t : sty) (a : expr) (ups : (string * expr) list) : expr =
       { e = ELet ("%with", a, { e = ERecord (List.map field fs); pos = p }); pos = p }
   | _ -> error p "only a record can be changed with `with`, but this is a %s" (show_sty t)
 
+(* the steps [elab] has taken since [start_steps], and may take *)
+let steps = ref 0
+let steps_limit = ref max_later_steps
+let start_steps limit = steps := 0; steps_limit := limit
+
+let too_much p =
+  error p "with every fn call written out, this comes to more than %d expression nodes (a fn that calls another twice \
+           doubles it at each level): keep the results of parts of it in views" max_rule_nodes
+
+(* The nodes of an expression, as a tree; past [limit] it only says so. *)
+let nodes_within limit (e : C.expr) =
+  let n = ref 0 in
+  let exception Over in
+  let rec go e =
+    incr n;
+    if !n > limit then raise Over;
+    match e with
+    | C.EVar _ | C.EConst _ | C.ENil _ -> ()
+    | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> go a
+    | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) | C.ELet (_, a, b) -> go a; go b
+    | C.EIf (a, b, c) | C.ECase (a, _, b, _, c) | C.EFold (a, b, _, _, c) -> go a; go b; go c
+  in
+  try go e; Some !n with Over -> None
+
+(* The nodes with each let's value (so each fn's argument) written where it is
+   named, as the checkers read a property; [limit] + 1 for any number past it. *)
+let nodes_written_out limit (e : C.expr) =
+  let sum = List.fold_left (fun n k -> min (limit + 1) (n + k)) 1 in
+  let rec go env = function
+    | C.EVar x -> Option.value ~default:1 (List.assoc_opt x env)
+    | C.EConst _ | C.ENil _ -> 1
+    | C.EUn (_, a) | C.EFst a | C.ESnd a | C.EInl (_, a) | C.EInr (_, a) -> sum [ go env a ]
+    | C.EBin (_, a, b) | C.EPair (a, b) | C.ECons (a, b) -> sum [ go env a; go env b ]
+    | C.EIf (a, b, c) -> sum [ go env a; go env b; go env c ]
+    | C.ELet (x, a, b) -> let n = go env a in go ((x, n) :: env) b
+    | C.ECase (a, x, b, y, c) -> let n = go env a in sum [ n; go ((x, n) :: env) b; go ((y, n) :: env) c ]
+    | C.EFold (l, i, x, acc, b) -> sum [ go env l; go env i; go ((x, 1) :: (acc, 1) :: env) b ]
+  in
+  go [] e
+
 let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
   let p = e.pos in
+  incr steps;
+  if !steps > !steps_limit then too_much p;
   let want t (ce, t') (what : expr) =
     if not (fits what t' t) then
       error what.pos "expected %s here but this has type %s%s" (show_sty t) (show_sty t') (html_hint t t');
@@ -665,7 +750,7 @@ let rec elab (c : ctx) (env : (string * sty) list) (e : expr) : C.expr * sty =
         ces es;
       ( List.fold_right (fun (ce, _) acc -> C.ECons (ce, acc)) ces (C.ENil (core_ty t)),
         TyList t )
-  | ENil t -> (C.ENil (core_ty t), TyList t)
+  | ENil t -> ignore (type_size p t); (C.ENil (core_ty t), TyList t)
   | EIf (cnd, a, b) ->
       let cc = want TyBool (elab c env cnd) cnd in
       let ca, ta = elab c env a in
@@ -875,10 +960,16 @@ and elab_call c env p f args =
 
 
 
+(* A value worked out by the compiler: a few lines can ask for more text than a machine holds. *)
+let max_constant_steps = 100_000_000
+let eval_constant ce = match C.eval_b [] ce max_constant_steps with C.ROk (v, _) -> Some v | _ -> None
+
 let constant_value c (e : expr) (t : sty) : C.value =
   let ce, t' = elab c [] e in
   if not (fits e t' t) then error e.pos "expected %s here but this has type %s" (show_sty t) (show_sty t');
-  match C.eval [] ce with Some v -> v | None -> error e.pos "this constant does not evaluate"
+  match eval_constant ce with
+  | Some v -> v
+  | None -> error e.pos "this constant does not evaluate (or takes more than %d steps or bytes)" max_constant_steps
 
 (* ---------- the surface tree, for the verified translation ----------
 
@@ -1536,6 +1627,9 @@ let elab_prop ?(contracts = []) c (d : prop_decl) : C.rel * C.prop =
         let ce, t = elab c env e in
         if t <> TyBool then
           error e.pos "a property's condition must be a bool, but this is a %s" (show_sty t);
+        if nodes_written_out max_property_nodes ce > max_property_nodes then
+          error e.pos "with every fn and let written out, this property comes to more than %d expression nodes: say it of a view's column instead"
+            max_property_nodes;
         C.PfGuard ce
   in
   if d.pnext && ri.role <> RState then
@@ -1842,7 +1936,7 @@ let rec simp (env : (string * C.expr) list) (e : C.expr) : C.expr =
     if fv e <> [] then e
     else
       match C.typeof [] e with
-      | Some t -> ( match C.eval [] e with Some v -> C.EConst (v, t) | None -> e)
+      | Some t -> ( match eval_constant e with Some v -> C.EConst (v, t) | None -> e)
       | None -> e
   in
   let tt = C.EConst (C.VBool true, C.TBool) and ff = C.EConst (C.VBool false, C.TBool) in
@@ -3077,16 +3171,26 @@ let resolve_types (decls : decl list) : decl list =
   let aliases = List.filter_map (function DType (n, t, _) -> Some (n, t) | _ -> None) decls in
   if aliases = [] then decls
   else
-    let rec ty t =
-      match t with
-      | TyEnum n -> (match List.assoc_opt n aliases with Some t' -> ty t' | None -> t)
-      | TyList t -> TyList (ty t)
-      | TyOpt t -> TyOpt (ty t)
-      | TyResult (a, b) -> TyResult (ty a, ty b)
-      | TyPair (a, b) -> TyPair (ty a, ty b)
-      | TyRec fs -> TyRec (List.map (fun (f, t) -> (f, ty t)) fs)
-      | t -> t
+    let ty_at p t =
+      let parts = ref 0 in
+      let rec ty inside t =
+        incr parts;
+        if !parts > max_type_parts then
+          error p "this type has more than %d parts with the types it names written out" max_type_parts;
+        match t with
+        | TyEnum n -> (
+            if List.mem n inside then error p "the type %s contains itself (%s)" n (String.concat " -> " (List.rev (n :: inside)));
+            match List.assoc_opt n aliases with Some t' -> ty (n :: inside) t' | None -> t)
+        | TyList t -> TyList (ty inside t)
+        | TyOpt t -> TyOpt (ty inside t)
+        | TyResult (a, b) -> let a = ty inside a in TyResult (a, ty inside b)
+        | TyPair (a, b) -> let a = ty inside a in TyPair (a, ty inside b)
+        | TyRec fs -> TyRec (List.map (fun (f, t) -> (f, ty inside t)) fs)
+        | t -> t
+      in
+      ty [] t
     in
+    List.iter (function DType (n, _, p) -> ignore (ty_at p (TyEnum n)) | _ -> ()) decls;
     let rec ex (e : expr) : expr =
       let d =
         match e.e with
@@ -3097,8 +3201,8 @@ let resolve_types (decls : decl list) : decl list =
         | ETuple es -> ETuple (List.map ex es)
         | EProj (a, i) -> EProj (ex a, i)
         | EList es -> EList (List.map ex es)
-        | ENil t -> ENil (ty t)
-        | ENone t -> ENone (ty t)
+        | ENil t -> ENil (ty_at e.pos t)
+        | ENone t -> ENone (ty_at e.pos t)
         | EIf (a, b, c) -> EIf (ex a, ex b, ex c)
         | ELet (x, a, b) -> ELet (x, ex a, ex b)
         | EFold (l, i, x, acc, b) -> EFold (ex l, ex i, x, acc, ex b)
@@ -3107,8 +3211,8 @@ let resolve_types (decls : decl list) : decl list =
         | EField (a, k) -> EField (ex a, k)
         | EMatch (a, b, x, c) -> EMatch (ex a, ex b, x, ex c)
         | EMatchCases (a, cs) -> EMatchCases (ex a, List.map (fun (k, xs, b, p) -> (k, xs, ex b, p)) cs)
-        | EOk (t, a) -> EOk (ty t, ex a)
-        | EErr (t, a) -> EErr (ty t, ex a)
+        | EOk (t, a) -> EOk (ty_at e.pos t, ex a)
+        | EErr (t, a) -> EErr (ty_at e.pos t, ex a)
         | (EInt _ | EStr _ | EBool _ | EUnit | EVar _ | EWild | ERest) as x -> x
       in
       { e with e = d }
@@ -3121,22 +3225,22 @@ let resolve_types (decls : decl list) : decl list =
       | LExpr e -> LExpr (ex e)
     in
     let head h = { h with hargs = List.map ex h.hargs; hagg = Option.map ex h.hagg } in
-    let cols = List.map (fun (n, t) -> (n, ty t)) in
+    let cols p = List.map (fun (n, t) -> (n, ty_at p t)) in
     List.map
       (function
-        | DRel (r, n, cs, p) -> DRel (r, n, cols cs, p)
+        | DRel (r, n, cs, p) -> DRel (r, n, cols p cs, p)
         | DRule (nx, h, b) -> DRule (nx, head h, List.map lit b)
         | DUpdate (k, h, b) -> DUpdate (k, head h, List.map lit b)
         | DInit (n, es, p) -> DInit (n, List.map ex es, p)
-        | DFn (n, ps, e, p) -> DFn (n, cols ps, ex e, p)
-        | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols cs, p)
-        | DShared (n, cs, p) -> DShared (n, cols cs, p)
-        | DParam (n, cs, p) -> DParam (n, cols cs, p)
-        | DParamConst (n, t, e, p) -> DParamConst (n, ty t, Option.map ex e, p)
-        | DType (n, t, p) -> DType (n, ty t, p)
-        | DUnion (n, cs, p) -> DUnion (n, List.map (fun (k, fs) -> (k, cols fs)) cs, p)
-        | DNominal (n, t, w, p) -> DNominal (n, ty t, Option.map ex w, p)
-        | DRoute (m, segs, fs, v, p) -> DRoute (m, segs, cols fs, v, p)
+        | DFn (n, ps, e, p) -> DFn (n, cols p ps, ex e, p)
+        | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols p cs, p)
+        | DShared (n, cs, p) -> DShared (n, cols p cs, p)
+        | DParam (n, cs, p) -> DParam (n, cols p cs, p)
+        | DParamConst (n, t, e, p) -> DParamConst (n, ty_at p t, Option.map ex e, p)
+        | DType (n, t, p) -> DType (n, ty_at p t, p)
+        | DUnion (n, cs, p) -> DUnion (n, List.map (fun (k, fs) -> (k, cols p fs)) cs, p)
+        | DNominal (n, t, w, p) -> DNominal (n, ty_at p t, Option.map ex w, p)
+        | DRoute (m, segs, fs, v, p) -> DRoute (m, segs, cols p fs, v, p)
         | d -> d)
       decls
 
@@ -3560,7 +3664,8 @@ let unfold_views (decls : decl list) : decl list =
       List.map
         (function
           | DRule (nx, h, body) when nx || not (List.mem h.hname vs) || is_answers_view h.hname ->
-              DRule (nx, h, unfold_body cands body)
+              let body' = unfold_body cands body in
+              DRule (nx, h, if List.compare_length_with body' max_unfolded_lits > 0 then body else body')
           | d -> d)
         decls
   in
@@ -3596,10 +3701,15 @@ let inline_binds (decls : decl list) : decl list =
     | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> acc
   in
   (* [by] in place of [x]; Skip where a binder inside would capture or shadow *)
+  let made = ref 0 in
+  let count n = made := !made + n; if !made > max_inlined_nodes then raise Skip in
+  let rec size (e : expr) = count 1; ignore (map_expr_children (fun a -> size a; a) e) in
   let subst x (by : expr) =
     let fv = names [] by in
     let binder y = if y = x || List.mem y fv then raise Skip in
     let rec s (e : expr) =
+      count 1;
+      (match e.e with EVar y when y = x -> size by | _ -> ());
       let d =
         match e.e with
         | EVar y when y = x -> by.e
@@ -3648,6 +3758,7 @@ let inline_binds (decls : decl list) : decl list =
       | [] -> None
       | (LBind (x, by, _) as l) :: after when not (List.mem x (List.fold_left lit_names [] (List.rev before))) -> (
           try
+            made := 0;
             let after' = List.map (subst_lit x by) after in
             let h' = { h with hargs = List.map (subst x by) h.hargs; hagg = Option.map (subst x by) h.hagg } in
             Some (h', List.rev before @ after')
@@ -5116,6 +5227,7 @@ let expand_aggregates c (decls : decl list) : (string * rel_info) list * decl li
 let rec declare_types (decls : decl list) : decl list =
   nominals := [];
   unions := [];
+  Hashtbl.reset type_sizes;
   let taken = Hashtbl.create 16 in
   let name_once p what n =
     if Hashtbl.mem taken n then error p "%s %s is declared twice (or is already a type or case)" what n;
@@ -5142,6 +5254,7 @@ let rec declare_types (decls : decl list) : decl list =
           nominals := !nominals @ [ (n, (b, pr)) ]
       | _ -> ())
     decls;
+  List.iter (function DUnion (n, _, p) | DNominal (n, _, _, p) -> ignore (type_size p (TyEnum n)) | _ -> ()) decls;
   List.iter
     (function
       | DUnion (n, cs, p) ->
@@ -5679,6 +5792,7 @@ let expand_formulas (decls : decl list) : decl list =
     | _ -> [ [ LExpr { e = EUn ("not", g); pos = p } ] ]
   in
   let extra = ref [] in
+  let before_rule = ref 0 in
   let var p x = { e = EVar x; pos = p } in
   let view name cols p rules =
     formula_views := !formula_views @ [ name ];
@@ -5698,6 +5812,8 @@ let expand_formulas (decls : decl list) : decl list =
               let vs = List.filter_map (fun (x, _) -> if List.mem x bound then Some x else None) (vars_of g) in
               let self = List.for_all (fun b -> let bb = binds_all b in List.for_all (fun v -> List.mem v bb) vs) (dnf g) in
               incr counter;
+              if !counter - !before_rule > max_not_views then
+                error pos "this rule needs more than %d views for its nots of groups (each || doubles them): name parts of it as views" max_not_views;
               let name = root ^ "#not" ^ string_of_int !counter in
               let hh = { hname = name; hargs = List.map (var pos) vs; hagg = None; hpos = pos } in
               let body = (if self then [] else List.rev before) @ [ LExpr g ] in
@@ -5747,8 +5863,8 @@ let expand_formulas (decls : decl list) : decl list =
   let out =
     List.concat_map
       (function
-        | DRule (next, h, lits) -> expand ~root:h.hname (fun h b -> DRule (next, h, b)) h lits
-        | DUpdate (kind, h, lits) -> expand ~root:h.hname (fun h b -> DUpdate (kind, h, b)) h lits
+        | DRule (next, h, lits) -> before_rule := !counter; expand ~root:h.hname (fun h b -> DRule (next, h, b)) h lits
+        | DUpdate (kind, h, lits) -> before_rule := !counter; expand ~root:h.hname (fun h b -> DUpdate (kind, h, b)) h lits
         | d -> [ d ])
       decls
   in
@@ -6289,17 +6405,40 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
       | _ -> ())
     decls;
   (* Type-check every function body once, even if unused. *)
-  List.iter (fun (_, (params, body, _)) -> ignore (elab c params body)) fns;
+  List.iter
+    (fun (_, (params, body, p)) ->
+      start_steps max_rule_nodes;
+      if nodes_within max_rule_nodes (fst (elab c params body)) = None then too_much p)
+    fns;
+  let program_nodes = ref 0 in
   let aggs, decls = expand_aggregates c decls in
   let rels = rels @ aggs in
   let c = { c with rels } in
   let rules =
     List.filter_map
       (function
-        | DRule (next, h, lits) -> Some (elab_rule c next h lits, h.hpos)
+        | DRule (next, h, lits) ->
+            start_steps max_rule_nodes;
+            let r = elab_rule c next h lits in
+            let exprs =
+              r.C.head_args @ Option.to_list r.C.ragg
+              @ List.filter_map (function C.LBind (_, e) | C.LGuard e | C.LIn (_, e) -> Some e | _ -> None) r.C.body
+            in
+            List.iter
+              (fun e ->
+                match nodes_within max_rule_nodes e with
+                | None -> too_much h.hpos
+                | Some n ->
+                    program_nodes := !program_nodes + n;
+                    if !program_nodes > max_program_nodes then
+                      error h.hpos "with every fn call written out, this program comes to more than %d expression nodes: keep the \
+                                    results of its largest fns in views" max_program_nodes)
+              exprs;
+            Some (r, h.hpos)
         | _ -> None)
       decls
   in
+  start_steps max_later_steps;
   (* ports: external handlers the platform runs; facts of [output r(...) to
      h] go to h, and h's messages come back as [input r(...) from h] facts,
      each on its own tick, decoded by the verified decoder *)
@@ -6406,7 +6545,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
     List.iter
       (fun ((r : C.rule), p) ->
         match Bounds.rule r with
-        | Ok _ -> ()
+        | Ok _ | (exception Bounds.Too_long) -> ()
         | Error f ->
             let why =
               match f.Bounds.acc with

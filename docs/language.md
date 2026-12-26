@@ -976,6 +976,25 @@ Pure and total: every expression terminates.
   `examples/todo/todo.ol` does) and every page it sends is built this way. In the core an
   `html` value is a string; inputs cannot have `html` columns.
 
+### What is written out, and its limits
+
+Types, `fn` calls, one-rule views and the parts of a page are written out where they
+are used, so a few lines that each use the line before twice double at every level. The
+compiler stops with an error instead of running out of memory. The limits are ten times
+or more what the largest programs so far need:
+
+| what | limit |
+| --- | --- |
+| a type, with the types, newtypes and enums it names | 10,000 parts, and it cannot contain itself |
+| the expressions of a rule, with its `fn` calls | 1,000,000 nodes, and 25,000,000 for a program |
+| a condition of a property, with its `fn` calls and `let` values | 20,000 nodes |
+| a value the compiler works out (`init`, constants) | 100,000,000 steps or bytes |
+| views made for one rule's `not (...)` groups | 1,000 |
+| uses of parts in a page, counting parts inside parts | 20,000 |
+
+What helps is to keep the result of a part in a view, and read the view. A rule whose
+cost bound is too long to write out is compiled with a warning; its bound still holds.
+
 ## Properties
 
 A program states what is true of its relations, and the compiler proves it. A property
