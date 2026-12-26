@@ -135,5 +135,9 @@ always grant(rid, u) => is_admin(u).
    | Some (_, out) when List.mem ("o", [ z 1; z 2; z 2 ]) out -> ()
    | Some (_, out) -> fail "each instance should have its own next_of, got %s" (String.concat " " (List.map Zint.show_fact out))
    | None -> fail "tick failed");
+  (* a module's value parameter is read with (): bare, it would match any role *)
+  ignore (write "guard.ol" "param who(rid: int, role: str).\nparam admin: str = \"admin\".\nexport ok.\nview ok(rid: int)\nok(rid) :- who(rid, admin).\n");
+  rejects "a value parameter as a column" "write admin() for its value"
+    "use \"guard.ol\" as g with who = asks.\ninput asks(rid: int, role: str)\noutput o(rid: int)\no(rid) :- g.ok(rid).\n";
   print_endline "modules: two declarations of one name that differ are an error; an instance's files are its own";
   print_endline "modules: two instances keep their own state; private names, wrong or missing parameters are compile errors"

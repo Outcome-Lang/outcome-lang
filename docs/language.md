@@ -885,6 +885,10 @@ Pure and total: every expression terminates.
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
 - Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
   may not recurse.
+- A constant is a function without parameters: `fn admin() = "admin".`, read as `admin()`.
+  In a rule or a property its bare name is a compile error (`role(u, admin)` would name
+  each role, not compare it), unless the rule takes the constant first (`admin = admin()`).
+  The same holds for a module's value parameter, inside the module.
 - `u8_at([3, 7, 255], i)` indexes an immutable table of literal bytes. Index 0
   returns 3. Any index outside the table returns -1. Write an
   empty table as `nil<int>`. Packing happens at compile time. Each Wasm lookup

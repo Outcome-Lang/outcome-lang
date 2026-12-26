@@ -2909,6 +2909,52 @@ let decl_pos = function
   | DEventually ld -> ld.lpos
   | DNet n -> n.npos
 
+(* The value of a function without parameters ([fn admin() = "admin"], or a
+   module's value parameter) is read as [admin()]. The bare name is a new name:
+   [role(u, admin)] would match every role, where the constant was meant, and a
+   guard written so lets everyone through. So in a rule or a property such a
+   name is an error, unless the rule gives it the constant ([admin = admin()])
+   or an expression names a value of its own with it (let, fold, match). *)
+let no_constant_names (constants : string list) (decls : decl list) : unit =
+  let name env p x =
+    if List.mem x constants && not (List.mem x env) then
+      error p "%s is a constant here (a function without parameters, or a value the module is given): write %s() for its value, or call the value named here something else" x x
+  in
+  let rec ex env (e : expr) : unit =
+    let see = ex env in
+    match e.e with
+    | EVar x -> name env e.pos x
+    | ELet (x, a, b) -> see a; ex (x :: env) b
+    | EFold (l, i, x, acc, b) -> see l; see i; ex (x :: acc :: env) b
+    | EMatch (a, b, x, k) -> see a; see b; ex (x :: env) k
+    | EMatchCases (a, cs) -> see a; List.iter (fun (_, xs, b, _) -> ex (xs @ env) b) cs
+    | _ -> ignore (map_expr_children (fun a -> see a; a) e)
+  in
+  let rule heads lits =
+    let env =
+      List.filter_map (function LBind (x, { e = ECall (f, []); _ }, _) when f = x -> Some x | _ -> None) lits in
+    List.iter
+      (function
+        | LNot (_, args, _) -> List.iter (ex env) args
+        | LBind (x, e, p) | LSome (x, e, p) -> name env p x; ex env e
+        | LIn (xs, e, p) -> List.iter (name env p) xs; ex env e
+        | LExpr e -> ex env e)
+      lits;
+    List.iter (ex env) heads
+  in
+  let rec check = function
+    | DRule (_, h, lits) | DUpdate (_, h, lits) -> rule (h.hargs @ Option.to_list h.hagg) lits
+    | DProp pd -> List.iter (ex []) pd.pargs; ex [] pd.prhs
+    | DEventually ld ->
+        List.iter (ex []) (ld.largs @ ld.lconds @ [ ld.ldeadline ]);
+        List.iter (fun (_, es, _) -> List.iter (ex []) es) ld.lgoals
+    | DChecked (d, _) -> check d
+    | _ -> ()
+  in
+  if constants <> [] then List.iter check decls
+
+let constant_fns decls = List.filter_map (function DFn (n, [], _, _) -> Some n | _ -> None) decls
+
 (* An instance [m] of a module: its state, views and functions are named
    [m.NAME] (so two instances are two copies, and neither clashes with the
    program's own names); its relation parameters become the relations the
@@ -2941,6 +2987,7 @@ let instantiate m (args : (string * expr * pos) list) p (mdecls : decl list) : d
       mdecls
     @ List.map fst consts
   in
+  no_constant_names (List.map fst consts @ constant_fns mdecls) mdecls;
   List.iter
     (fun (n, _, q) ->
       if not (List.mem n params || List.mem_assoc n consts) then
@@ -5851,6 +5898,7 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   inference_gave_up := [];
   fixes := [];
   let written = expand_formulas (no_case_names (resolve_types (resolve_named (expand_pages (no_made_names (expand_uses file (Parser.parse_program src))))))) in
+  no_constant_names (constant_fns written) written;
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
   let decls = if Sys.getenv_opt "OL_NO_EXCL" = None then route_exclusions written decls else decls in

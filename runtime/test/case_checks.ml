@@ -151,4 +151,31 @@ view grant(rid: int, r: role)
   names "a case bound by fold" "fn ok2(l: list<role>) = fold l from false with (Admin, b) => b || Admin == Admin.\n";
   names "a case bound by match" "fn ok2(r: option<role>) = match r with none => false | some(Admin) => Admin == Admin.\n";
   names "a case as a property's column" "grant(rid, r) :- is(rid, r).\nalways grant(rid, Admin) => Admin == Admin.\n";
-  print_endline "cases: a case with the wrong number of values, a pattern under not, and a case where a value is named, are compile errors"
+  print_endline "cases: a case with the wrong number of values, a pattern under not, and a case where a value is named, are compile errors";
+  (* a constant (a function without parameters) by its bare name would match anything *)
+  let roles =
+    {|input ev(rid: int)
+fn admin() = "admin".
+view is(rid: int, r: str)
+is(rid, if rid == 1 then "admin" else "guest") :- ev(rid).
+view grant(rid: int)
+|}
+  in
+  let names what text = rejected what (roles ^ text) "write admin() for its value" in
+  names "a constant as a column" "grant(rid) :- is(rid, admin).\n";
+  names "a constant bound with =" "grant(rid) :- is(rid, r), admin = r.\n";
+  names "a constant bound with in" "grant(rid) :- is(rid, r), admin in [r].\n";
+  names "a constant under not" "grant(rid) :- ev(rid), not is(rid, admin).\n";
+  names "a constant in a condition" "grant(rid) :- is(rid, r), r == admin.\n";
+  names "a constant as a property's column"
+    "view given(rid: int, r: str)\ngiven(rid, r) :- is(rid, r).\ngrant(rid) :- ev(rid).\nalways given(rid, admin) => admin == admin.\n";
+  List.iter
+    (fun (what, text) ->
+      match outputs what (roles ^ "output yes(rid: int)\nyes(rid) :- grant(rid).\n" ^ text) with
+      | [ _ ] -> ()
+      | l -> fail "%s: %s" what (show l))
+    [ ("a constant called", "grant(rid) :- is(rid, admin()).\n");
+      ("a rule that takes the constant first", "grant(rid) :- admin = admin(), is(rid, admin).\n");
+      ("a parameter and a let of that name",
+       "fn same(admin: str, b: str) = admin == b.\ngrant(rid) :- is(rid, r), same(r, admin()), let admin = r in admin == \"admin\".\n") ];
+  print_endline "cases: a constant's bare name in a rule or a property is a compile error, not a name that matches anything"
