@@ -26,7 +26,8 @@ freshly checked server program. `ol run FILE --sandbox --strict --admitted
 DIRECTORY` loads it without proving the source again. Supply exactly the same
 sandbox limits and secret grants to both commands. Loading verifies the compiler
 identity before decoding, the artifact digest, source and imported dependency
-digests, policy ancestry, entry path and limit profile.
+digests, policy ancestry, entry path and limit profile. A source policy named by
+`OL_CODESTYLES` is checked at admission, and not again when the artifact is loaded.
 
 `program.admitted` is a manifest in the proved codec (`theories/Codec.v`), not a
 serialized program: what admission was for, the result of every proof obligation

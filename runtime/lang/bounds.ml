@@ -28,9 +28,28 @@ let rec culprit (e : C.expr) : string option =
   | Some _ as r -> r
   | None -> ( match e with C.EFold (_, _, _, ac, _) when alone e = None -> Some ac | _ -> None)
 
+(* The bound of [let y = x ++ x in ...] names x's bound twice, so a chain of them
+   has a polynomial no machine holds. The longest in a real program has 3e4 terms. *)
+exception Too_long
+
+let max_terms = 300_000
+
+let check_length (r : C.rule) =
+  let n = ref 0 in
+  let rec go b =
+    incr n;
+    if !n > max_terms then raise Too_long;
+    match b with
+    | C.BC _ | C.BV _ -> ()
+    | C.BW a -> go a
+    | C.BAdd (a, b) | C.BMul (a, b) | C.BMax (a, b) -> go a; go b
+  in
+  Option.iter go (C.rule_bound r)
+
 (* the bound of [r] (its polynomial, and the variable each symbol stands for),
-   or why it has none *)
+   or why it has none; [Too_long] when it has one, too long to write out *)
 let rule (r : C.rule) : (C.poly * string array, failure) result =
+  check_length r;
   match C.rule_poly r with
   | Some p -> Ok (p, Array.of_list (C.rule_vars r))
   | None -> Error { acc = List.find_map culprit (C.rule_exprs r) }

@@ -260,8 +260,11 @@ next todo(id, t, !d) :- todo(id, t, d), target(Toggle, id).
 ```
 
 Cases start with a capital letter and variables do not, so a mistyped case
-(`target(Toggel, id)`) is a compile error, not a new variable that matches anything. Cases
-of one enum only compare with each other. In SQLite a case is stored as its name, and the
+(`target(Toggel, id)`) is a compile error, not a new variable that matches anything. A
+case is a constant everywhere, inside another case's pattern too (`seat(i, Taken(Admin))`),
+so it cannot name a value: `Toggle = act` is a compile error (`act == Toggle` tests it),
+and so is a case as a parameter, a `let`, `fold` or `match` name, or a property's column.
+Cases of one enum only compare with each other. In SQLite a case is stored as its name, and the
 stored schema lists the cases, so a database written when the enum had other cases is
 refused. Inputs cannot have enum columns (a decoder could hand the program any string).
 The compiler guesses, for every column of an enum type, that it holds one of the cases,
@@ -575,6 +578,10 @@ The program can read what was accepted and what was not, to answer truthfully:
 with no fact) and `todo#exists(id)` (an add of a key that has one). For example
 `response(rid, 404, "text/plain", "no such todo") :- target(rid, Toggle, id),
 todo#missing(id).` The last two views are made only when the program reads them.
+Programs only read such views (every name with a `#`: these, `O#next` below, a route's
+`NAME#bad`). Declaring one, starting one with `init`, or writing a rule for one is a compile
+error, in the program and in its modules, also through a module's parameter: what is proved
+with these views is about the rules the compiler writes for them.
 `runtime/test/mutation_checks.ml` runs random ticks against all of this.
 
 #### Ownership: `own R(cols) by O(key)`
@@ -822,7 +829,8 @@ Pure and total: every expression terminates.
   `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
   `some(n)` only when the text is `n` written out, as `show(n)` writes it, so `"12x"`,
   `"007"`, `"-0"` and `""` are `none`; `some(n) = int(s)` also tells the checker
-  `s == show(n)`), `chars(str)` (the
+  `s == show(n)`; in a sandbox, whose Wasm holds the integers from -2^62 to 2^62 - 1, a
+  number past them is `none` too, in `int(s)` as in a route's `{id: int}`), `chars(str)` (the
   string's bytes, each as a one-character string, for string processing with `fold`),
   `lower(str)` and `upper(str)` (ASCII letters only), and `length(str)`: the number of
   characters (code points), where `len(str)` is the number of bytes. Every string a
@@ -878,6 +886,10 @@ Pure and total: every expression terminates.
   `join(fold rows from nil<str> with (r, acc) => r.1 :: acc)`.
 - Functions: `fn name(x: T, ...) = expr.` They are inlined, may call other functions, and
   may not recurse.
+- A constant is a function without parameters: `fn admin() = "admin".`, read as `admin()`.
+  In a rule or a property its bare name is a compile error (`role(u, admin)` would name
+  each role, not compare it), unless the rule takes the constant first (`admin = admin()`).
+  The same holds for a module's value parameter, inside the module.
 - `u8_at([3, 7, 255], i)` indexes an immutable table of literal bytes. Index 0
   returns 3. Any index outside the table returns -1. Write an
   empty table as `nil<int>`. Packing happens at compile time. Each Wasm lookup
@@ -963,6 +975,25 @@ Pure and total: every expression terminates.
   (`output response(rid: int, status: int, ctype: str, body: html)`, as
   `examples/todo/todo.ol` does) and every page it sends is built this way. In the core an
   `html` value is a string; inputs cannot have `html` columns.
+
+### What is written out, and its limits
+
+Types, `fn` calls, one-rule views and the parts of a page are written out where they
+are used, so a few lines that each use the line before twice double at every level. The
+compiler stops with an error instead of running out of memory. The limits are ten times
+or more what the largest programs so far need:
+
+| what | limit |
+| --- | --- |
+| a type, with the types, newtypes and enums it names | 10,000 parts, and it cannot contain itself |
+| the expressions of a rule, with its `fn` calls | 1,000,000 nodes, and 25,000,000 for a program |
+| a condition of a property, with its `fn` calls and `let` values | 20,000 nodes |
+| a value the compiler works out (`init`, constants) | 100,000,000 steps or bytes |
+| views made for one rule's `not (...)` groups | 1,000 |
+| uses of parts in a page, counting parts inside parts | 20,000 |
+
+What helps is to keep the result of a part in a view, and read the view. A rule whose
+cost bound is too long to write out is compiled with a warning; its bound still holds.
 
 ## Properties
 
@@ -2444,12 +2475,21 @@ holds when it does not.
 
 So proofs are remembered: within a compile (the compiler's own per-item proofs and the
 verified whole-program checks share them), and from one compile to the next in
-`.ol-cache/FILE.proofs` beside the program, keyed by a hash of the checker's build and the
-obligation. Editing one rule re-proves only what that rule, or a property or key it
+`.ol-cache/FILE.proofs` beside the program, keyed by a hash (SHA-256) of the checker's
+build and the obligation. Editing one rule re-proves only what that rule, or a property or key it
 relies on, is part of: in a large multiplayer server/client app, a cold check proves
 hundreds of server and client obligations; after an edit, a handful. `ol check` reports it
 (`628 proofs reused from earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
 neither reads nor writes the cache.
+
+A source tree can come from anyone, with a proof file in it, so a proof file is believed
+only if your own `ol` wrote it. It ends with an HMAC of its contents, under a key kept
+outside the tree: made the first time in `ol/proofcache.key` under `$XDG_CONFIG_HOME`,
+`~/.config` or `%APPDATA%`, or at `OL_CACHE_KEY_FILE`, or given as `OL_CACHE_KEY` (at least
+32 characters, for machines that share a cache). A file with no signature or another's is
+ignored, everything in it is proved again, and it is replaced. Where no key can be read or
+made, nothing is cached on disk. A signature only says who wrote the file: a CI job whose
+result matters should use `ol check --strict --fresh`.
 
 `--sandbox` also neither reads nor writes proof cache files. It starts each compile
 with no remembered proofs and rechecks every obligation, including the client's:
@@ -2500,6 +2540,8 @@ a prefix, or every paragraph and heading to have a `data-copy` label. Policies
 run against the current source even when behavioral proofs are cached. They run
 once, without application state or host effects; views and functions express
 the checks. The policy and its imports are watched after loading in dev mode.
+`OL_CODESTYLES=FILE` names the policy instead of the search, with paths relative to the
+entry point's directory. A sandboxed compile runs only a policy named that way.
 
 These are trusted source checks, separate from `always` proofs about application
 facts. They inspect reachable OL modules and authored template syntax, not
@@ -2512,7 +2554,10 @@ discovery rules, scope, and a working centralized-copy policy.
 
 `use "file.ol".` brings in the declarations of another file (once, however many files
 use it; relative to the file that says it). A module may declare a relation or function
-the program also declares, if it is exactly the same. Errors in a module name its file.
+the program also declares, if it says exactly the same, a function's body included. Two
+that differ are a compile error naming both places, and so are two different `type`,
+`extern`, `share`, `prefer` or `limit` declarations of one name, or two ports for one
+relation. Errors in a module name its file.
 The standard modules are in `std/` (`use "std/..."`):
 
 | module | gives |
@@ -2548,7 +2593,7 @@ export allowed, refused, used.
 
 - An instance's state, views and functions are named `NAME.x`, so two instances never
   share state, and neither clashes with the program's own names. Its state is stored
-  under those names too (`per_name.hit`).
+  under those names too (`per_name.hit`). A file only the module uses is part of the copy.
 - A relation parameter becomes the relation the program gives. It must have the declared
   column types (the names may differ), and it may be a view, an input or state. A value
   parameter becomes a function `NAME.limit()` of the value given, or of the default.
@@ -2684,9 +2729,17 @@ The platform's net port (`runtime/ports/olnet.py`) makes the request. It takes e
 except the fields from the contract alone:
 
 - the method (`get`, `post`, `put`, `patch` or `delete`) and the URL;
-- the headers, and the fixed fields (`model = "small"`);
+- the headers, and the fixed fields (`model = "small"`). The headers that frame and route
+  a request are the port's own (`Host`, `Content-Length`, `Transfer-Encoding`,
+  `Connection`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer`, `Expect`, `Proxy-*`, `Forwarded`,
+  `X-Forwarded-For`/`-Host`/`-Proto`, `X-Real-IP`): a contract that sets one is a compile
+  error, since with it a request could reach another site than its URL says;
 - secrets: `secret ANSWER_KEY` is the environment variable `ANSWER_KEY` of `ol run`. The
-  port adds it to the request, so the program never sees it.
+  port adds it to the request, so the program never sees it. A contract with a secret
+  has an `https://` URL, or one on this machine (`http://localhost`, `127.0.0.1` or
+  `[::1]`); `OL_NET_ALLOW_HTTP_SECRETS=1` allows `http://` elsewhere, for tests. A secret
+  whose value no header can carry (a line end left in the variable) gives status 0 and an
+  error that names the variable, not its value.
 
 The fields and fixed fields go out as a JSON object (POST, PUT, PATCH) or as the query
 string (GET, DELETE), unless the contract says what the body is:
@@ -2718,7 +2771,10 @@ namespace, and the request goes to the object named like the program's instance
 (`processor.internal` with `--instances`: one processor per case). The contract is proved
 the same way; what the object does with the request is the object's.
 
-The port does not follow redirects: a request only ever goes to the contract's URL. A reply's body is cut at 1 MiB (no more of it is read from the network; a reply of
+The port does not follow redirects: a request only ever goes to the contract's URL. A
+request with no whole reply after 60 seconds is given up, however the reply trickles in
+(status 0). A reply's body is UTF-8 text (bytes that are not are replaced), cut at 1 MiB
+between characters (no more of it is read from the network; a reply of
 unknown length comes piece by piece instead, with `reply stream`, below), and every exact copy of a secret in
 it is masked with asterisks first, so an endpoint that echoes its headers cannot hand a
 secret back to the program. An endpoint that sends it back encoded (in base64, say) can,
@@ -2726,10 +2782,15 @@ so only send a secret to an endpoint you trust with it.
 
 In a sandbox, the operator gives each secret for one host: `ol run --sandbox --secret
 ANSWER_KEY=api.example.com`. A contract that uses a secret it was not given, or uses it
-for another host, is refused. The net port independently checks the grant before
+for another host, is refused. Outside a sandbox a program may use secrets it was not
+given, but one named with `--secret` still goes to that host only. The net port independently checks the grant before
 reading the environment variable. Hosts are compared case-insensitively, including
-an explicit port: a grant for api.example.com does not grant api.example.com:8443.
+an explicit port: a grant for api.example.com does not grant api.example.com:8443. `ol check` takes the same
+option, to check a program with the grants it will run with.
 User information in the URL is refused. An explicit empty grant map allows no secrets.
+A sandboxed program's requests go to public addresses only. The operator can let them
+reach a private service with `OL_NET_ALLOW_PRIVATE`: the hosts as the contracts' URLs have
+them, separated by commas (`OL_NET_ALLOW_PRIVATE=127.0.0.1:8799`), or `1` for any.
 `ol check` lists every header and secret each contract uses.
 
 The contract says what a request may depend on, in terms of sources:
@@ -2743,7 +2804,8 @@ The contract says what a request may depend on, in terms of sources:
 Some inputs hold many elements in one relation:
 - `request` holds the requests to every path (by `path`);
 - `form` holds every field of a form (by `key`);
-- `segment` holds every segment of a path, and `ws_arg` every word of a message (by `pos`).
+- `segment` holds every segment of a path, and `ws_arg` every word of a message (by `pos`);
+- `header` holds every header of a request, and `cookie` every cookie (by `name`).
 
 For these, a source must say which element it means. `form.value` on its own is an error,
 because it would allow every field, a password field as much as the question. A tick's id
@@ -2765,6 +2827,14 @@ This applies separately to field contents and to whether a request is sent, incl
 an inferred `when` clause. The verified flow checker checks these sinks too. This
 conservative rule does not inspect the client's code to distinguish a user's input
 from echoed data.
+
+A reply is an input too: `answer_reply.body` lets what the service said leave. But a reply
+repeats the fields its request was sent with, and is there only because one was sent. So a
+contract that names `answer_reply` (or `_data`, `_chunk`, `_event`) must also allow what
+decided that `answer` was sent, and the sources of each field it names: relaying
+`answer_reply.question` to a second service needs `form.value[key = "q"]` in that service's
+contract. The status, the body and what `json(...)` reads from it are the service's own
+data, whatever it was asked.
 
 A rule reads one element when it names it with a constant (`form(rid, "q", v)`). A rule
 that reads the relation with a variable in that column (`form(rid, k, v)`) may read any
@@ -2871,7 +2941,7 @@ the request, as `ask_reply` and `ask_data` are):
 - **The end.** When the stream ends, `ask_reply` comes once, with the reply's status and
   an empty body, whether the service finished or the program closed it. Status 0 means
   it broke (the body says why): the service could not be reached, the connection was
-  lost, or nothing came for 60 seconds. A reply that is not 2xx is not streamed: it comes
+  lost, nothing came for 60 seconds, or no whole piece did for five minutes. A reply that is not 2xx is not streamed: it comes
   back whole as `ask_reply`, as any other reply does.
 - **One piece, one tick.** The platform holds one piece of a stream at a time. It reads no
   more of that stream from the network until the piece's tick has run, so the service is
@@ -2922,6 +2992,11 @@ requests:
 
 - Every proof is checked again. Supplied `.ol-cache/*.proofs` files are ignored, and
   sandboxed compiles do not write proof cache files.
+- The program's files are the ones under its own directory. A `use` or `serve client` that
+  leads anywhere else (an absolute path, `..`, a symbolic link) is a compile error, except
+  `std/`. A client's modules may be anywhere under its server's directory.
+- A source policy (`codestyles.ol`) found beside the program is not run, since it may have
+  come with it. The policy of whoever runs `ol` is named by `OL_CODESTYLES=FILE`.
 - No ports (`extern`, `output ... to`) and no widgets: a sandboxed program has no code
   outside ol, and its client has no JavaScript of its own.
 - Its pages can only load from, connect to and submit to its own server. Every response
@@ -3522,7 +3597,7 @@ What happens when something goes wrong, and the limits:
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | `SecondaryIndex.secondary_same`: physical identity of immutable row lists, then the extracted `facts_eqb` fallback (also what `RecIndex`, `SecondaryPatch`, the ordered buckets and the next step's sorted-list check `SecondaryTick.sorted_known` use to recognize unchanged rows) | trusted extraction shortcut; `runtime/test/secondary_index.ml` compares it with structural equality for shared, copied, changed and malformed rows. Bucket construction, lookup, exact scan-result equality and retained-row accounting are proved in `SecondaryIndex.v`; `SecondaryTick.v` connects the cache to the existing incremental tick proof |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
-| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
+| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`), with whoever holds the user's key, which signs its files; what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
 | a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick whose time is at or after the deadline and that commits" into about a second after it; without `on clock`, nothing makes a tick come |

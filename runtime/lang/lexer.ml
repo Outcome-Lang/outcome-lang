@@ -169,7 +169,10 @@ let tokenize (src : string) : (token * pos) array =
       incr i;
       let start = !i in
       while !i < n && is_digit src.[!i] do incr i done;
-      emit (PROJ (int_of_string (String.sub src start (!i - start)))) p
+      let part = String.sub src start (!i - start) in
+      match int_of_string_opt part with
+      | Some k -> emit (PROJ k) p
+      | None -> error p "there is no part .%s: a tuple's parts are .1, .2 and so on" (if String.length part > 20 then String.sub part 0 20 ^ "..." else part)
     end
     else if c = '.' && !i > 0 && !i + 1 < n && is_ident_start src.[!i + 1]
             && (is_ident src.[!i - 1] || src.[!i - 1] = ')') then begin
