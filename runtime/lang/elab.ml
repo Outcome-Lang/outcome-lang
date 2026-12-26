@@ -3103,19 +3103,46 @@ let resolve_types (decls : decl list) : decl list =
         | d -> d)
       decls
 
+(* The directory a sandboxed compile may take files from, besides std/: the entry
+   program's own, or the one set here ([ol] sets the server's, so the client it
+   serves shares its modules). *)
+let sandbox_dir : string option ref = ref None
+
+(* [full], every symbolic link followed, is a regular file under [dir] *)
+let file_under dir full =
+  match (Unix.realpath dir, Unix.realpath full) with
+  | d, f ->
+      let d = if String.ends_with ~suffix:Filename.dir_sep d then d else d ^ Filename.dir_sep in
+      String.starts_with ~prefix:d f && (Unix.stat f).Unix.st_kind = Unix.S_REG
+  | exception (Unix.Unix_error _ | Sys_error _) -> false
+
+(* The source of a sandboxed program is untrusted, and an error message shows a
+   part of the file it is about: so the paths it names never reach the files of
+   another program, or the builder's own. *)
+let sandbox_readable ~entry full =
+  file_under (Option.value ~default:(Filename.dirname entry) !sandbox_dir) full || file_under (std_dir ()) full
+
+(* The file [path] names in a [use] of a file in [dir] *)
+let module_file ~entry dir path p =
+  let full =
+    if String.length path > 4 && String.sub path 0 4 = "std/" then
+      Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
+    else if Filename.is_relative path then Filename.concat dir path
+    else path
+  in
+  (* one answer for "not there" and "not allowed", without a path of the host *)
+  if !sandbox && not (sandbox_readable ~entry full) then
+    error p "no module %s (a sandboxed program uses modules under its own directory and std/)" path;
+  if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
+  full
+
 let expand_uses (file : string) (decls : decl list) : decl list =
   let instances = Hashtbl.create 8 in
   (* [seen]: the files used so far. What an instance uses first is part of its copy, so
      it is not there for the program, or the next instance, to share. *)
   let rec go seen dir ~top decls =
     let locate path p =
-      let full =
-        if String.length path > 4 && String.sub path 0 4 = "std/" then
-          Filename.concat (std_dir ()) (String.sub path 4 (String.length path - 4))
-        else if Filename.is_relative path then Filename.concat dir path
-        else path
-      in
-      if not (Sys.file_exists full) then error p "no module %s (looked for %s)" path full;
+      let full = module_file ~entry:file dir path p in
       if not (List.mem full !modules_used) then modules_used := !modules_used @ [ full ];
       let k =
         match Hashtbl.find_opt module_index full with
@@ -7430,7 +7457,10 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   let client_file =
     match List.filter_map (function DServeClient (f, p) -> Some (f, p) | _ -> None) decls with
     | [] -> None
-    | [ fp ] -> Some fp
+    | [ (f, p) ] ->
+        if !sandbox && not (sandbox_readable ~entry:file (Filename.concat (Filename.dirname file) f)) then
+          error p "no client program %s (a sandboxed program's client is under its own directory)" f;
+        Some (f, p)
     | _ :: (_, p) :: _ -> error p "only one client program can be served"
   in
   let shares =
@@ -7758,8 +7788,10 @@ let compile ?(file = "") ?(browser = false) (src : string) : program =
       bad Codestyles.origin "source policies cannot defer checks to a runtime host";
     p.prog, p.init
   in
-  let dependencies = if browser || file = "" then [] else
-    Codestyles.check ~compile_policy ~std_dir:(std_dir ()) ~file ~src in
+  (* an admitted program passed its policy when the operator admitted it *)
+  let dependencies = if browser || file = "" || !Proofcache.admitted <> None then [] else
+    Codestyles.check ~compile_policy ~std_dir:(std_dir ()) ~module_file:(module_file ~entry:file)
+      ~sandbox:!sandbox ~file ~src in
   (* The playground uses unqualified main-file locations for editor markers. *)
   if browser || file = "" then Hashtbl.remove Ast.files 0 else Hashtbl.replace Ast.files 0 file;
   let p = compile_program ~file ~browser src in

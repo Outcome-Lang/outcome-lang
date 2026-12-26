@@ -629,7 +629,13 @@ let () =
     Liveness.no_cpu_limit := true
   end;
   (* --sandbox: the program may be untrusted (Elab.sandbox) *)
-  if Array.exists (( = ) "--sandbox") Sys.argv then Elab.sandbox := true;
+  if Array.exists (( = ) "--sandbox") Sys.argv then begin
+    Elab.sandbox := true;
+    match Array.to_list Sys.argv with
+    | _ :: "gen" :: _ :: file :: _ | _ :: ("check" | "run" | "worker" | "replay") :: file :: _ ->
+        Elab.sandbox_dir := Some (Filename.dirname file)
+    | _ -> ()
+  end;
   if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
   if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)

@@ -2511,6 +2511,8 @@ a prefix, or every paragraph and heading to have a `data-copy` label. Policies
 run against the current source even when behavioral proofs are cached. They run
 once, without application state or host effects; views and functions express
 the checks. The policy and its imports are watched after loading in dev mode.
+`OL_CODESTYLES=FILE` names the policy instead of the search, with paths relative to the
+entry point's directory. A sandboxed compile runs only a policy named that way.
 
 These are trusted source checks, separate from `always` proofs about application
 facts. They inspect reachable OL modules and authored template syntax, not
@@ -2936,6 +2938,11 @@ requests:
 
 - Every proof is checked again. Supplied `.ol-cache/*.proofs` files are ignored, and
   sandboxed compiles do not write proof cache files.
+- The program's files are the ones under its own directory. A `use` or `serve client` that
+  leads anywhere else (an absolute path, `..`, a symbolic link) is a compile error, except
+  `std/`. A client's modules may be anywhere under its server's directory.
+- A source policy (`codestyles.ol`) found beside the program is not run, since it may have
+  come with it. The policy of whoever runs `ol` is named by `OL_CODESTYLES=FILE`.
 - No ports (`extern`, `output ... to`) and no widgets: a sandboxed program has no code
   outside ol, and its client has no JavaScript of its own.
 - Its pages can only load from, connect to and submit to its own server. Every response

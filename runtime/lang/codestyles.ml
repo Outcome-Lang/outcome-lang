@@ -131,8 +131,8 @@ let directory_prefix dir =
   let dir = slash dir in
   if String.ends_with ~suffix:"/" dir then dir else dir ^ "/"
 
-let collect ~std_dir ~policy ~file ~src =
-  let root = directory_prefix (Filename.dirname policy) in
+let collect ~std_dir ~module_file ~root ~policy ~file ~src =
+  let root = directory_prefix root in
   let relative full =
     let path = slash full in
     if String.starts_with ~prefix:root path then String.sub path (String.length root) (String.length path - String.length root)
@@ -156,15 +156,8 @@ let collect ~std_dir ~policy ~file ~src =
         | DUse (target, p) | DUseAs (target, _, _, p)
         | DServeClient (target, p) ->
             let standard = String.starts_with ~prefix:"std/" target in
-            let dependency =
-              if standard then Filename.concat std_dir (String.sub target 4 (String.length target - 4))
-              else if Filename.is_relative target then Filename.concat (Filename.dirname full) target
-              else target
-            in
-            if not (Sys.file_exists dependency) then begin
-              Hashtbl.replace Ast.files 0 full;
-              error p "no module %s (looked for %s)" target dependency
-            end;
+            Hashtbl.replace Ast.files 0 full;
+            let dependency = module_file (Filename.dirname full) target p in
             (* Exempt the actual standard library, not a path such as
                std/../app/copy.ol that escapes it. *)
             let in_standard = standard && String.starts_with
@@ -177,14 +170,32 @@ let collect ~std_dir ~policy ~file ~src =
   visit file src;
   { facts = C.add_facts !facts []; paths = !paths; dependencies = List.rev !dependencies }
 
+(* The policy the person running ol names (OL_CODESTYLES=FILE), instead of the
+   one found above the program. *)
+let supplied () = match Sys.getenv_opt "OL_CODESTYLES" with Some f when f <> "" -> Some f | _ -> None
+
 (* [compile_policy] uses the normal compiler, with source-policy discovery
-   disabled. No host is started: only the pure evaluator consumes the AST facts. *)
-let check ~compile_policy ~std_dir ~file ~src =
-  match discover file with
+   disabled. No host is started: only the pure evaluator consumes the AST facts.
+   A policy compiles outside the sandbox, so a sandboxed compile never runs one
+   found beside the program, which may have come with it: only a supplied one. *)
+let check ~compile_policy ~std_dir ~module_file ~sandbox ~file ~src =
+  let policy =
+    match supplied () with
+    | Some f when Sys.file_exists f -> Some (canonical f)
+    | Some f -> error origin "no source policy %s (OL_CODESTYLES)" f
+    | None -> (
+        match discover file with
+        | Some found when sandbox ->
+            Printf.eprintf "note: source policy %s not checked: in a sandbox only the one named by OL_CODESTYLES is\n%!" found;
+            None
+        | p -> p)
+  in
+  match policy with
   | None -> []
   | Some policy when canonical file = policy -> []
   | Some policy ->
-      let sources = collect ~std_dir ~policy ~file ~src in
+      let root = Filename.dirname (if supplied () = None then policy else canonical file) in
+      let sources = collect ~std_dir ~module_file ~root ~policy ~file ~src in
       Hashtbl.replace Ast.files 0 policy;
       let prog, init = compile_policy policy (read policy) in
       let result = match C.tick 1_000_000 prog init sources.facts with

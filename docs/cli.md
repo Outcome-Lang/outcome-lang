@@ -21,7 +21,7 @@ Parse, elaborate, and check all declared contracts (`always`, `always next`, `ke
 | Flag | Description |
 | --- | --- |
 | `--strict` | Fail if any declared state/output outcome remains unproved (left to runtime monitoring). |
-| `--sandbox` | Check untrusted sandbox requirements: cost bounds, HTTP/egress confinement, no ports/widgets, no proof cache reads/writes. |
+| `--sandbox` | Check untrusted sandbox requirements: cost bounds, HTTP/egress confinement, no ports/widgets, modules only from the program's directory and `std/`, no proof cache reads/writes. |
 | `--admission` | Combined with `--sandbox --strict`: verify full HTTP sandbox admission (tick cost bound + Wasm startup memory ceiling) and print the deployment claim (`contract:tick_cost:memory_mib`). |
 | `--fresh` | Ignore `.ol-cache/` and re-run all proofs from scratch. |
 | `--deterministic` | Disable wall-clock proof timers so results depend strictly on step budgets (ideal for CI). |
@@ -136,6 +136,7 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_PYTHON` | Override Python interpreter used to launch `olnet.py` (`python3` / `python`). |
 | `OL_LIBSSL` | Explicit path to OpenSSL 3 `libssl` shared library (`libssl.so.3`, `libssl.3.dylib`, `libssl-3-x64.dll`) for `--tls-cert`/`--tls-key`. |
 | `OL_WS_PING_SECS` | WebSocket server ping keepalive interval in seconds (default `30`; `0` disables). |
+| `OL_CODESTYLES` | The source policy (`codestyles.ol`) to check programs against, instead of the nearest one above the entry point. The only policy a `--sandbox` compile runs. |
 | `OL_NO_CACHE` | Set to `1` to disable reading/writing `.ol-cache/` proof cache files. |
 | `OL_PROOF_WORKERS` | Number of parallel proof worker processes during `ol check`. |
 | `OL_PROOF_SECS` | Default per-obligation proof wall-clock timeout in seconds (default `60`). |

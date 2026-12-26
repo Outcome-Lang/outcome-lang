@@ -102,6 +102,8 @@ relation blocks, has already been expanded by the parser.
 
 Discovery starts beside the entry point and walks upward to the nearest
 `codestyles.ol`, stopping at a Git checkout/worktree boundary or filesystem root.
+`OL_CODESTYLES=FILE` names a policy instead; a sandboxed compile (`--sandbox`) runs
+only one named that way, because one found beside the program may have come with it.
 A nearer policy defines a separate project; policies are not inherited or
 combined. Paths are relative to the policy directory with `/` separators.
 Canonical paths prevent `copy/../elsewhere.ol` or a symlink from masquerading as
