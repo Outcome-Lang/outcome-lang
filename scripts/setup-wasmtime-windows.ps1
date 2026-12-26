@@ -1,8 +1,8 @@
 param([string]$Destination = (Join-Path $PSScriptRoot '../.ol-cache/wasmtime-windows'))
 $ErrorActionPreference = 'Stop'
-$version = '37.0.3'
+$version = '48.0.12'
 $name = "wasmtime-v$version-x86_64-windows-c-api"
-$checksum = '6456c2ef3dcf61dff6347bb822771c398d6a88418ae06bf7783dfe8fe68676a3'
+$checksum = '80895ddec6efef0d59efb3ea0cb5faac0d726d3c48f7e7fe800d0820bfbbfbdd'
 New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 $Destination = (Resolve-Path -LiteralPath $Destination).Path
 $archive = Join-Path $Destination "$name.zip"

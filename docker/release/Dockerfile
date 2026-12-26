@@ -10,9 +10,9 @@
 FROM ocaml/opam:debian-12-ocaml-5.3 AS builder
 USER root
 ARG TARGETARCH=amd64
-ARG WASMTIME_VERSION=37.0.3
-ARG WASMTIME_SHA256_AMD64=06ec412929b84c41671e89bc88745936367c8f87cc95266a43aed930ba1cf7e5
-ARG WASMTIME_SHA256_ARM64=a4c8adabc46e02ba15406141ad8f9a90ab1869e8f64359d58ad1e72bae7ea0d2
+ARG WASMTIME_VERSION=48.0.12
+ARG WASMTIME_SHA256_AMD64=90dc896b79480ac4725cad43cb2a3b9173eaf7501e3bdae919dc1c285723455c
+ARG WASMTIME_SHA256_ARM64=2c2407ed739838156898a7b07f66ff79785a50ecf05340e942b3ea5f29057423
 RUN apt-get update && apt-get install -y --no-install-recommends \
       curl xz-utils libsqlite3-dev libgmp-dev pkg-config m4 \
     && rm -rf /var/lib/apt/lists/*

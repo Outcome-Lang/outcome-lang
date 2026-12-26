@@ -103,9 +103,9 @@ let apply_fixes file (fixes : (Ast.pos * string) list) =
         String.sub s 0 o ^ text ^ String.sub s o (String.length s - o))
       src sorted
   in
-  let oc = open_out_bin file in
-  output_string oc out;
-  close_out oc;
+  (* beside the file and renamed: a stop halfway leaves the source as it was *)
+  let real = Unix.realpath file in
+  Proofcache.replace_file ~perm:((Unix.stat real).Unix.st_perm) real out;
   List.iter
     (fun ((p : Ast.pos), text) ->
       let shown = if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2) else String.trim text in
@@ -482,8 +482,8 @@ Usage:
   ol run FILE [OPTIONS]
   ol gen wasm FILE [OUT.wasm] [--strict] [--sandbox] [--memory-mib N]
   ol gen ts FILE [OUT.ts]
-  ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--timeout S] [--sandbox ...]
-  ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N]
+  ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--show-contract] [--timeout S] [--sandbox ...]
+  ol instances MANIFEST --sandbox --strict [--port N] [--bind HOST] [--key-file FILE] [--tls-cert FILE --tls-key FILE] [--idle-seconds S] [--max-warm N] [--shared-process]
   ol worker FILE --worker-key FILE [--listen [HOST:]PORT] [--workers N]
   ol replay FILE LOG [--against OLD.ol]
   ol --version | -V | version
@@ -496,6 +496,8 @@ Common options:
   --fresh                 Ignore proof cache and re-verify everything
   --check-budget N        Proof case-splitter step budget (default 1000000)
   --proof-secs S          Per-proof wall-clock timeout in seconds (0 = unlimited)
+  --check-secs S          Wall-clock limit for the whole check in seconds (0 = unlimited;
+                          default 300 with --sandbox, else none)
   --check-mb N            Memory limit for proof checking in MiB (0 = unlimited)
 
 Check options:
@@ -525,6 +527,8 @@ Run options:
   --worker-key FILE       Shared secret file for remote workers
   --secret NAME=HOST      Grant secret NAME exclusively to outbound host HOST
   --allow-cross-origin-post  Accept form posts from other sites' pages
+  --hosts LIST            Host names the server goes by; any other gets a 421
+  --accept-db-loss        Start on a damaged --db without what cannot be read
   --admitted DIR          Boot from pre-admitted bundle produced by --emit-admitted
   --cert ARTIFACT.wasm    Load and verify a certified carried-state Wasm artifact (.wasm + .olcert)
 
@@ -545,6 +549,9 @@ let parse_float_flag name v =
   match float_of_string_opt v with
   | Some x when Float.is_finite x -> x
   | _ -> Printf.eprintf "%s takes a number (got %S)\n" name v; exit 2
+
+(* the most a sandboxed program's check may take, unless --check-secs says *)
+let default_check_secs = 300.
 
 let validate_flags ~cmd ~bool_flags ~val_flags args =
   let rec loop = function
@@ -625,6 +632,23 @@ let () =
     | _ :: r -> limits r
     | [] -> ()
   in
+  (* --check-secs S, wherever it is: how long the whole check may take. In a
+     sandbox there is a limit without the flag: the program's author chose how
+     much there is to parse, prove and compile, and no limit on one step or one
+     proof bounds the sum. *)
+  let rec check_secs = function
+    | "--check-secs" :: n :: _ -> Some n
+    | _ :: r -> check_secs r
+    | [] -> Sys.getenv_opt "OL_CHECK_SECS"
+  in
+  let check_secs =
+    match check_secs (Array.to_list Sys.argv) with
+    | None -> if Array.exists (( = ) "--sandbox") Sys.argv then default_check_secs else 0.
+    | Some n -> (
+        match float_of_string_opt n with
+        | Some k when Float.is_finite k && k >= 0. -> k
+        | _ -> Printf.eprintf "--check-secs (or OL_CHECK_SECS) takes a number of seconds (0: no limit)\n"; exit 2)
+  in
   limits (Array.to_list Sys.argv);
   secs (Array.to_list Sys.argv);
   mb (Array.to_list Sys.argv);
@@ -650,6 +674,15 @@ let () =
   (* --allow-cross-origin-post: the server takes posts other sites' pages send
      (Server reads the variable, which a deployment can set instead) *)
   if Array.exists (( = ) "--allow-cross-origin-post") Sys.argv then Unix.putenv "OL_ALLOW_CROSS_ORIGIN_POST" "1";
+  (* --hosts LIST and --accept-db-loss: OL_HOSTS and OL_DB_ACCEPT_LOSS, for this run *)
+  let rec hosts = function
+    | "--hosts" :: l :: _ when l <> "" && l.[0] <> '-' -> Unix.putenv "OL_HOSTS" l
+    | "--hosts" :: _ -> prerr_endline "--hosts takes the host names the server goes by, separated by commas"; exit 2
+    | _ :: r -> hosts r
+    | [] -> ()
+  in
+  hosts (Array.to_list Sys.argv);
+  if Array.exists (( = ) "--accept-db-loss") Sys.argv then Unix.putenv "OL_DB_ACCEPT_LOSS" "1";
   (* --secret NAME=HOST, for ol run, and for ol check of what it will run: a
      secret the operator gives the program, for one host. A sandboxed program
      that runs gets no others. *)
@@ -672,6 +705,14 @@ let () =
     prerr_endline "--sandbox runs only proved programs, so it does not combine with --dev";
     exit 2
   end;
+  (match Array.to_list Sys.argv with
+   | _ :: "gen" :: _ :: file :: _ | _ :: ("check" | "run" | "worker" | "replay") :: file :: _ when check_secs > 0. ->
+       (try
+          Deadline.start ~seconds:check_secs
+            (Printf.sprintf "%s: refused: checking it took more than %g s, so nothing is admitted or started (the time limit%s; --check-secs N or OL_CHECK_SECS gives it longer, 0 has no limit)"
+               file check_secs (if !Elab.sandbox then " of a sandbox" else ""))
+        with Failure e -> prerr_endline e; exit 2)
+   | _ -> ());
   match Array.to_list Sys.argv with
   | _ :: "verify" :: file :: rest -> Certify.verify file rest
   | _ :: "instances" :: manifest :: rest ->
@@ -687,7 +728,7 @@ let () =
         | None, None -> None
         | _ -> prerr_endline "--tls-cert and --tls-key must be given together"; exit 2
       in
-      (try Instance_host.serve ?tls manifest
+      (try Instance_host.serve ?tls ~shared:(List.mem "--shared-process" rest) manifest
         ~port:(parse_int_flag "--port" (arg "--port" "8080" rest))
         ~bind:(arg "--bind" "127.0.0.1" rest) ~key_file:(arg "--key-file" "" rest)
         ~idle:(parse_float_flag "--idle-seconds" (arg "--idle-seconds" "60" rest))
@@ -716,7 +757,7 @@ let () =
   | _ :: "check" :: file :: rest ->
       validate_flags ~cmd:"ol check"
         ~bool_flags:[ "--strict"; "--fix"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
-        ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
+        ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
         rest;
       Genwasm.with_admission_gc (fun () ->
       let p = compile file in
@@ -742,6 +783,8 @@ let () =
            --admission the profile the HTTP instance host enforces at wake,
            and any claim a client made after its own check (Certify.admission).
            A client runs the same command without --emit-admitted. *)
+        let refuse_failure f = try f () with Failure e -> Printf.eprintf "%s: not admitted: %s\n%!" file e; exit 1 in
+        if emit rest <> None then refuse_failure (fun () -> Admitted.check_effects p);
         let compile memory =
           match emit rest with
           | Some dir -> Genwasm.register ~cache_dir:dir ~max_memory:memory ~fuel:(Server.fuel ()) p
@@ -751,13 +794,14 @@ let () =
         in
         let bounds, memory, contract = Certify.admission ~profile:admission ~file ~args:rest ~compile p in
         (* Nothing is published unless every check and claim above held. *)
-        Option.iter (fun dir -> Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs) (emit rest)
+        Option.iter (fun dir -> refuse_failure (fun () ->
+          Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs)) (emit rest)
       end)
   | _ :: "gen" :: "wasm" :: file :: rest ->
       let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
       validate_flags ~cmd:"ol gen wasm"
         ~bool_flags:[ "--strict"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--stopgap"; "--bounds"; "--tick-bound" ]
-        ~val_flags:[ "--memory-mib"; "--check-budget"; "--proof-secs"; "--check-mb";
+        ~val_flags:[ "--memory-mib"; "--check-budget"; "--proof-secs"; "--check-secs"; "--check-mb";
                      "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit" ]
         flag_args;
       (* A fixed proved-library cross-tick profile and an independently checked sidecar. *)
@@ -869,8 +913,8 @@ let () =
            | _ -> [])
       in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics" | "--allow-cross-origin-post") :: r -> opts port db r
-        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--dev" | "--sandbox" | "--deterministic" | "--metrics" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
+        | ("--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key") :: _ :: r -> opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
         | "--record" :: _ :: r -> opts port db r
@@ -889,7 +933,7 @@ let () =
       in
       Printf.printf "dev mode: running %s unproved (keys, answers and properties are checked on every tick until it is proved)\n%!" file;
       (try
-         (Genwasm.register ~fuel:(Server.fuel ()) p; Server.serve p ~bind ?tls ~port ~db_path ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
+         (Genwasm.register ~fuel:(Server.fuel ()) p; Deadline.stop (); Server.serve p ~bind ?tls ~port ~db_path ~client ?record:(record_opt rest) ~dir:(Filename.dirname file)
            ~dev:{ Server.files; main = file; recompile = quick; reprove })
        with Ast.Error (pos, msg) ->
          Printf.eprintf "%s: %s\n" (Ast.where file pos) (Ast.readable msg);
@@ -915,6 +959,7 @@ let () =
         | Some f -> (match Remote.read_key f with Ok k -> k | Error msg -> prerr_endline msg; exit 2)
         | None -> prerr_endline "ol worker needs --worker-key FILE (a shared secret the server holds too)"; exit 2
       in
+      Deadline.stop ();
       Server.serve_worker p ~host ~port ~key ~workers:(num "--workers" (min 8 (Pool.recommended ())))
   | _ :: "run" :: file :: rest ->
       let rec artifact = function "--admitted" :: dir :: _ -> Some dir | _ :: r -> artifact r | [] -> None in
@@ -928,8 +973,8 @@ let () =
       let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
-        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post") :: r -> opts port db r
-        | ("--admitted" | "--cert" | "--bind" | "--host" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--strict" | "--fix" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
+        | ("--admitted" | "--cert" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
@@ -971,6 +1016,7 @@ let () =
               Certify.load_certified ~file ~artifact_path:cert_wasm ?max_memory p
           | None ->
               Genwasm.register ?cache_dir:(artifact rest) ?max_memory ~fuel:(Server.fuel ()) p);
+         Deadline.stop ();
          Server.serve p ?admitted_bounds ~bind ?tls ~workers:(workers rest)
            ~remote_workers ?worker_key
            ~port ~db_path ~client

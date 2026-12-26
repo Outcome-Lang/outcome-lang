@@ -6,9 +6,9 @@ on:
       - 'v*'
   workflow_dispatch:
 
+# the builds run other people's packages: only the jobs that publish may write
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   verify-version:
@@ -16,8 +16,8 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
       - id: ver
@@ -34,7 +34,7 @@ jobs:
     needs: verify-version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: |
           sudo apt-get update
           sudo apt-get install -y libsqlite3-dev libgmp-dev libssl-dev pkg-config
@@ -49,7 +49,7 @@ jobs:
           tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
           echo "$wt_ver" > "$release/VERSION"
           echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
-      - uses: ocaml/setup-ocaml@v3
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson
@@ -69,7 +69,7 @@ jobs:
           cp runtime/ports/olnet.py "dist/${root}/share/outcome-lang/ports/"
           cp LICENSE THIRD_PARTY_NOTICES.md README.md VERSION "dist/${root}/"
           tar -C dist -czf "dist/${root}.tar.gz" "${root}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-x86_64
           path: dist/outcome-lang-*-linux-x86_64.tar.gz
@@ -78,12 +78,12 @@ jobs:
     needs: verify-version
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: brew install gmp sqlite pkg-config
       - name: Install pinned Wasmtime C API (macOS arm64)
         run: |
           wt_ver=$(sed -n 's/^ARG WASMTIME_VERSION=//p' docker/wasmrt/Dockerfile)
-          wt_sha="e4fc9dae876f6824d82d6466b2deba5ca5c258ad5e362a6a2398afa1cf6b1ebc"
+          wt_sha="68d78134443917d4b57c32c5c899f48a78d0c0916c82f12e448ee52ada45876d"
           release="wasmtime-v${wt_ver}-aarch64-macos-c-api"
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o wasmtime.tar.xz "https://github.com/bytecodealliance/wasmtime/releases/download/v${wt_ver}/${release}.tar.xz"
@@ -91,7 +91,7 @@ jobs:
           tar -xJf wasmtime.tar.xz "$release/include" "$release/lib/libwasmtime.a" "$release/LICENSE"
           echo "$wt_ver" > "$release/VERSION"
           echo "WASMTIME_DIR=$RUNNER_TEMP/$release" >> "$GITHUB_ENV"
-      - uses: ocaml/setup-ocaml@v3
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '5.3'
       - run: opam install -y dune zarith sqlite3 digestif yojson
@@ -127,7 +127,7 @@ jobs:
           cp runtime/ports/olnet.py "dist/${root}/share/outcome-lang/ports/"
           cp LICENSE THIRD_PARTY_NOTICES.md README.md VERSION "dist/${root}/"
           tar -C dist -czf "dist/${root}.tar.gz" "${root}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-macos-arm64
           path: dist/outcome-lang-*-macos-arm64.tar.gz
@@ -136,8 +136,8 @@ jobs:
     needs: verify-version
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ocaml/setup-ocaml@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ocaml/setup-ocaml@ff66428f72b64472e749b22e0ad4dded4b2ddca6 # v3.9.1
         with:
           ocaml-compiler: '5.3'
       - name: Install pinned Wasmtime C API (Windows x64)
@@ -179,7 +179,7 @@ jobs:
           Copy-Item runtime\ports\olnet.py $ports
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md, VERSION "dist\$root\"
           Compress-Archive -Path "dist\$root" -DestinationPath "dist\$root.zip" -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-windows-x86_64
           path: dist/outcome-lang-*-windows-x86_64.zip
@@ -191,15 +191,15 @@ jobs:
       run:
         working-directory: editors/vscode
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
       - run: npm ci
       - run: npm run typecheck && npm test && npm run test:browser && npm run package
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-vsix
           path: editors/vscode/outcome-lang-*.vsix
@@ -207,9 +207,11 @@ jobs:
   publish:
     needs: [verify-version, build-linux, build-macos, build-windows, build-vsix]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
           merge-multiple: true
@@ -218,13 +220,13 @@ jobs:
         run: |
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-bundle
           path: artifacts/*
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: artifacts/*
           generate_release_notes: true
@@ -233,17 +235,20 @@ jobs:
     needs: [verify-version]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push multi-arch production image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         env:
           VER: ${{ needs.verify-version.outputs.version }}
         with:

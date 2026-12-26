@@ -25,14 +25,52 @@ val last_error : unit -> string
 
 val compile : ?cache_dir:string -> string -> (modl, string) result
 (** [compile ?cache_dir bytes]: validates and compiles a Wasm binary
-    (Cranelift, opt-level speed). With [cache_dir], the native code is kept
-    in [cache_dir/<digest>.cwasm], keyed by a digest of wasmtime's version and
-    the bytes, and reused by later calls with the same bytes (a file that
-    fails to load is compiled again and replaced). *)
+    (Cranelift, opt-level speed; only the MVP, bulk memory and multi-value
+    are accepted). With [cache_dir], the native code is kept in
+    [cache_dir/<digest>.cwasm], keyed by a digest of wasmtime's version and
+    the bytes, and reused by later calls with the same bytes. Native code
+    is only read back through {!Cache}: from a directory no one else can
+    write, whole, with its digest checked; a file that fails is removed and
+    the module compiled again. The OCaml runtime lock is released while
+    Cranelift runs. *)
 
 val compile_file : ?cache_dir:string -> string -> (modl, string) result
-(** Like [compile], reading a portable Wasm file. Cache hits stream its digest
-    and load the native image directly, avoiding full-file OCaml copies. *)
+(** Like [compile], reading a portable Wasm file. Cache hits stream its
+    digest and read the checked native image once. *)
+
+(** Files this process may read back as its own earlier work: the comment
+    in wasmrt.ml says exactly what is and is not checked. *)
+module Cache : sig
+  val read : limit:int -> string -> string -> string option
+  (** [read ~limit dir name]: the payload [write] stored, when [dir] and
+      the file are [trusted], the payload is at most [limit] bytes and its
+      SHA-256 holds. A damaged file is removed. *)
+
+  val trusted : string -> (Unix.file_kind, string) result
+  (** The directory or file (not a link) at a path belongs to this user or
+      root and no one else can write it: its mode on POSIX, its access list
+      on Windows. [Error why] otherwise. OL_WASM_CACHE_SHARED=1: the operator
+      answers for it, and only what is there is looked at. *)
+
+  val write : string -> string -> string -> bool
+  (** [write dir name payload]: stores it ([dir] made with mode 0700 when
+      missing) through an exclusive temporary file, fsync and rename; false
+      when the cache cannot be used or written (never an exception). *)
+end
+
+val sizes : string -> int * int
+(** A module's bytes and its largest function's. [compile] refuses more than
+    the limits in force before Cranelift sees it. *)
+
+type size_limits = { module_bytes : int; function_bytes : int }
+
+val size_limits : size_limits ref
+(** 128 MiB, and 8 MiB for one function. *)
+
+val sandbox_sizes : size_limits
+(** 16 MiB, and 1 MiB for one function: what an untrusted program gets. *)
+
+val with_size_limits : size_limits -> (unit -> 'a) -> 'a
 
 val compile_channel : ?cache_dir:string -> in_channel -> (modl, string) result
 (** Compile from the start of an open, seekable module, including on cache misses. *)
@@ -40,10 +78,15 @@ val compile_channel : ?cache_dir:string -> in_channel -> (modl, string) result
 val instantiate : ?max_memory:int -> ?timeout_ms:int -> modl -> (inst, string) result
 (** A new instance of the module (no imports), in a store whose linear
     memory may grow to at most [max_memory] bytes (memory.grow past it
-    returns -1; default OL_WASM_MAX_MEMORY, else 1 GiB; <= 0: unlimited),
-    and whose calls trap (a bail: [None]) after about [timeout_ms]
-    milliseconds (epoch interruption, 10 ms granularity; default
-    OL_WASM_TIMEOUT_MS, else 5000; <= 0: no limit). *)
+    returns -1; default OL_WASM_MAX_MEMORY, else 1 GiB), which holds that
+    one instance, one memory and no table, and whose calls trap (a bail:
+    [None]) after about [timeout_ms] milliseconds of their thread's CPU time,
+    and at ten times that of wall time (epoch interruption, 10 ms
+    granularity; default OL_WASM_TIMEOUT_MS, else 5000; <= 0: no limit). There is no unlimited memory: [max_memory <= 0], or an
+    OL_WASM_MAX_MEMORY / OL_WASM_TIMEOUT_MS that is not such a number, is an
+    [Error]. So is an engine whose epoch timer could not be started.
+    The instance belongs to the domain that made it: used from another
+    domain, every operation fails (a bail) instead of racing. *)
 
 val free_instance : inst -> unit
 (** Immediately releases the instance's wasmtime store and linear memory
@@ -57,7 +100,9 @@ type view = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array
 val view : inst -> view
 (** The instance's memory itself, not a copy (empty without a memory).
     Valid only until the next call into the instance (memory.grow may move
-    it) and while the instance lives: read it at once. *)
+    it) and while the instance lives: read it at once, or check it with
+    [view_ok] before each use, and never keep it (or a closure over it)
+    longer than the instance. *)
 
 val func : inst -> string -> string -> (func, string) result
 (** [func i name sig]: the export [name], which must be a function of type
@@ -69,6 +114,10 @@ val call : func -> int array -> int option
     parameter takes the argument's low 32 bits; an i32 result is
     sign-extended). [Some r] ([Some 0] for no result), or [None] if it
     trapped, failed, or returned an i64 outside OCaml's int range. *)
+
+val call_u32 : func -> int array -> int option
+(** [call] for a function whose i32 result is an address or a size: the
+    result unsigned (0 .. 2^32-1). *)
 
 val mem_size : inst -> int
 (** The memory's size in bytes (0 without a memory). *)

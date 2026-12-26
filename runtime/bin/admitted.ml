@@ -23,8 +23,11 @@ let read f =
     (fun () -> really_input_string ic (in_channel_length ic))
 let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let file_hash f = hash (read f)
-let compiler_digest = lazy (file_hash Sys.executable_name)
-let compiler () = Lazy.force compiler_digest
+let compiler () = match Lazy.force Proofcache.build with
+  | Some digest -> digest
+  | None -> raise (Sys_error "cannot read this executable")
+(* one hash of the executable for every use of it *)
+let () = Girwasm.executable := compiler
 let magic = "OL-ADMITTED-4\n"
 let limit = 256 * 1024 * 1024
 
@@ -118,13 +121,32 @@ let manifest_of_cd t =
         m_bounds = bounds_of_cd bounds; m_memory = get_int memory; m_contract = get_str contract }
   | _ -> bad "an admission manifest has eleven parts"
 
+(* What is read back here stands for proofs: from a directory someone else can
+   write it would stand for theirs. *)
+let trusted path =
+  match Wasmrt.Cache.trusted path with
+  | Ok _ -> ()
+  | Error why -> failwith (Printf.sprintf "admitted artifact %s is not used: %s" path why)
+
+(* What an admitted artifact cannot start: its hosts make no outbound requests
+   and run no handler of the program's. Said when the artifact is made, so that
+   nothing is published that loading would refuse. *)
+let check_effects (p : Elab.program) =
+  if List.mem_assoc "%net" p.Elab.externs then
+    failwith "an admitted program cannot make outbound requests (to net): neither can the instances of ol instances. \
+              Without an artifact, ol run FILE --sandbox --strict runs it";
+  if p.Elab.externs <> [] || p.Elab.widgets <> [] then
+    failwith "an admitted program cannot have ports or widgets"
+
 (* ---------- writing ---------- *)
 
 (* [server_proofs] and [client_proofs]: Proofcache.snapshot after compiling
    each (ol check, before anything else is compiled). *)
 let write ?bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs =
   if not !Elab.sandbox then failwith "admitted artifacts require --sandbox --strict";
+  check_effects p;
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  trusted dir;
   let entry = Unix.realpath file in
   let client_deps =
     match p.Elab.client_file with
@@ -162,7 +184,9 @@ let compile_with proofs f =
 
 let load dir file =
   if not !Elab.sandbox then failwith "--admitted requires --sandbox --strict";
-  let bytes = Cdio.read_file ~limit (Filename.concat dir "program.admitted") in
+  let path = Filename.concat dir "program.admitted" in
+  trusted dir; trusted path;
+  let bytes = Cdio.read_file ~limit path in
   let n = String.length magic in
   if String.starts_with ~prefix:"OL-ADMITTED-" bytes && not (String.starts_with ~prefix:magic bytes) then
     failwith "admitted artifact was written by another version of ol: admit the program again (ol check --emit-admitted)";
@@ -186,8 +210,7 @@ let load dir file =
   let program = compile_with m.m_proofs file in
   if produced program <> m.m_produced then
     failwith "admitted artifact: the program compiled differently from its admission; rebuild";
-  if program.externs <> [] || program.widgets <> [] then
-    failwith "invalid sandbox admission capabilities";
+  check_effects program;
   let client =
     match program.Elab.client_file, m.m_client with
     | None, None -> None
@@ -202,4 +225,6 @@ let load dir file =
   Printf.printf "admitted artifact loaded: admission proofs reused from operator build\n%!";
   if m.m_memory < 65536 || m.m_memory > Girwasm.sandbox_memory_cap then
     failwith "invalid admitted memory budget";
+  Result.iter_error (fun why -> failwith ("invalid admitted artifact: " ^ why))
+    (Olart.Sandbox_budget.sound_bound m.m_bounds.Server.sd_w);
   program, client, Server.restore_sandbox program m.m_bounds, m.m_memory

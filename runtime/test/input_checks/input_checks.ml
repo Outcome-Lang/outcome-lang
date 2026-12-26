@@ -45,6 +45,22 @@ out(r,n-1) :- num(r,n), instruction(r,i), i == "-".
   assert (Olart.decode (Olart.encode art) = art);
   let server = Olc.Server.server_artifact p in
   assert (Olart.decode_server (Olart.encode_server server) = server);
+  (* a damaged artifact is refused as [Bad], whatever is wrong with it *)
+  let damaged decode text =
+    Random.init 7;
+    for _ = 1 to 4000 do
+      let b = Bytes.of_string text in
+      for _ = 0 to Random.int 3 do
+        Bytes.set b (Random.int (String.length text)) "0(): xz#-9_".[Random.int 11]
+      done;
+      match decode (Bytes.to_string b) with _ -> () | exception Olart.Bad _ -> ()
+    done in
+  damaged Olart.decode (Olart.encode art);
+  damaged Olart.decode_server (Olart.encode_server server);
+  (* a negative cost bound is under every limit: never one to admit by *)
+  let bound n = Olart.Sandbox_budget.sound_bound (Big_int_Z.big_int_of_int n) in
+  assert (Result.is_error (bound (-1)) && Result.is_error (bound min_int));
+  assert (Result.is_ok (bound 0) && Result.is_ok (bound max_int));
   List.iter (fun (n, op, expected) ->
     let facts = [("num", [z 1; z n]); ("instruction", [z 1; VStr op])] in
     assert (Olart.input_error p.Elab.input_contracts p.Elab.input_keys facts = None);
