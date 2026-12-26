@@ -238,6 +238,16 @@ out(rid, %s l from nil<Pos> with (v, acc) => if v > 0 then (%s l from acc with (
   List.iter (fun e -> require (overflows e) (e ^ ": the argument's own arithmetic must be reported"))
     [ "checked_add(a * a, b)"; "checked_add(a, b * b)"; "checked_sub(a, b + b)"; "checked_mul(a, b * b)"; "checked_neg(a + b)" ];
 
+  (* a sandbox's int(t), which looks at t before it reads it, is no arithmetic of the program's *)
+  let sandboxed e =
+    Elab.sandbox := true;
+    Fun.protect ~finally:(fun () -> Elab.sandbox := false) (fun () ->
+      (Elab.compile ~file:"int.ol" (Printf.sprintf
+        "input form(rid: int, key: str, value: str)\noutput out(rid: int, n: int)\nout(rid, n) :- form(rid, k, t), some(n) = int(%s)." e)).Elab.overflow_report)
+  in
+  require (sandboxed "t" = []) ("int(t) in a sandbox: " ^ String.concat "; " (sandboxed "t"));
+  require (sandboxed "slice(t, rid * rid, 3)" <> []) "arithmetic in int's argument must be reported";
+
   (* 12. checked_* against the definition: some(r) exactly where r is in range *)
   let in62 r = Z.leq min62 r && Z.leq r max62 in
   let opt r = if in62 r then C.VInr (C.VInt r) else C.VInl C.VUnit in

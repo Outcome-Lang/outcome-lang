@@ -5526,6 +5526,8 @@ let overflow_warnings cdecls (props : C.props) (rules : (C.rule * pos) list) : s
         (* checked_add, _sub, _mul and _neg stay in range themselves; their arguments need not *)
         | C.ELet ("%chk_a", a, C.ELet ("%chk_b", b, _)) -> walk st a; walk st b
         | C.ELet ("%chk_a", a, _) -> walk st a
+        (* fits_int's own sums are of 0 or 1 and small constants; the text it is about is looked at beside it *)
+        | C.ELet ("%neg", _, _) -> ()
         | C.EBin (((C.OAdd | C.OSub | C.OMul) as o), a, b) ->
             if not (is_const a && is_const b) then
               obs := (o, Option.map (fun (w, _, bs) -> (w e, bs)) st) :: !obs;
