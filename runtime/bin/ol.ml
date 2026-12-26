@@ -217,6 +217,7 @@ let costs_path file =
 let read_costs file =
   let _, path = costs_path file in
   let old = Hashtbl.create 64 in
+  if not !Elab.sandbox then
   (try
      let ic = open_in path in
      (try
@@ -246,12 +247,13 @@ let cost_report file (p : Elab.program) =
       | _ -> ())
     p.Elab.check_times;
   List.iter (fun (label, t) -> Hashtbl.replace old label t) p.Elab.check_times;
-  if Sys.getenv_opt "OL_NO_CACHE" <> Some "1" then
+  (* a sandboxed compile writes nothing beside the source, which is someone else's *)
+  if not (Proofcache.disabled || !Elab.sandbox) then
     try
       if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
-      let oc = open_out path in
-      Hashtbl.iter (fun l t -> Printf.fprintf oc "%s\t%.4f\n" l t) old;
-      close_out oc
+      let b = Buffer.create 4096 in
+      Hashtbl.iter (fun l t -> Printf.bprintf b "%s\t%.4f\n" l t) old;
+      Proofcache.replace_file path (Buffer.contents b)
     with Sys_error _ -> ()
 
 let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
@@ -563,6 +565,7 @@ let () =
        print_string help_text;
        exit 0
    | _ -> ());
+  Proofcache.random_bytes := Ol_platform.random_bytes;
   (* proofs in parallel (Par), on worker domains; OL_PROOF_WORKERS=1: one at a time *)
   (let n =
      match Option.bind (Sys.getenv_opt "OL_PROOF_WORKERS") int_of_string_opt with

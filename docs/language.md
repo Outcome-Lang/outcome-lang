@@ -2455,12 +2455,21 @@ holds when it does not.
 
 So proofs are remembered: within a compile (the compiler's own per-item proofs and the
 verified whole-program checks share them), and from one compile to the next in
-`.ol-cache/FILE.proofs` beside the program, keyed by a hash of the checker's build and the
-obligation. Editing one rule re-proves only what that rule, or a property or key it
+`.ol-cache/FILE.proofs` beside the program, keyed by a hash of the checker's
+build and the obligation. Editing one rule re-proves only what that rule, or a property or key it
 relies on, is part of: in a large multiplayer server/client app, a cold check proves
 hundreds of server and client obligations; after an edit, a handful. `ol check` reports it
 (`628 proofs reused from earlier compiles, 0 checked now`). `--fresh` proves everything again; `OL_NO_CACHE=1`
 neither reads nor writes the cache.
+
+A source tree can come from anyone, with a proof file in it, so a proof file is believed
+only if your own `ol` wrote it. It ends with an HMAC of its contents, under a key kept
+outside the tree: made the first time in `ol/proofcache.key` under `$XDG_CONFIG_HOME`,
+`~/.config` or `%APPDATA%`, or at `OL_CACHE_KEY_FILE`, or given as `OL_CACHE_KEY` (at least
+32 characters, for machines that share a cache). A file with no signature or another's is
+ignored, everything in it is proved again, and it is replaced. Where no key can be read or
+made, nothing is cached on disk. A signature only says who wrote the file: a CI job whose
+result matters should use `ol check --strict --fresh`.
 
 `--sandbox` also neither reads nor writes proof cache files. It starts each compile
 with no remembered proofs and rechecks every obligation, including the client's:
@@ -3543,7 +3552,7 @@ What happens when something goes wrong, and the limits:
 | `String.eqb`, `str_cmp`: answer equal for physically equal strings | sound by construction (strings are immutable) |
 | `SecondaryIndex.secondary_same`: physical identity of immutable row lists, then the extracted `facts_eqb` fallback (also what `RecIndex`, `SecondaryPatch`, the ordered buckets and the next step's sorted-list check `SecondaryTick.sorted_known` use to recognize unchanged rows) | trusted extraction shortcut; `runtime/test/secondary_index.ml` compares it with structural equality for shared, copied, changed and malformed rows. Bucket construction, lookup, exact scan-result equality and retained-row accounting are proved in `SecondaryIndex.v`; `SecondaryTick.v` connects the cache to the existing incremental tick proof |
 | integers as Zarith big integers (`ExtrOcamlZBigInt`) | standard library extraction; exact, no overflow |
-| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`); what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
+| the proof cache (`.ol-cache/`): that an obligation it remembers as holding was proved by this build's verified checker | trusted, small (`runtime/lang/proofcache.ml`), with whoever holds the user's key, which signs its files; what an obligation reads is proved (`Cache.v`); `--fresh`, `OL_NO_CACHE=1`, or `--sandbox` takes the disk cache out |
 | counterexamples, suggested fixes, dev mode, dev tools, replay | untrusted; they only explain, edit source the checker then checks, or show things |
 | `eventually` (the liveness checker `lcheck`, and `eventually_met` over runs) | proved in Rocq (`theories/Live.v`); the certificate search is untrusted |
 | a clock tick every second, and the time of each event (`time(rid, ms)`, the operating system's clock when it arrived) | trusted: the platform's timer and clock; `eventually ... on clock` counts on them (and on those ticks committing) to turn "the first clock tick whose time is at or after the deadline and that commits" into about a second after it; without `on clock`, nothing makes a tick come |

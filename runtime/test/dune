@@ -102,7 +102,7 @@
 (test
  (name sandbox_cache)
  (modules sandbox_cache)
- (libraries oc_core ollang unix)
+ (libraries oc_core ollang olcrypto unix)
  (action (run %{test} %{dep:../bin/ol.exe})))
 
 (test

@@ -23,7 +23,7 @@ Parse, elaborate, and check all declared contracts (`always`, `always next`, `ke
 | `--strict` | Fail if any declared state/output outcome remains unproved (left to runtime monitoring). |
 | `--sandbox` | Check untrusted sandbox requirements: cost bounds, HTTP/egress confinement, no ports/widgets, modules only from the program's directory and `std/`, no proof cache reads/writes. |
 | `--admission` | Combined with `--sandbox --strict`: verify full HTTP sandbox admission (tick cost bound + Wasm startup memory ceiling) and print the deployment claim (`contract:tick_cost:memory_mib`). |
-| `--fresh` | Ignore `.ol-cache/` and re-run all proofs from scratch. |
+| `--fresh` | Ignore `.ol-cache/` and re-run all proofs from scratch. Use it in CI, where the source (and any `.ol-cache/` in it) comes from others. |
 | `--deterministic` | Disable wall-clock proof timers so results depend strictly on step budgets (ideal for CI). |
 | `--report` | Print a structured requirements summary per state relation and route/request. |
 | `--show-core` | Print the lowered core rules, properties, keys, answers, and liveness obligations handed to the Rocq checkers. |
@@ -138,6 +138,8 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_WS_PING_SECS` | WebSocket server ping keepalive interval in seconds (default `30`; `0` disables). |
 | `OL_CODESTYLES` | The source policy (`codestyles.ol`) to check programs against, instead of the nearest one above the entry point. The only policy a `--sandbox` compile runs. |
 | `OL_NO_CACHE` | Set to `1` to disable reading/writing `.ol-cache/` proof cache files. |
+| `OL_CACHE_KEY_FILE` | File holding the key proof cache files are signed with (default `ol/proofcache.key` in the user's configuration directory, made when missing). Files signed with another key are proved again. |
+| `OL_CACHE_KEY` | That key itself (at least 32 characters), for machines that share a cache. |
 | `OL_PROOF_WORKERS` | Number of parallel proof worker processes during `ol check`. |
 | `OL_PROOF_SECS` | Default per-obligation proof wall-clock timeout in seconds (default `60`). |
 | `OL_LIVE_SECS` | CPU timeout for liveness (`eventually`) certificate search. |
