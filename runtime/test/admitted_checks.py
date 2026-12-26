@@ -87,6 +87,52 @@ with tempfile.TemporaryDirectory(prefix="ol-admitted-") as temp:
         require("admit the program again" in out and "Exception" not in out, "an old artifact: " + out)
     admitted.write_bytes(data)
 
+    # The artifact stands for proofs, so it is not read from, or written to, a place
+    # someone else can write, unless the operator answers for that.
+    def shared(value):
+        ENV.pop("OL_WASM_CACHE_SHARED", None)
+        if value:
+            ENV["OL_WASM_CACHE_SHARED"] = "1"
+    if os.name == "posix":
+        open_dir = root / "open"
+        open_dir.mkdir()
+        for target in (artifact, admitted, open_dir):
+            before = target.stat().st_mode & 0o777
+            target.chmod(0o777 if target.is_dir() else 0o666)
+            for answered in (False, True):
+                shared(answered)
+                if target is open_dir:
+                    out = ol(*admit, open_dir, expect=0 if answered else 1)
+                    require((open_dir / "program.admitted").exists() == answered, "an artifact in a directory anyone can write:\n" + out)
+                else:
+                    # a tick limit the artifact was not made for: refused only once it is read
+                    out = ol(*run, "--tick-limit", "5", expect=2)
+                    require(("sandbox limits changed" in out) == answered, "an artifact anyone can write:\n" + out)
+                require(answered or "writable by no one else" in out, "no reason given:\n" + out)
+            target.chmod(before)
+        shared(False)
+        link = root / "link"
+        link.symlink_to(artifact)
+        out = ol("run", source, "--sandbox", "--strict", *LIMITS, "--admitted", link, expect=2)
+        require("not a directory" in out, "a linked artifact directory:\n" + out)
+
+    # A program that makes outbound requests: loading refuses it, so admission says so
+    # and writes nothing, whichever other flags are given.
+    asks = root / "asks.ol"
+    asks.write_text('''input request(rid: int, method: str, path: str)
+input tick(rid: int) { answers rid by response(rid). }
+output response(rid: int, status: int, ctype: str, body: str) { key rid. }
+response(rid, 200, "text/plain", "ok") :- tick(rid).
+to net ping(note: str)
+  post "https://example.com/ping"
+  note from "hello"
+  when tick, request[path = "/ping"], "ok", "text/plain".
+ping(rid, "hello") :- request(rid, _, "/ping").
+''')
+    out = ol("check", asks, *admit[2:], root / "asks-artifact", expect=1)
+    require("cannot make outbound requests" in out, "an artifact for a program that makes requests:\n" + out)
+    require(not (root / "asks-artifact" / "program.admitted").exists(), "an artifact that cannot be loaded was written")
+
     # A program with an outcome that does not hold, and a proof file that says every
     # obligation does, signed with the user's own key: not admitted.
     bad = root / "bad.ol"

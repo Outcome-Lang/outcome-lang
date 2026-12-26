@@ -742,6 +742,8 @@ let () =
            --admission the profile the HTTP instance host enforces at wake,
            and any claim a client made after its own check (Certify.admission).
            A client runs the same command without --emit-admitted. *)
+        let refuse_failure f = try f () with Failure e -> Printf.eprintf "%s: not admitted: %s\n%!" file e; exit 1 in
+        if emit rest <> None then refuse_failure (fun () -> Admitted.check_effects p);
         let compile memory =
           match emit rest with
           | Some dir -> Genwasm.register ~cache_dir:dir ~max_memory:memory ~fuel:(Server.fuel ()) p
@@ -751,7 +753,8 @@ let () =
         in
         let bounds, memory, contract = Certify.admission ~profile:admission ~file ~args:rest ~compile p in
         (* Nothing is published unless every check and claim above held. *)
-        Option.iter (fun dir -> Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs) (emit rest)
+        Option.iter (fun dir -> refuse_failure (fun () ->
+          Admitted.write ~bounds ~memory ~contract dir file p client ~server_proofs ~client_proofs)) (emit rest)
       end)
   | _ :: "gen" :: "wasm" :: file :: rest ->
       let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
