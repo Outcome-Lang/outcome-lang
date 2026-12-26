@@ -197,10 +197,26 @@ let over_http ol =
   Server.set_db st (add_facts r.Devtools.start []);
   Server.pool := None;
   let replies = Hashtbl.create 1024 in
+  (* a client is told that its request failed; why is in the server's log *)
+  let logged = Hashtbl.create 64 in
+  let ic = open_in_bin srv_log in
+  (try
+     while true do
+       let l = input_line ic in
+       if String.starts_with ~prefix:"[request " l then
+         match (String.index_opt l ']', Server.find_sub l " failed: ") with
+         | Some i, Some j -> Hashtbl.replace logged (int_of_string (String.sub l 9 (i - 9))) (String.sub l (j + 9) (String.length l - j - 9))
+         | _ -> ()
+     done
+   with End_of_file -> close_in ic);
+  let why_differs = ref 0 in
   List.iter
     (fun (rid, ev) ->
       Server.enqueue st ~what:"" ~rid ev (fun res ->
-          let s, _, b = Server.respond rid res in
+          let s, _, b = Server.respond_public ~say:ignore ~what:"" rid res in
+          (match (res, Server.respond rid res) with
+           | Server.Failed _, (_, _, why) when Hashtbl.find_opt logged rid <> Some (Server.Metrics.one_line why) -> incr why_differs
+           | _ -> ());
           Hashtbl.replace replies (tag_of ev) (s, b)))
     r.Devtools.events;
   Server.drain st;
@@ -212,7 +228,8 @@ let over_http ol =
   Printf.printf "parallel over HTTP: %d concurrent clients, %d requests: %d replies differ from a serial replay in rid order; stored state %s the replay's (%d facts)\n%!"
     clients (List.length got) (List.length bad) (if same_state then "equals" else "DIFFERS FROM") (List.length (Server.db_of st));
   List.iteri (fun i (tag, (s, b)) -> if i < 5 then Printf.printf "  %s: got %d %S\n" tag s b) bad;
-  if bad <> [] || not same_state then exit 1
+  if !why_differs > 0 then Printf.printf "  %d reasons in the server's log differ from the replay's\n" !why_differs;
+  if bad <> [] || not same_state || !why_differs > 0 then exit 1
 
 (* ---------- 3. partitions, in process ---------- *)
 
