@@ -272,6 +272,41 @@ Proof.
   destruct (row_cmp a b); [apply IH | reflexivity | reflexivity].
 Qed.
 
+Lemma key_is_erase : forall k x, key_is (erase k) (erase x) = key_is k x.
+Proof. intros k x. unfold key_is. rewrite !first_below_erase. reflexivity. Qed.
+
+Lemma row_sat_erase : forall (p q : gv -> bool), (forall x, p (erase x) = q x) ->
+  forall t i, row_sat p (map erase t) i = row_sat q t i.
+Proof. intros p q H t i. unfold row_sat. rewrite nth_error_map. destruct (nth_error t i); [apply H | reflexivity]. Qed.
+
+Section LkExt.
+  Variables f g : nat -> bool.
+  Hypothesis E : forall i, f i = g i.
+  Lemma lk_halve_ext : forall d lo n, lk_halve d f lo n = lk_halve d g lo n.
+  Proof. induction d as [|d IH]; intros lo n; [reflexivity |]. cbn [lk_halve]. rewrite E, IH. reflexivity. Qed.
+  Lemma lk_search_ext : forall d lo hi, lk_search d f lo hi = lk_search d g lo hi.
+  Proof. induction d as [|d IH]; intros lo hi; [reflexivity |]. cbn [lk_search]. rewrite E, !IH. reflexivity. Qed.
+  Lemma lk_first_ext : forall len, lk_first f len = lk_first g len.
+  Proof. intros len. unfold lk_first. rewrite lk_halve_ext, E. reflexivity. Qed.
+  Lemma lk_run_ext : forall d len a c, lk_run d f len a c = lk_run d g len a c.
+  Proof.
+    induction d as [|d IH]; intros len a c; cbn [lk_run]; rewrite E; [rewrite lk_halve_ext | rewrite IH]; reflexivity.
+  Qed.
+End LkExt.
+
+Lemma lookup_first_erase : forall k t, lookup_first (erase k) (map erase t) = lookup_first k t.
+Proof.
+  intros k t. pose proof (row_sat_erase _ _ (first_below_erase false k) t) as E. unfold lookup_first. cbn zeta. rewrite length_map.
+  rewrite <- (lk_search_ext _ _ E), <- (lk_first_ext _ _ E). destruct k; reflexivity.
+Qed.
+
+Lemma lookup_erase : forall k t, lookup_rows (erase k) (map erase t) = map erase (lookup_rows k t).
+Proof.
+  intros k t. unfold lookup_rows, lookup_count. cbn zeta.
+  pose proof (row_sat_erase _ _ (key_is_erase k) t) as E.
+  rewrite lookup_first_erase, E, (lk_run_ext _ _ E), length_map, skipn_map, firstn_map. reflexivity.
+Qed.
+
 Lemma tab_rows_erase : forall g, tab_rows (erase g) = option_map (map erase) (tab_rows g).
 Proof. intros g. destruct g; try (rewrite erase_GA || rewrite erase_GRef); reflexivity. Qed.
 
@@ -478,6 +513,10 @@ Proof.
     cbn [map prim_sem]. rewrite !tab_rows_erase.
     destruct (tab_rows a) as [x|]; [| reflexivity]. destruct (tab_rows b) as [y|]; [| reflexivity].
     cbn [option_map]. rewrite tabs_eqb_erase. reflexivity.
+  - (* PLookup *) destruct vs as [|a [|b [|c vs]]]; [reflexivity | reflexivity | | reflexivity].
+    cbn [map]. rewrite !prim_lookup, tab_rows_erase.
+    destruct (tab_rows a) as [t|]; [| reflexivity]. cbn [option_map]. rewrite length_map.
+    destruct (in_range _); [| reflexivity]. cbn [option_map]. rewrite erase_GA, lookup_erase. reflexivity.
   - (* PArith *) cbn [prim_sem]. rewrite decs_erase. destruct (decs vs) as [ws|]; [| reflexivity].
     destruct (teval ws t) as [r|]; [| reflexivity]. destruct (enc r) as [g|] eqn:E; [| reflexivity].
     cbn [option_map]. rewrite (erase_refree g (enc_refree _ _ E)). reflexivity.

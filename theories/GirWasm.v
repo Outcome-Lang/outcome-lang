@@ -511,6 +511,7 @@ Definition prim_rt (p : prim) (ats : list gty) : option gty :=
   | PRowCmp _, [_; _] => Some YI
   | (PBsearch _ _ | PRBsearch _), [t; _] => option_map (fun _ => YI) (is_tab t)
   | PTabEq _, [a; b] => match is_tab a, is_tab b with Some _, Some _ => Some YB | _, _ => None end
+  | PLookup _, [t; _] => option_map YA (is_tab t)
   | PArith _, _ => if forallb (gty_eqb YI) ats then Some YI else None
   | PAppend _, YS :: _ => Some YS
   (* the fusion pass's rewrite 7, for the integer sum it makes ([GirFuseFold]) *)
@@ -964,7 +965,7 @@ Definition view_args (ats : list gty) (c : cst) : list instr * cst :=
      (combine ats (combine ks ks')), c2).
 
 Definition reads_tables (p : prim) : bool :=
-  match p with PToList | PLen | PGet | PBsearch _ _ | PRBsearch _ | PTabEq _ => true | _ => false end.
+  match p with PToList | PLen | PGet | PBsearch _ _ | PRBsearch _ | PTabEq _ | PLookup _ => true | _ => false end.
 
 (** A primitive on arguments of types [ats] on the stack. *)
 Definition cprim (p : prim) (ats : list gty) (c : cst) : option (gty * list instr * cst) :=

@@ -18,7 +18,7 @@
 From Stdlib Require Import ZArith NArith List Bool String Lia.
 From Stdlib Require Import Strings.Byte.
 From OC Require Import Types Order Rules Expr Gir WasmSub WasmPrims WasmArena WasmShow WasmArenaAlloc GirWasm WasmBridge WasmRows WasmSearch WasmMergeV WasmSortCall WasmPairs WasmEscape WasmJoin WasmStrInst WasmParse WasmCharLen.
-From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst WasmPrimTabEq.
+From OC Require GirWasmProof GirWasmBench WasmAppendP WasmAppendPCall WasmPrimCmp WasmTabFoldPCall WasmPrimCmpRow WasmGroupFoldPCall WasmClosure2 WasmClosureInst WasmPrimTabEq WasmLookupInst.
 From OC Require WasmPrimListEq WasmPrimChars WasmPrimLower WasmPrimSortW WasmPrimCmpStr WasmByte.
 From OC Require Import WasmArrList WasmInsRowsCode.
 From OC Require Import WasmPrimToList WasmPrimNil WasmPrimMergeL WasmPrimArrPtr.
@@ -927,6 +927,8 @@ Definition st_inst (p : prim) (ats : list gty) : option (gty * func) :=
   (* whether two tables hold the same rows, for the skip path's head flags
      ([WasmPrimTabEq.tabeq_st]: rows of [cmp_col] columns, or an empty-typed side) *)
   | PTabEq _, _ => WasmPrimTabEq.tabeq_st p ats
+  (* the rows of a sorted table with a key, as a part of it ([WasmLookupInst.lookup_st]) *)
+  | PLookup _, _ => WasmLookupInst.lookup_st p ats
   (* [chars] of a string: its one-byte strings, pointing into it ([WasmPrimChars]) *)
   | PUn OChars, [YS] => Some (YL YS, WasmPrimChars.f_chars)
   (* ASCII lower case ([WasmPrimLower]) *)
@@ -952,6 +954,7 @@ Proof.
   try exact (WasmTabFoldPCall.tabfold_st_ok _ _ _ _ _ H);
   try exact (WasmGroupFoldPCall.gfold_st_ok proved_lib_st _ _ _ _ eq_refl H);
   try exact (WasmPrimTabEq.tabeq_st_ok proved_lib_st _ _ _ _ eq_refl H);
+  try exact (WasmLookupInst.lookup_st_ok proved_lib_st _ _ _ _ eq_refl H);
   try exact (WasmPrimListEq.listeq_st_ok proved_lib_st _ _ _ _ H);
   injection H as <- <-;
   repeat match goal with E : ml_ready _ _ = true |- _ => apply ml_ready_spec in E as [-> [? [? ?]]] end;

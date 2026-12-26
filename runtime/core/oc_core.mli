@@ -9967,6 +9967,24 @@ val bs_fuel : int
 
 val first_below : bool -> gv -> gv -> bool
 
+val key_is : gv -> gv -> bool
+
+val row_sat : (gv -> bool) -> gv list -> int -> bool
+
+val lk_halve : int -> (int -> bool) -> int -> int -> int * int
+
+val lk_search : int -> (int -> bool) -> int -> int -> int
+
+val lk_first : (int -> bool) -> int -> int
+
+val lk_run : int -> (int -> bool) -> int -> int -> int -> int
+
+val lookup_first : gv -> gv list -> int
+
+val lookup_count : gv -> gv list -> int
+
+val lookup_rows : gv -> gv list -> gv list
+
 val row_below : gv -> gv -> bool
 
 val tab_rows : gv -> gv list option
@@ -10042,6 +10060,7 @@ type prim =
 | PBsearch of int * bool
 | PRBsearch of ty list
 | PTabEq of ty list
+| PLookup of int
 | PArith of ctree
 | PAppend of rpiece list
 | PGroupFold of ty list * ty * ctree * value
@@ -12597,6 +12616,47 @@ val f_tabeq_counts : func
 
 val tabeq_st : prim -> gty list -> (gty * func) option
 
+val num_key : gty -> bool
+
+val klt : gty -> int -> instr list
+
+val keq : gty -> int -> instr list
+
+val halve_pre : int -> int -> int -> int -> Big_int_Z.big_int -> instr list
+
+val halve_post : int -> int -> int -> instr list
+
+val halve_body :
+  int -> int -> int -> int -> Big_int_Z.big_int -> instr list -> instr list
+
+val few : Big_int_Z.big_int
+
+val step_code : int -> Big_int_Z.big_int -> instr list -> instr list
+
+val long_code : int -> Big_int_Z.big_int -> instr list -> instr list
+
+val count_code : int -> Big_int_Z.big_int -> instr list -> instr list
+
+val find_num : int -> Big_int_Z.big_int -> gty -> instr list
+
+val tail_num : int -> Big_int_Z.big_int -> gty -> instr list
+
+val str_test : int -> Big_int_Z.big_int -> instr list
+
+val str_post : int -> instr list
+
+val str_loop : int -> Big_int_Z.big_int -> instr list
+
+val find_str : int -> Big_int_Z.big_int -> instr list
+
+val tail_str : int -> Big_int_Z.big_int -> instr list
+
+val lookup_body : int -> Big_int_Z.big_int -> gty -> instr list
+
+val f_lookup : gty -> gty -> func
+
+val lookup_st : prim -> gty list -> (gty * func) option
+
 val f_tolist : func
 
 val f_nil_vec : func
@@ -13816,6 +13876,84 @@ val simp : int -> av list -> fact0 list -> ge -> ge
 val simp0 : ge -> ge
 
 val simp_prog : gprog -> gprog
+
+type vkind =
+| KBot
+| KAny
+| KDec
+| KRow
+| KPair of vkind * vkind
+| KList of vkind * bool
+| KTab of bool
+| KRaw
+
+val ab_le : vkind -> vkind -> bool
+
+val ab_join : vkind -> vkind -> vkind
+
+val ab_elt : vkind -> vkind
+
+val ab_part : vkind -> vkind
+
+val ab_tail : vkind -> vkind
+
+val ab_loop : vkind -> (vkind -> vkind) -> vkind
+
+val ab_tup : vkind list -> vkind
+
+val ab_proj : int -> vkind -> vkind
+
+val ab_prim : prim -> vkind list -> vkind
+
+val ab_enc_body : ge -> ge -> bool
+
+val ab_keeps : ge -> bool
+
+val ab_is_nil : ge -> bool
+
+val ab_is_raw : vkind -> bool
+
+val ab_is_srt : vkind -> bool
+
+val ab_of : vkind list -> vkind list -> ge -> vkind
+
+val lk_key_eqb : ge -> ge -> bool
+
+val lk_scan : ge -> ge -> ((int * int) * ge) option
+
+val lk_is_row : int -> int -> prim -> ge list -> bool
+
+val lk_view : int -> int -> ge -> ge option
+
+val ab_is_tab : vkind -> bool
+
+val lk_expr : vkind list -> ge -> ge
+
+val ab_defs : vkind list -> ge list -> vkind list
+
+val lk_defs : vkind list -> ge list -> ge list
+
+val lk_prog : vkind list -> gprog -> gprog
+
+val ab_outs : vkind list -> ge -> vkind list option
+
+val ab_prog_outs : vkind list -> gprog -> vkind list option
+
+val ab_ins : int -> vkind list -> vkind list
+
+val ab_nexts : int -> vkind list -> gprog -> vkind list option
+
+val ab_fits : vkind list -> vkind list -> bool
+
+val ab_closed : int -> vkind list -> gprog -> bool
+
+val ab_weaken : (vkind * vkind) -> vkind
+
+val ab_settle : int -> int -> vkind list -> gprog -> vkind list
+
+val lk_flags : int -> int -> gprog -> gprog -> vkind list option
+
+val lk_step : int -> int -> gprog -> gprog -> gprog
 
 val sw : Big_int_Z.big_int -> Big_int_Z.big_int -> value -> value
 

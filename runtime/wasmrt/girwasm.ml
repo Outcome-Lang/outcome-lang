@@ -522,9 +522,18 @@ let exp_report (ds : C.ge list) : C.ge list =
    results on every input: [simp_prog_eq]) *)
 let simp_on = Sys.getenv_opt "OL_WASM_SIMP" = Some "1"
 
-let fuse ?ni (p : C.gprog) : C.gprog =
+(* OL_WASM_LOOKUP=1 (opt-in): a carried step ([carried]: its codec) searches
+   a sorted table once for the rows with a key ([GirLookup.lk_step], proved:
+   [lk_codec_load], [lk_codec_tick]) *)
+let lookup_on = Sys.getenv_opt "OL_WASM_LOOKUP" = Some "1"
+
+let fuse ?ni ?carried (p : C.gprog) : C.gprog =
   let p = fuse0 ?ni p in
   let p = if simp_on then C.simp_prog p else p in
+  let p = match carried with
+    | Some k when lookup_on ->
+        C.lk_step (List.length k.C.gk_rels) (List.length k.C.gk_states) k.C.gk_load p
+    | _ -> p in
   (* Proven [GirRetain.retain_step_ok]: an unchanged replacement can keep
      the old row buffer. =0 is an A/B diagnostic, independent of fusion. *)
   (* Not under OL_WASM_LIB=proved unless asked for (OL_WASM_RETAIN=1): the
@@ -538,6 +547,10 @@ let fuse ?ni (p : C.gprog) : C.gprog =
     | _ -> p in
   if Sys.getenv_opt "OL_WASM_FUSE_EXP" = None then p
   else { C.gp_defs = exp_report (exp_app (List.map exp_rw p.C.gp_defs)); C.gp_main = exp_rw p.C.gp_main }
+
+(* A carried step, as compiled. *)
+let fuse_step (k : C.gcodec) : C.gprog =
+  fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) ~carried:k k.C.gk_step
 
 (* The module of [g]'s tick: its binary, and the input and output schemas. *)
 let tick_module (p : C.prog) (g : C.gcode) : (string * C.ty list list * C.ty list list, string) result =
@@ -641,7 +654,7 @@ let prim_str (p : C.prim) : string =
   | C.PMergeRows _ -> "PMergeRows" | C.PMinusRows _ -> "PMinusRows" | C.PRowEq -> "PRowEq" | C.PArr -> "PArr"
   | C.PToList -> "PToList" | C.PLen -> "PLen" | C.PGet -> "PGet" | C.PRowEnc _ -> "PRowEnc" | C.PRowDec _ -> "PRowDec"
   | C.PInsRows _ -> "PInsRows" | C.PRowCmp _ -> "PRowCmp" | C.PBsearch (_, u) -> if u then "PBsearchU" else "PBsearch" | C.PRBsearch _ -> "PRBsearch"
-  | C.PTabEq _ -> "PTabEq" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
+  | C.PTabEq _ -> "PTabEq" | C.PLookup _ -> "PLookup" | C.PArith _ -> "PArith" | C.PAppend _ -> "PAppend"
   | C.PGroupFold _ -> "PGroupFold" | C.PGroupFoldT _ -> "PGroupFoldT" | C.PClosure _ -> "PClosure"
 
 (* OL_WASM_FUSE_DUMP=2: constants and PAppend's pieces printed too *)
@@ -1197,7 +1210,7 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
 %!" (ge_str 6 k.C.gk_step.C.gp_main)
       end;
       if Sys.getenv_opt "OL_WASM_FUSE_DUMP" <> None then
-        List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step).C.gp_defs;
+        List.iteri (fun i d -> Printf.eprintf "fused step def %d: %s\n%!" i (ge_str 40 d)) (fuse_step k).C.gp_defs;
       if Sys.getenv_opt "OL_WASM_FUSE_DIAG" <> None then
         fuse_diag (List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step;
       let logged = ref [] in
@@ -1220,11 +1233,11 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
         else if keep_view then (fun lib st ld dm ins sts rows -> C.compile_carried_v lib st ld dm ins sts rsts rows)
         else C.compile_carried in
       match with_compile_gc ~outline:(use_structured || use_outline_flat) (fun () ->
-              compile lib (fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step) k.C.gk_load k.C.gk_dump ins sts rows) with
+              compile lib (fuse_step k) k.C.gk_load k.C.gk_dump ins sts rows) with
       | None ->
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then
-            diag_carried { k with C.gk_step = fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step } ins sts rows;
+            diag_carried { k with C.gk_step = fuse_step k } ins sts rows;
           Error carried_code_refusal
       | Some m -> (
           let m' = variants m in
@@ -1234,7 +1247,7 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
               (* The module above contains the fused step, so profiling slot
                  boundaries must be computed from that same program. *)
               prof_instrument !logged m m' { k with C.gk_step =
-                fuse ~ni:(List.length k.C.gk_rels + List.length k.C.gk_states) k.C.gk_step } ins sts
+                fuse_step k } ins sts
           in
           (* global 1 (the carried region's top) exported as "ctop", so the
              host reads it instead of calling [reset] (the reclaim check,
