@@ -4,7 +4,7 @@
 // the next declaration, so the rest of the file can still be navigated.
 
 import {
-  Column, Decl, EnumCase, Expr, ExprDesc, Head, Literal, MatchCase, Name, Param, Role, RouteSeg, TBool, THtml, TInt,
+  Column, Decl, EnumCase, Expr, ExprDesc, Head, Literal, MAX_TYPE_PARTS, MatchCase, Name, Param, Role, RouteSeg, Span, TBool, THtml, TInt,
   StackStmt, TStr, TUnit, Ty, UpdateKind, childExprs,
 } from "./ast";
 import { Comment, LexError, Token, showToken, tokenize } from "./lexer";
@@ -1030,6 +1030,18 @@ class Parser {
       const ty = this.parseType();
       this.expectSym(".");
       if (this.shared.aliases.has(name.name)) this.fail(`the type ${name.name} is named twice`, t);
+      // the types it names are written out in it: not without end
+      let parts = 0;
+      const count = (ty: Ty): void => {
+        if (++parts > MAX_TYPE_PARTS) this.fail(`the type ${name.name} has more than 10000 parts with the types it names written out`, t);
+        switch (ty.t) {
+          case "list": case "opt": count(ty.elem); break;
+          case "pair": count(ty.a); count(ty.b); break;
+          case "result": count(ty.ok); count(ty.err); break;
+          case "rec": ty.fs.forEach(([, x]) => count(x)); break;
+        }
+      };
+      count(ty);
       this.shared.aliases.set(name.name, ty);
       return done({ d: "type", name, ty });
     }
@@ -1446,13 +1458,16 @@ class Parser {
         sources.push({ rel, col, elem: elem() });
       } else sources.push({ rel, elem: elem() });
     };
-    const part = (): void => {
+    const headers: { name: string; span: Span; secret: boolean }[] = [];
+    /** a part of a header's value: whether it is a secret */
+    const part = (): boolean => {
       const t = this.peek();
-      if (t.kind === "string") this.advance();
-      else if (this.isIdent("secret")) { this.advance(); this.ident(); }
-      else this.fail(`expected a string or secret NAME but found ${showToken(t)}`);
+      if (t.kind === "string") { this.advance(); return false; }
+      if (this.isIdent("secret")) { this.advance(); this.ident(); return true; }
+      this.fail(`expected a string or secret NAME but found ${showToken(t)}`);
     };
     let meth: string | undefined;
+    let url = "";
     let when = false;
     let body: { template: string } | { blob: Name } | undefined;
     let reply: { fields: { name: Name; ty: Ty; parts?: number }[]; pos: number } | undefined;
@@ -1523,13 +1538,14 @@ class Parser {
       if (t.kind === "ident" && ["get", "post", "put", "patch", "delete"].includes(t.text) && t2.kind === "string") {
         if (meth) this.fail(`${name.name} has one method and URL`);
         meth = t.text.toUpperCase();
+        url = t2.text;
         this.advance();
         this.advance();
       } else if (this.isIdent("header") && t2.kind === "string") {
         this.advance();
         this.advance();
         this.expectSym("=");
-        this.sepBy(part, "++");
+        headers.push({ name: t2.text, span: { start: t2.start, end: t2.end }, secret: this.sepBy(part, "++").some((secret) => secret) });
       } else if (this.isIdent("body") && (t2.kind === "string" || this.isIdent("blob", t2))) {
         if (body) this.fail(`${name.name} has one body clause`);
         this.advance();
@@ -1557,7 +1573,7 @@ class Parser {
     if (!meth) throw new ParseError(p, name.end, `${name.name} needs a method and URL, like post "https://..."`);
     if (stop && !stream)
       throw new ParseError(p, name.end, `${name.name} has a stop when clause, but its reply is not a stream (reply stream sse, or reply stream lines)`);
-    return done({ d: "net", name, fields, sources, method: meth, body, reply, stream });
+    return done({ d: "net", name, fields, sources, method: meth, url, headers, body, reply, stream });
   }
 
   atLineStart(t: Token): boolean {

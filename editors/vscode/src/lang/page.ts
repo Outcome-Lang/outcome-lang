@@ -440,6 +440,11 @@ export function templateRules(
     for (const [a] of el.attrs)
       if (!pt.params.includes(a.name)) fail(p, `the part <${name}> has no parameter ${a.name} (its parameters: ${pt.params.join(", ")})`, a);
     uses++;
+    if (uses > 20_000) {
+      if (uses === 20_001)
+        fail(p, "the page uses its parts more than 20000 times (a part that uses another twice doubles it at each level): repeat with {for} instead", at);
+      return { binds: [], body: [] };
+    }
     const u = uses;
     const rn = (x: string) => (isVar(x) ? `${x}'${u}` : x);
     const tag = { pos: p, start: at.start, end: at.end };

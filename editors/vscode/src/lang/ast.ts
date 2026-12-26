@@ -240,6 +240,9 @@ export type Decl =
       /** the relations and columns its contract names (prompt from chat.text, when chat) */
       sources: { rel: Name; col?: Name; elem?: { key: Name; value: Expr } }[];
       method: string;
+      url: string;
+      /** its headers, and whether each carries a secret */
+      headers: { name: string; span: Span; secret: boolean }[];
       body?: { template: string } | { blob: Name };
       /** [reply json(text: str, n: int)]: a 2xx reply's JSON fields, which come in as NAME_data */
       reply?: { fields: { name: Name; ty: Ty; parts?: number }[]; pos: number };
@@ -390,6 +393,9 @@ export const unchecked = (d: Decl): Decl => (d.d === "checked" ? d.inner : d);
 export function litSpan(l: Literal): Span {
   return l.l === "expr" ? l.e : l;
 }
+
+/** The most parts a type has with the types it names written out, as the compiler limits it. */
+export const MAX_TYPE_PARTS = 10_000;
 
 /** Every sub-expression of [e], [e] first. */
 export function subExprs(e: Expr): Expr[] {

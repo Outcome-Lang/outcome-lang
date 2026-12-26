@@ -207,7 +207,10 @@ export function tokenize(src: string): LexResult {
       const start = i;
       i++;
       while (i < n && isDigit(src[i])) i++;
-      tokens.push({ kind: "proj", text: src.slice(start, i), num: Number(src.slice(start + 1, i)), start, end: i });
+      const part = src.slice(start + 1, i);
+      if (BigInt(part) > MAX_LITERAL)
+        errors.push({ start, end: i, message: `there is no part .${part.length > 20 ? part.slice(0, 20) + "..." : part}: a tuple's parts are .1, .2 and so on` });
+      tokens.push({ kind: "proj", text: src.slice(start, i), num: Number(part), start, end: i });
     } else if (c === "." && i > 0 && isIdentStart(src[i + 1] ?? "") && (isIdent(src[i - 1]) || src[i - 1] === ")")) {
       // r.title: a field, written right after what it is a field of (a "."
       // that ends a declaration is followed by a space or a line break)

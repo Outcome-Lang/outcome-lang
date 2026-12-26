@@ -212,8 +212,9 @@ export function partitionError(decls: Decl[], rules: RuleDecl[], rels: Map<strin
       }
     }
   }
-  // which relations can have facts in a tick with no event (Partition.live)
-  const live = new Set<string>([...(rels.has("tick") ? ["tick"] : []), ...[...rels.values()].filter((ri) => ri.role === "state").map((ri) => ri.name.name)]);
+  // which relations can have facts in a tick with no event (Partition.live): every
+  // tick has its id and the time
+  const live = new Set<string>([...["tick", "time"].filter((n) => rels.has(n)), ...[...rels.values()].filter((ri) => ri.role === "state").map((ri) => ri.name.name)]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const r of core)
