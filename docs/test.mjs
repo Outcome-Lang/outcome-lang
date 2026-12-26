@@ -2,9 +2,11 @@
 // (docs/play/olplay.bc.js, built by docs/build.sh): a figure compiles, or
 // with data-expect="error" does not; its tick lines parse and run, and the
 // ticks a figure lists in data-refused (1-based) are the only ones refused.
+// First, that ol-dom.js has the same rules here as in outcome-lang-web.
 //
 //   node docs/test.mjs [-v]
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +14,18 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const verbose = process.argv.includes("-v");
+
+// The rules of what a page may hold are the same in every copy of ol-dom.js:
+// here, and web/ol-dom.js in outcome-lang-web, whose tests/renderer.test.cjs
+// has the same number. To change them, change both files, then both numbers.
+const RULES = "388bd19cacc6cdf0b25ca4fe2e49bee2145bc7c6202f9031f3f519206375abf1";
+const dom = readFileSync(join(here, "assets", "ol-dom.js"), "utf8").replace(/\r\n/g, "\n");
+const rules = dom.slice(dom.indexOf("  // ---- what a page may hold, and where it may go ----\n"), dom.indexOf("  // ---- the end of what every copy has ----\n"));
+if (createHash("sha256").update(rules).digest("hex") !== RULES) {
+  console.log("FAIL the shared rules of docs/assets/ol-dom.js changed: change web/ol-dom.js in outcome-lang-web too, then RULES in both tests");
+  process.exit(1);
+}
+console.log("ok   ol-dom.js has the rules every copy has");
 
 const P = require(process.env.OL_PLAY_JS || join(here, "play", "olplay.bc.js")).OLPlay;
 globalThis.self = globalThis;
