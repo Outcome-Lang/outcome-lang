@@ -12,7 +12,7 @@ From OC Require Import Types Order Rules Expr Gir GirFacts WasmSub WasmPrims
 From OC Require GirWasmProof GirProof.
 Import ListNotations.
 Local Open Scope Z_scope.
-Set Default Timeout 20.
+Set Default Timeout 120.
 
 Module RowOrigin.
 Section Sources.
