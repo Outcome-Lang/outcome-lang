@@ -26,7 +26,13 @@
     [ExtrOcamlNativeString]; [nat] maps to machine ints. [nat] is used for
     fuel, step budgets, lengths, list positions, and small digit values
     ([Protocol.digit_of], [Platform.hexv]: at most 15), none of which come
-    near [max_int].
+    near [max_int]. A number that a program or a client writes is compared as
+    an integer before it becomes a [nat] ([Protocol.dec_len], [TopK.win_read],
+    [CostPlan.glen], [Bound.zbound]). Behind that, the two conversions fail
+    instead of wrapping: [PosDef.Pos.to_nat] (and so [Z.to_nat] and [N.to_nat]) runs
+    as Zarith's conversion, which raises [Failure] for a number that is no
+    machine int, and [N.of_nat] raises [Invalid_argument] for a negative one;
+    [runtime/test/long_numbers.ml] checks both, at the boundary too.
 
     Trusted realizations beyond the standard library's: [str_cmp] (proved a
     strict total order in [Order.v], as lexicographic comparison of character
@@ -65,7 +71,11 @@ Extraction Language OCaml.
    default recursive conversion increments once per unit, making generated
    page IDs (millions) stall cost analysis. This exact conversion allocates
    the corresponding binary natural directly. *)
-Extract Constant N.of_nat => "Big_int_Z.big_int_of_int".
+Extract Constant N.of_nat =>
+  "(fun n -> if n < 0 then invalid_arg ""N.of_nat: a machine integer overflowed"" else Big_int_Z.big_int_of_int n)".
+(* The other way, one bit at a time by definition (quadratic in a long
+   number), and without a check it would wrap past max_int. *)
+Extract Constant PosDef.Pos.to_nat => "Big_int_Z.int_of_big_int".
 (* These Nat aliases are not all covered by ExtrOcamlNatInt. Their unary
    definitions otherwise recurse once per unit of a bound. Comparison must
    also avoid computing S n, which can overflow at the machine boundary. *)
@@ -562,6 +572,7 @@ Extract Constant retag =>
 
 (* Keep integer constants as top-level values, built once. *)
 Extraction NoInline z_1 z_2 z_3 z_4 z_5 z_6 z_7 z_8 z_9 z_ten dec_bound z62 n64 fuel64 k_show1 k_show k16 grid_cell_limit.
+Extraction NoInline big_fuel short_digits big_base big_unit.
 
 (* The Wasm backend's host codec ([WasmCodec]: facts to and from a module's
    memory; runtime/wasmrt/wasmio.ml). [encode_rels_s] and [decode_rels] are
@@ -690,6 +701,7 @@ Extraction "runtime/core/oc_core.ml"
   CostAnalysis.nbd
   wdsN
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
+  show_int_ref parse_int parse_int_ref big_val big_val_ref dec_len dec_len_ref zbound CostPlan.glen TopK.win_read TopK.enum_win
   generative chars_cmp
   refutation_tokens read_refutation
   ArtifactTranslation.carried_artifact_translation_string

@@ -98,12 +98,9 @@ type uint1 =
 
 let pred = fun n -> Stdlib.max 0 (n-1)
 
-module Coq__1 = struct
- (** val add : int -> int -> int **)
+(** val add : int -> int -> int **)
 
- let rec add = (+)
-end
-include Coq__1
+let rec add = (+)
 
 (** val mul : int -> int -> int **)
 
@@ -1130,8 +1127,7 @@ module Pos =
 
   (** val to_nat : Big_int_Z.big_int -> int **)
 
-  let to_nat x =
-    iter_op Coq__1.add x (Stdlib.Int.succ 0)
+  let to_nat = Big_int_Z.int_of_big_int
 
   (** val of_succ_nat : int -> Big_int_Z.big_int **)
 
@@ -1443,10 +1439,6 @@ module N =
         m)
       n0
 
-  (** val succ : Big_int_Z.big_int -> Big_int_Z.big_int **)
-
-  let succ = Big_int_Z.succ_big_int
-
   (** val add :
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -1578,7 +1570,7 @@ module N =
 
   (** val of_nat : int -> Big_int_Z.big_int **)
 
-  let of_nat = Big_int_Z.big_int_of_int
+  let of_nat = (fun n -> if n < 0 then invalid_arg "N.of_nat: a machine integer overflowed" else Big_int_Z.big_int_of_int n)
 
   (** val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1 **)
 
@@ -11387,6 +11379,21 @@ let digits_str ds =
 
     ((digit_char d), acc)) ds ""
 
+(** val show_int_ref : Big_int_Z.big_int -> string **)
+
+let show_int_ref z1 =
+  (fun fO fp fn z -> let s = Big_int_Z.sign_big_int z in
+  if s = 0 then fO () else if s > 0 then fp z
+  else fn (Big_int_Z.minus_big_int z))
+    (fun _ -> "0")
+    (fun p -> digits_str (pos_digits p))
+    (fun p ->
+    (* If this appears, you're using String internals. Please don't *)
+  (fun (c, s) -> String.make 1 c ^ s)
+
+    ('-', (digits_str (pos_digits p))))
+    z1
+
 (** val z_1 : Big_int_Z.big_int **)
 
 let z_1 =
@@ -11434,6 +11441,13 @@ let z_7 =
 let z_8 =
   (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
     (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))
+
+(** val z_9 : Big_int_Z.big_int **)
+
+let z_9 =
+  ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))
 
 (** val z_ten : Big_int_Z.big_int **)
 
@@ -11524,6 +11538,85 @@ let dec_bound =
     (Big_int_Z.mult_int_big_int 2
     Big_int_Z.unit_big_int)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
+(** val big_fuel : int **)
+
+let big_fuel =
+  mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    0)))))))) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))))))
+
+(** val halve_go :
+    Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int list ->
+    Big_int_Z.big_int list **)
+
+let rec halve_go b0 l0 acc =
+  match l0 with
+  | [] -> acc
+  | y :: r ->
+    let qr = Z.div_eucl y b0 in halve_go b0 r ((snd qr) :: ((fst qr) :: acc))
+
+(** val big_digits :
+    int -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int list
+    option **)
+
+let rec big_digits fuel b0 n0 =
+  if Z.ltb n0 b0
+  then Some (n0 :: [])
+  else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> None)
+          (fun f ->
+          match big_digits f (Z.mul b0 b0) n0 with
+          | Some l0 ->
+            (match l0 with
+             | [] -> None
+             | y :: r ->
+               Some
+                 (rev_append
+                   (halve_go b0 r
+                     (if Z.ltb y b0
+                      then y :: []
+                      else let qr = Z.div_eucl y b0 in
+                           (snd qr) :: ((fst qr) :: [])))
+                   []))
+          | None -> None)
+          fuel)
+
+(** val pair_go :
+    Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int list ->
+    Big_int_Z.big_int list **)
+
+let rec pair_go b0 l0 acc =
+  match l0 with
+  | [] -> acc
+  | x :: l1 ->
+    (match l1 with
+     | [] -> x :: acc
+     | y :: r -> pair_go b0 r ((Z.add x (Z.mul b0 y)) :: acc))
+
+(** val big_value_ref :
+    Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int **)
+
+let rec big_value_ref b0 = function
+| [] -> Big_int_Z.zero_big_int
+| d :: r -> Z.add d (Z.mul b0 (big_value_ref b0 r))
+
+(** val big_value :
+    int -> Big_int_Z.big_int -> Big_int_Z.big_int list -> Big_int_Z.big_int **)
+
+let rec big_value fuel b0 l0 = match l0 with
+| [] -> Big_int_Z.zero_big_int
+| x :: l1 ->
+  (match l1 with
+   | [] -> x
+   | _ :: _ ->
+     ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> big_value_ref b0 l0)
+        (fun f ->
+        big_value f (Z.mul b0 b0) (rev_append (pair_go b0 l0 []) []))
+        fuel))
+
 (** val show_pos : Big_int_Z.big_int -> string **)
 
 let show_pos p =
@@ -11538,7 +11631,13 @@ let show_pos p =
            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
            (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
            (Stdlib.Int.succ 0))))))))))))))))))) p [])
-  else digits_str (pos_digits p)
+  else (match big_digits big_fuel z_ten p with
+        | Some ds ->
+          (fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+            (List.map digit_char_z ds)
+        | None -> digits_str (pos_digits p))
 
 (** val show_int : Big_int_Z.big_int -> string **)
 
@@ -11622,15 +11721,68 @@ let rec parse_digits l0 acc =
                  0)))))))))))))))))))))))))))))))))))))))))))))))))))
     else acc
 
-(** val parse_int : string -> Big_int_Z.big_int **)
+(** val parse_int_ref : string -> Big_int_Z.big_int **)
 
-let parse_int s =
+let parse_int_ref s =
   match (fun s -> List.init (String.length s) (fun i -> s.[i])) s with
   | [] -> Big_int_Z.zero_big_int
   | c :: l0 ->
     if (=) c '-'
     then Z.opp (parse_digits l0 Big_int_Z.zero_big_int)
     else parse_digits (c :: l0) Big_int_Z.zero_big_int
+
+(** val digit_z : char -> Big_int_Z.big_int option **)
+
+let digit_z c =
+  (* If this appears, you're using Ascii internals. Please don't *)
+ (fun f c ->
+  let n = Char.code c in
+  let h i = (n land (1 lsl i)) <> 0 in
+  f (h 0) (h 1) (h 2) (h 3) (h 4) (h 5) (h 6) (h 7))
+    (fun b0 b1 b2 b3 b4 b5 b6 b7 ->
+    if (&&) ((&&) ((&&) ((&&) (negb b7) (negb b6)) b5) b4)
+         (negb ((&&) b3 ((||) b2 b1)))
+    then Some
+           (if b3
+            then if b0 then z_9 else z_8
+            else if b2
+                 then if b1
+                      then if b0 then z_7 else z_6
+                      else if b0 then z_5 else z_4
+                 else if b1
+                      then if b0 then z_3 else z_2
+                      else if b0 then z_1 else Big_int_Z.zero_big_int)
+    else None)
+    c
+
+(** val scan_digits :
+    char list -> Big_int_Z.big_int list -> Big_int_Z.big_int list **)
+
+let rec scan_digits l0 acc =
+  match l0 with
+  | [] -> acc
+  | c :: l' ->
+    (match digit_z c with
+     | Some d -> scan_digits l' (d :: acc)
+     | None -> acc)
+
+(** val short_digits : int **)
+
+let short_digits =
+  mul (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ 0))))) (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+    (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))
+
+(** val parse_int : string -> Big_int_Z.big_int **)
+
+let parse_int s =
+  if (<=) (String.length s) short_digits
+  then parse_int_ref s
+  else let digits = fun l0 -> big_value big_fuel z_ten (scan_digits l0 []) in
+       (match (fun s -> List.init (String.length s) (fun i -> s.[i])) s with
+        | [] -> Big_int_Z.zero_big_int
+        | c :: l0 -> if (=) c '-' then Z.opp (digits l0) else digits (c :: l0))
 
 (** val escape_chars : char list -> char list **)
 
@@ -15160,10 +15312,53 @@ let cshape sa sd = match sd with
     (if bzero b0 then sa else join0 sa e))
 | _ -> SL (BAdd ((BC (Stdlib.Int.succ 0)), (BAdd ((flat sa), (flat sd)))))
 
+(** val big_base : Big_int_Z.big_int **)
+
+let big_base =
+  (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))))))))))))))))))))))))))))
+
+(** val big_unit : int **)
+
+let big_unit =
+  Z.to_nat big_base
+
+(** val zbound : Big_int_Z.big_int -> bexp option **)
+
+let zbound z1 =
+  if Z.ltb z1 big_base
+  then Some (BC (Z.to_nat z1))
+  else (match big_digits big_fuel big_base z1 with
+        | Some l0 ->
+          (match l0 with
+           | [] -> None
+           | d :: ds ->
+             Some
+               (fold_left (fun hi x -> BAdd ((BC (Z.to_nat x)), (BMul ((BC
+                 big_unit), hi)))) ds (BC (Z.to_nat d))))
+        | None -> None)
+
 (** val shape_of : value -> shape **)
 
 let rec shape_of v = match v with
-| VInt z1 -> SN (BC (Z.to_nat (Z.abs z1)))
+| VInt z1 ->
+  (match zbound (Z.abs z1) with
+   | Some b0 -> SN b0
+   | None -> SL (BC (vsize v)))
 | VPair (a, c) -> SP ((shape_of a), (shape_of c))
 | _ -> SL (BC (vsize v))
 
@@ -16355,12 +16550,7 @@ let db_fits d a s l0 =
 (** val wdsN : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let wdsN x =
-  N.succ
-    (N.div (N.add (N.log2 x) Big_int_Z.unit_big_int)
-      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-      Big_int_Z.unit_big_int)))))))
+  N.of_nat (zwords (Z.of_N x))
 
 (** val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int **)
 
@@ -20364,9 +20554,9 @@ let rec take_digits l0 = match l0 with
    | Some d -> let (ds, rest) = take_digits r in ((d :: ds), rest)
    | None -> ([], l0))
 
-(** val big_val : int list -> Big_int_Z.big_int **)
+(** val big_val_ref : int list -> Big_int_Z.big_int **)
 
-let big_val bs =
+let big_val_ref bs =
   fold_left (fun a d ->
     Z.add
       (Z.mul (Big_int_Z.mult_int_big_int 2
@@ -20374,6 +20564,15 @@ let big_val bs =
         (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) a)
       (Big_int_Z.big_int_of_int d))
     bs Big_int_Z.zero_big_int
+
+(** val big_val : int list -> Big_int_Z.big_int **)
+
+let big_val bs =
+  match skipn short_digits bs with
+  | [] -> big_val_ref bs
+  | _ :: _ ->
+    big_value big_fuel z_ten
+      (fold_left (fun acc d -> (Big_int_Z.big_int_of_int d) :: acc) bs [])
 
 (** val canon_bs : int list -> bool **)
 
@@ -20408,6 +20607,39 @@ let dec_int l0 = match l0 with
         | None -> None)
   else dec_nat l0
 
+(** val dec_len : char list -> (int * char list) option **)
+
+let dec_len l0 =
+  let (bs, after0) = take_digits l0 in
+  (match after0 with
+   | [] -> None
+   | c :: rest ->
+     if (&&) (Char.equal c ':') (canon_bs bs)
+     then let m = length rest in
+          if (<=) (length bs) (Stdlib.Int.succ m)
+          then let n0 = big_val bs in
+               if Z.leb n0 (Big_int_Z.big_int_of_int m)
+               then Some ((Z.to_nat n0), rest)
+               else None
+          else None
+     else None)
+
+(** val dec_len_ref : char list -> (int * char list) option **)
+
+let dec_len_ref l0 =
+  match dec_nat l0 with
+  | Some p ->
+    let (n0, l1) = p in
+    (match l1 with
+     | [] -> None
+     | c :: rest ->
+       if Char.equal c ':'
+       then if (<=) (Z.to_nat n0) (length rest)
+            then Some ((Z.to_nat n0), rest)
+            else None
+       else None)
+  | None -> None
+
 (** val dec_val : ty -> char list -> (value * char list) option **)
 
 let dec_val t0 l0 =
@@ -20424,23 +20656,15 @@ let dec_val t0 l0 =
      | Some p -> let (z1, rest) = p in Some ((VInt z1), rest)
      | None -> None)
   | TStr ->
-    (match dec_nat l0 with
+    (match dec_len l0 with
      | Some p ->
-       let (n0, l1) = p in
-       (match l1 with
-        | [] -> None
-        | c :: rest ->
-          if Char.equal c ':'
-          then let k0 = Z.to_nat n0 in
-               if (<=) k0 (length rest)
-               then Some ((VStr
-                      ((fun l ->
+       let (k0, rest) = p in
+       Some ((VStr
+       ((fun l ->
       let a = Array.of_list l in
       String.init (Array.length a) (fun i -> a.(i)))
-                        (firstn k0 rest))),
-                      (skipn k0 rest))
-               else None
-          else None)
+         (firstn k0 rest))),
+       (skipn k0 rest))
      | None -> None)
   | _ -> None
 
@@ -33952,6 +34176,20 @@ let enum_tree =
     (OSub, (CVar 0), (CConst (VInt Big_int_Z.unit_big_int)))), CNil)),
     pairs_body))))
 
+(** val enum_win :
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> value list
+    -> value list **)
+
+let rec enum_win lo hi k0 = function
+| [] -> []
+| x :: l' ->
+  if Z.ltb hi k0
+  then []
+  else if Z.leb lo k0
+       then (VPair ((VInt k0),
+              x)) :: (enum_win lo hi (Z.add k0 Big_int_Z.unit_big_int) l')
+       else enum_win lo hi (Z.add k0 Big_int_Z.unit_big_int) l'
+
 (** val vskip : int -> value -> value **)
 
 let rec vskip n0 v =
@@ -33980,10 +34218,10 @@ let rec venum_win lo hi k0 = function
     Big_int_Z.big_int -> Big_int_Z.big_int -> klist -> value list **)
 
 let win_read lo hi c =
-  let a = Z.to_nat lo in
-  if (<=) (dforce c.kl_len) a
+  if Z.leb (Big_int_Z.big_int_of_int (dforce c.kl_len)) lo
   then []
-  else venum_win lo hi (Big_int_Z.big_int_of_int a) (vskip a c.kl_val)
+  else let a = Z.to_nat lo in
+       venum_win lo hi (Big_int_Z.big_int_of_int a) (vskip a c.kl_val)
 
 (** val is_fst_of : int -> ctree -> bool **)
 
@@ -36475,7 +36713,8 @@ let glen = function
                | EConst (v, _) ->
                  (match v with
                   | VInt z1 ->
-                    if Z.leb Big_int_Z.zero_big_int z1
+                    if (&&) (Z.leb Big_int_Z.zero_big_int z1)
+                         (Z.ltb z1 big_base)
                     then Some (x, (Z.to_nat z1))
                     else None
                   | _ -> None)
@@ -39626,13 +39865,20 @@ let rec solveN cs sg =
   | [] -> sg
   | c :: cs' -> solveN cs' (updN sg c)
 
+(** val within0 : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
+
+let within0 x y =
+  (&&) (N.leb Big_int_Z.zero_big_int x) (N.leb x y)
+
 (** val checkN : bcon list -> (int -> Big_int_Z.big_int) -> bool **)
 
 let checkN cs sg =
   forallb (fun c ->
     match c with
-    | CGe (i, b0) -> N.leb (bevalN sg b0) (sg i)
-    | CLog (i, b0) -> N.leb (logkN (bevalN sg b0)) (sg i)) cs
+    | CGe (i, b0) -> within0 (bevalN sg b0) (sg i)
+    | CLog (i, b0) ->
+      let v = bevalN sg b0 in (&&) (within0 v v) (N.leb (logkN v) (sg i)))
+    cs
 
 (** val one_per_event : rel list **)
 
@@ -39692,19 +39938,20 @@ let limitsN cp s nin nst zl one0 j =
 let sandbox_symbols cp keys0 lims caps s nin nst zl =
   solveN (an_cons cp keys0 lims caps) (limitsN cp s nin nst zl one_per_event)
 
-(** val sandbox_ok :
-    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
-    list -> (int -> Big_int_Z.big_int) -> bool **)
-
-let sandbox_ok cp keys0 lims caps sg =
-  (&&) (an_ok cp keys0 lims) (checkN (an_cons cp keys0 lims caps) sg)
-
 (** val sandbox_W :
     cplan -> (rel * int list) list -> ((rel * int) * int) list -> (int ->
     Big_int_Z.big_int) -> Big_int_Z.big_int **)
 
 let sandbox_W cp keys0 lims sg =
   bevalN sg (an_W cp keys0 lims)
+
+(** val sandbox_ok :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> (int -> Big_int_Z.big_int) -> bool **)
+
+let sandbox_ok cp keys0 lims caps sg =
+  (&&) ((&&) (an_ok cp keys0 lims) (checkN (an_cons cp keys0 lims caps) sg))
+    (let w = sandbox_W cp keys0 lims sg in within0 w w)
 
 (** val vals_okb : (int -> Big_int_Z.big_int) -> value list -> bool **)
 
