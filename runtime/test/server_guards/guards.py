@@ -334,6 +334,8 @@ def connections():
         s.stop()
 
     s = Server("kv.ol", env={"OL_MAX_CONNS_PER_ADDR": "5"})
+    s.req("GET", "/")
+    time.sleep(0.5)  # the connections that found it up count until it has seen them go
     held = idle(s, 8)
     gone = [closed(c) for c in held]
     check(gone == [False] * 5 + [True] * 3, "8 connections of one address, with 5 allowed", gone)

@@ -2523,7 +2523,7 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>, fail: (pos
 }
 
 /** The name a declaration declares, or all of it when it has none. */
-const nameOf = (d: Decl): Span => ("name" in d ? d.name : d);
+const nameOf = (d: Decl): Span => ("name" in d && typeof d.name !== "string" ? d.name : d);
 
 /** What a declaration declares, when a program may declare it again, and all it says of it. */
 function repeatable(d: Decl): { what: string; says: unknown }[] {
@@ -2534,7 +2534,7 @@ function repeatable(d: Decl): { what: string; says: unknown }[] {
         { what: d.name.name, says: [d.role, d.cols] },
         ...(d.port ? [{ what: `the port of ${d.name.name}`, says: d.port.name.name }] : []),
       ];
-    case "fn": return [{ what: `fn ${d.name.name}`, says: [d.params, d.body] }];
+    case "fn": return [{ what: `fn ${d.name.name}`, says: [d.tparams ?? [], d.params, d.body] }];
     case "type": return [{ what: `type ${d.name.name}`, says: d.ty }];
     case "extern": return [{ what: `extern ${d.name.name}`, says: d.cmd }];
     case "share": return [{ what: `share ${d.name.name}`, says: d.to ?? null }];

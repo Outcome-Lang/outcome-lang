@@ -94,6 +94,12 @@ let () = if Array.exists (( = ) "--stopgap") Sys.argv then Elab.stopgap := true
 (* --check-overflow: prove all integer arithmetic stays within Wasm 62-bit range [-2^62, 2^62 - 1] *)
 let () = if Array.exists (( = ) "--check-overflow") Sys.argv then Elab.check_overflow := true
 
+(* The program's new text, beside its file and renamed (through a link, to what
+   it names): a stop halfway leaves the source as it was *)
+let replace_source file text =
+  let real = Unix.realpath file in
+  Proofcache.replace_file ~perm:((Unix.stat real).Unix.st_perm) real text
+
 let apply_fixes file (fixes : (Ast.pos * string * Elab.fix_kind) list) =
   let src = read_file file in
   let starts = ref [ 0 ] in
@@ -109,9 +115,7 @@ let apply_fixes file (fixes : (Ast.pos * string * Elab.fix_kind) list) =
         String.sub s 0 o ^ text ^ String.sub s o (String.length s - o))
       src sorted
   in
-  (* beside the file and renamed: a stop halfway leaves the source as it was *)
-  let real = Unix.realpath file in
-  Proofcache.replace_file ~perm:((Unix.stat real).Unix.st_perm) real out;
+  replace_source file out;
   List.iter
     (fun ((p : Ast.pos), text, _) ->
       let shown = if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2) else String.trim text in
@@ -166,9 +170,7 @@ let rec compile ?(round = 1) ?orig_src file =
     else begin
       if fix && round > 1 && read_file file <> orig_src then begin
         (* A narrowing fix broke a downstream obligation (e.g. answers totality): restore original file *)
-        let oc = open_out_bin file in
-        output_string oc orig_src;
-        close_out oc;
+        replace_source file orig_src;
         Printf.eprintf "%s: rolled back --fix because the resulting program still failed verification:\n" file
       end;
       Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
@@ -799,9 +801,7 @@ let () =
           end
           else if !write_in_place then begin
             if formatted <> src then begin
-              let oc = open_out_bin f in
-              output_string oc formatted;
-              close_out oc;
+              replace_source f formatted;
               Printf.printf "formatted %s\n" f
             end
           end

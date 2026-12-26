@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as d:
         os.link(f, Path(d) / "whole.before")
         link = Path(d) / "whole.link.ol"
         link.symlink_to(f)
-        r = check(link, "--fix")
+        r = check(link, "--fix", "--allow-narrowing")
         if r.returncode != 0 or f.read_text() == SRC or not link.is_symlink() or f.stat().st_mode & 0o777 != 0o640:
             fail("--fix through a link:\n" + r.stdout + r.stderr)
         if (Path(d) / "whole.before").read_text() != SRC:
