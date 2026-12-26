@@ -218,11 +218,10 @@ answers request(rid) by response(rid) else response(rid,204,"text/plain","").
                 log.flush();log.seek(0)
                 raise AssertionError('Standalone Wasm server did not start: '+log.read())
             require(solo_request('/increment','POST')[0]==204,'Standalone Wasm mutation failed')
-            try:
-                solo_request('/overflow','POST')
-                raise AssertionError('Standalone sandbox recovered from a Wasm trap')
-            except (http.client.RemoteDisconnected, ConnectionResetError):
-                pass
+            # its client is told that it failed, and nothing else; then the server ends
+            status,body=solo_request('/overflow','POST')
+            require(status==500 and 'Wasm' not in body and 'overflow' not in body,
+                f'Standalone sandbox answered a Wasm trap with {status} {body!r}')
             require(process.wait(timeout=10)!=0,'Standalone sandbox did not stop on a trap')
             log.flush();log.seek(0); output=log.read()
             require('sandbox Wasm execution failed' in output and 'differs from ist_tick' not in output,

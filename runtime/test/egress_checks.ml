@@ -155,8 +155,9 @@ other(rid, "q") :- request(rid, _, "/x").|}
     [ (("Set-Cookie", "sid=1; HttpOnly"), true, true); (("Cache-Control", "no-store"), true, true);
       (("Access-Control-Allow-Origin", "*"), true, false); (("Refresh", "0; url=https://evil.example"), true, false);
       (("Link", "<https://evil.example>; rel=preload"), true, false); (("Content-Length", "0"), false, false);
-      (("content-security-policy", "default-src *"), false, false); (("Location", "https://evil.example"), false, false);
-      (("Referrer-Policy", "unsafe-url"), true, false); (("Set-Cookie", "a=1\r\nLocation: x"), false, false);
+      (("content-security-policy", "default-src 'none'"), true, false); (("Location", "https://evil.example"), false, false);
+      (("Referrer-Policy", "unsafe-url"), true, false); (("Set-Cookie", "a=1; Domain=example.com"), true, false);
+      (("Set-Cookie", "a=1\r\nLocation: x"), false, false);
       (("Bad Name", "x"), false, false); (("", "x"), false, false) ];
   print_endline "egress: programs add only their own headers, and a sandboxed one only those that send nothing away";
   (* A client can turn anything shown to it into both a message and a bit

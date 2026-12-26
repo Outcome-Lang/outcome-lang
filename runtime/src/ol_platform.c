@@ -3,6 +3,8 @@
    - Monotonic boot-relative uptime including suspend (CLOCK_BOOTTIME / mach_continuous_time / GetTickCount64)
    - Boot session identifier (Linux /proc/sys/kernel/random/boot_id, macOS kern.bootsessionuuid)
    - Dual-stack IPV6_V6ONLY socket option
+   - Pipes whose writes do not wait
+   - How many descriptors the process may have
    - Process shutdown flag (Unix SIGINT/SIGTERM, Windows SetConsoleCtrlHandler) */
 
 #define _GNU_SOURCE
@@ -21,6 +23,7 @@
 #else
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <time.h>
@@ -85,6 +88,18 @@ value ol_reset_shutdown(value unit)
   (void)unit;
   ol_shutdown_flag = 0;
   return Val_unit;
+}
+
+/* ulimit -n; the largest int where there is none */
+value ol_fd_limit(value unit)
+{
+  (void)unit;
+#ifndef _WIN32
+  struct rlimit r;
+  if (getrlimit(RLIMIT_NOFILE, &r) == 0 && r.rlim_cur != RLIM_INFINITY && r.rlim_cur < (rlim_t)Max_long)
+    return Val_long((intnat)r.rlim_cur);
+#endif
+  return Val_long(Max_long);
 }
 
 value ol_random_bytes(value v_len)
@@ -239,6 +254,22 @@ value ol_set_ipv6_v6only(value v_fd, value v_only)
 #else
   int fd = Int_val(v_fd);
   (void)setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &flag, sizeof(flag));
+#endif
+  return Val_unit;
+}
+
+value ol_set_nonblock_pipe(value v_fd)
+{
+#ifdef _WIN32
+  DWORD mode = PIPE_NOWAIT;
+  if (!SetNamedPipeHandleState(Handle_val(v_fd), &mode, NULL, NULL)) {
+    win32_maperr(GetLastError());
+    uerror("SetNamedPipeHandleState", Nothing);
+  }
+#else
+  int fd = Int_val(v_fd);
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) uerror("fcntl", Nothing);
 #endif
   return Val_unit;
 }

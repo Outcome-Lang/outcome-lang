@@ -198,7 +198,9 @@ let recording_magic = "ol recording 3\n"
 let record_limit = 1 lsl 30
 
 let start_recording path (state : db) last_rid =
-  let oc = open_out_bin path in
+  (* it holds the state, and every request with its form fields and cookies:
+     only this user reads a file made here *)
+  let oc = open_out_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600 path in
   output_string oc recording_magic;
   Cdio.output_record oc (Cdio.node 0 [ db_to_cd state; Cdio.int last_rid ]);
   flush oc;

@@ -35,4 +35,8 @@ let () =
   must_reject "non-minimal 64-bit" "\x81\xff\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x00hello";
   (* Unmasked client frame *)
   must_reject "unmasked" "\x81\x05hello";
+  must_reject "reserved bit" "\xc1\x80\x00\x00\x00\x00";
+  must_reject "unknown opcode" "\x83\x80\x00\x00\x00\x00";
+  must_reject "long control frame" "\x89\xfe\x00\x7e\x00\x00\x00\x00";
+  must_reject "fragmented control frame" "\x09\x80\x00\x00\x00\x00";
   print_endline "websocket: sha1, handshake key and framing agree with known values"

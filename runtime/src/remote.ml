@@ -315,16 +315,27 @@ let serve_worker (p : Elab.program) ~host ~port ~key ~(pool : Pool.t option) ~(s
   Unix.setsockopt sock Unix.SO_REUSEADDR true;
   Unix.bind sock (Unix.ADDR_INET (addr, port));
   Unix.listen sock 4;
+  (* a connection that cannot be accepted (its client has left, or there is no
+     descriptor for it) does not end the worker *)
+  let rec accept () =
+    match Unix.accept ~cloexec:true sock with
+    | fd, _ -> fd
+    | exception Unix.Unix_error ((Unix.EINTR | Unix.ECONNABORTED), _, _) -> accept ()
+    | exception Unix.Unix_error (e, _, _) ->
+        Printf.printf "worker: a connection could not be accepted: %s\n%!" (Unix.error_message e);
+        Unix.sleepf 0.5;
+        accept ()
+  in
   let cap = match pool with Some pl -> Pool.size pl | None -> 1 in
   let id = program_id p in
   Printf.printf "worker: waiting for a server on %s:%d (%d ticks at once)\n%!" host port cap;
   while true do
-    let fd, _ = Unix.accept sock in
-    Unix.setsockopt fd Unix.TCP_NODELAY true;
-    Unix.setsockopt_float fd Unix.SO_RCVTIMEO 10.;
-    Unix.setsockopt_float fd Unix.SO_SNDTIMEO 10.;
-    let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
+    let fd = accept () in
     (match
+       Unix.setsockopt fd Unix.TCP_NODELAY true;
+       Unix.setsockopt_float fd Unix.SO_RCVTIMEO 10.;
+       Unix.setsockopt_float fd Unix.SO_SNDTIMEO 10.;
+       let ic = Unix.in_channel_of_descr fd and oc = Unix.out_channel_of_descr fd in
        let dl = Unix.gettimeofday () +. 10. in
        let link = open_link ~key ~listener:true ~deadline:dl fd ic oc in
        (match receive ~limit:4096 ~deadline:dl link with
