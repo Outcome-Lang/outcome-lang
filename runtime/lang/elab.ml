@@ -3054,9 +3054,10 @@ let resolve_types (decls : decl list) : decl list =
       decls
 
 let expand_uses (file : string) (decls : decl list) : decl list =
-  let seen = Hashtbl.create 8 in
   let instances = Hashtbl.create 8 in
-  let rec go dir ~top decls =
+  (* [seen]: the files used so far. What an instance uses first is part of its copy, so
+     it is not there for the program, or the next instance, to share. *)
+  let rec go seen dir ~top decls =
     let locate path p =
       let full =
         if String.length path > 4 && String.sub path 0 4 = "std/" then
@@ -3086,7 +3087,7 @@ let expand_uses (file : string) (decls : decl list) : decl list =
               if Hashtbl.mem seen full then []
               else begin
                 Hashtbl.replace seen full ();
-                let ds = go (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
+                let ds = go seen (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
                 if List.exists (function DParam _ | DParamConst _ | DExport _ -> true | _ -> false) ds then
                   error p "%s has parameters: use it as an instance (use %S as NAME with ...)" path path;
                 ds
@@ -3095,7 +3096,7 @@ let expand_uses (file : string) (decls : decl list) : decl list =
               if Hashtbl.mem instances m then error p "there is already an instance called %s" m;
               Hashtbl.replace instances m ();
               let full, k = locate path p in
-              let mdecls = go (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
+              let mdecls = go (Hashtbl.copy seen) (Filename.dirname full) ~top:false (Parser.parse_program ~base:(k * module_lines) (read_text full)) in
               let ds, priv = instantiate m args p mdecls in
               hidden := !hidden @ priv;
               ds
@@ -3120,18 +3121,40 @@ let expand_uses (file : string) (decls : decl list) : decl list =
       decls;
     out
   in
-  let all = go (Filename.dirname file) ~top:true decls in
-  (* identical repeats of a relation or function are the same declaration *)
-  let same a b =
+  let all = go (Hashtbl.create 8) (Filename.dirname file) ~top:true decls in
+  (* The same declaration again is one declaration (a module declares the relations it
+     reads), positions aside. Two that differ are an error that names both: keeping one
+     of them would give the other file's rules and properties a meaning that file does
+     not say. *)
+  let rec bare (e : expr) =
+    let e = map_expr_children bare e in
+    let nowhere = { line = 0; col = 0 } in
+    match e.e with
+    | EMatchCases (a, cs) -> { e = EMatchCases (a, List.map (fun (k, xs, b, _) -> (k, xs, b, nowhere)) cs); pos = nowhere }
+    | _ -> { e with pos = nowhere }
+  in
+  (* what two declarations of one name are called, and whether they say the same *)
+  let repeats a b =
     match (a, b) with
-    | DRel (r1, n1, c1, _), DRel (r2, n2, c2, _) -> r1 = r2 && n1 = n2 && c1 = c2
-    | DFn (n1, a1, _, _), DFn (n2, a2, _, _) -> n1 = n2 && a1 = a2
-    | _ -> false
+    | DRel (r1, n1, c1, _), DRel (r2, n2, c2, _) when n1 = n2 -> Some (n1, r1 = r2 && c1 = c2)
+    | DFn (n1, a1, b1, _), DFn (n2, a2, b2, _) when n1 = n2 -> Some ("fn " ^ n1, a1 = a2 && bare b1 = bare b2)
+    | DType (n1, t1, _), DType (n2, t2, _) when n1 = n2 -> Some ("type " ^ n1, t1 = t2)
+    | DExtern (n1, c1, _), DExtern (n2, c2, _) when n1 = n2 -> Some ("extern " ^ n1, c1 = c2)
+    | DPort (r1, _, p1, _), DPort (r2, _, p2, _) when r1 = r2 -> Some ("the port of " ^ r1, p1 = p2)
+    | DShare (n1, s1, _), DShare (n2, s2, _) when n1 = n2 -> Some ("share " ^ n1, s1 = s2)
+    | DPrefer (k1, r1, _), DPrefer (k2, r2, _) when r1 = r2 -> Some ("prefer for " ^ r1, k1 = k2)
+    | DLimit (r1, k1, _), DLimit (r2, k2, _) when r1 = r2 -> Some ("limit " ^ r1, k1 = k2)
+    | _ -> None
   in
   let rec dedup acc = function
     | [] -> List.rev acc
-    | d :: rest when (match d with DRel _ | DFn _ -> true | _ -> false) && List.exists (same d) acc -> dedup acc rest
-    | d :: rest -> dedup (d :: acc) rest
+    | d :: rest -> (
+        match List.find_map (fun d' -> Option.map (fun r -> (d', r)) (repeats d' d)) acc with
+        | None -> dedup (d :: acc) rest
+        | Some (_, (_, true)) -> dedup acc rest
+        | Some (d', (what, false)) ->
+            error (decl_pos d) "%s is declared twice, and the two differ (the other is at %s): give one of them another name" what
+              (show_pos (decl_pos d')))
   in
   dedup [] all
 
@@ -5918,7 +5941,11 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   (* a call of a built-in's name is the built-in, so a function of that name
      could never be called *)
   List.iter
-    (fun (n, (_, _, p)) -> if List.mem n builtin_names then error p "%s is a built-in function; name this function differently" n)
+    (fun (n, (_, _, p)) ->
+      if List.mem n (builtin_names @ [ "safe_div"; "safe_mod" ]) then
+        error p "%s is a built-in function; name this function differently" n;
+      if union_case n <> None || nominal_of n <> None then
+        error p "%s is already a type or a case of an enum, which a call of it makes; name this function differently" n)
     fns;
   let shared_names = List.filter_map (function DShared (n, _, _) -> Some n | _ -> None) decls in
   List.iter

@@ -2516,7 +2516,10 @@ discovery rules, scope, and a working centralized-copy policy.
 
 `use "file.ol".` brings in the declarations of another file (once, however many files
 use it; relative to the file that says it). A module may declare a relation or function
-the program also declares, if it is exactly the same. Errors in a module name its file.
+the program also declares, if it says exactly the same, a function's body included. Two
+that differ are a compile error naming both places, and so are two different `type`,
+`extern`, `share`, `prefer` or `limit` declarations of one name, or two ports for one
+relation. Errors in a module name its file.
 The standard modules are in `std/` (`use "std/..."`):
 
 | module | gives |
@@ -2552,7 +2555,7 @@ export allowed, refused, used.
 
 - An instance's state, views and functions are named `NAME.x`, so two instances never
   share state, and neither clashes with the program's own names. Its state is stored
-  under those names too (`per_name.hit`).
+  under those names too (`per_name.hit`). A file only the module uses is part of the copy.
 - A relation parameter becomes the relation the program gives. It must have the declared
   column types (the names may differ), and it may be a view, an input or state. A value
   parameter becomes a function `NAME.limit()` of the value given, or of the default.
