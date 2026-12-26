@@ -317,7 +317,81 @@ class Ws:
         self.s.close()
 
 
-SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log")}
+def websockets():
+    s = Server("ws.ol")
+    said = lambda: s.req("GET", "/")[2].decode().strip()
+    c = Ws(s)
+    c.send(b"ping me", opcode=9)
+    check(c.recv(5, until=b"ping me") == b"\x8a\x07ping me", "a small ping")
+    # a message in fragments, with a ping between them
+    c.send(b"one ", fin=False)
+    c.send(b"", opcode=9)
+    c.send(b"two ", opcode=0, fin=False)
+    c.send(b"three", opcode=0)
+    check(b"one two three" in c.recv(5, until=b"three"), "a message in fragments")
+    # what RFC 6455 has a server fail the connection for
+    for what, data in (("a ping of 400 kB", frame(b"p" * 400000, opcode=9)),
+                       ("a ping of 126 bytes", frame(b"p" * 126, opcode=9)),
+                       ("a ping in fragments", frame(b"p", opcode=9, fin=False)),
+                       ("a reserved bit", frame(b"rsv", rsv=0x40)),
+                       ("an unknown opcode", frame(b"op", opcode=5)),
+                       ("a fragment of nothing", frame(b"frag", opcode=0)),
+                       ("a message inside another", frame(b"a", fin=False) + frame(b"b"))):
+        b = Ws(s)
+        b.s.sendall(data)
+        got = b.recv(5, until=b"<CLOSED>")
+        check(got == b"<CLOSED>", what, got[:40])
+        b.close()
+    check(said() == "said 1", "messages of refused frames", said())
+    # a close is answered with a close, and nothing after it counts
+    b = Ws(s)
+    b.s.sendall(frame(b"\x03\xe8", opcode=8) + frame(b"after the close"))
+    got = b.recv(5, until=b"<CLOSED>")
+    check(got == b"\x88\x00<CLOSED>", "a close", got)
+    check(said() == "said 1", "a message after a close", said())
+    # what came with the upgrade request is read, after the connection's own tick
+    b = Ws(s, extra=frame(b"early"))
+    check(b"early" in b.recv(5, until=b"early"), "a message sent with the upgrade request")
+    b.close()
+    # many small frames cost their length, not its square
+    b = Ws(s)
+    b.send(b"x", fin=False)
+    empty = frame(b"", opcode=0, fin=False) * 1000000
+
+    def work():
+        try:
+            b.s.sendall(empty + frame(b"", opcode=9))
+            b.recv(300, until=b"\x8a\x00")
+        except OSError:
+            pass
+
+    worst, alone = slowest_other(s, work)
+    check(worst < alone + 1, "a million empty fragments", (worst, alone))
+    s.stop()
+
+    # unfinished messages: all together within the memory limit, each within the time limit
+    s = Server("ws.ol", env={"OL_MAX_TOTAL_INBUF": "3000000", "OL_WS_MESSAGE_SECS": "0"})
+    held = [Ws(s) for _ in range(8)]
+    for c in held:
+        c.s.sendall(frame(b"u" * 900000)[:-1])
+    time.sleep(2)
+    open_ = [c for c in held if b"<CLOSED>" not in c.recv(0.2)]
+    check(1 <= len(open_) <= 3, "eight unfinished messages of 900 kB in 3 MB", len(open_))
+    check(s.logged("unfinished requests and messages hold more"), "a connection dropped for memory in the log")
+    if open_:
+        open_[0].s.sendall(b"u")
+        check(b"uuuu" in open_[0].recv(10, until=b"uuuu"), "an unfinished message, finished")
+    s.stop()
+    s = Server("ws.ol", env={"OL_WS_MESSAGE_SECS": "1"})
+    idle, slow = Ws(s), Ws(s)
+    slow.s.sendall(frame(b"never whole")[:-1])
+    check(b"<CLOSED>" in slow.recv(15, until=b"<CLOSED>"), "a message that does not come whole")
+    idle.send(b"still here")
+    check(b"still here" in idle.recv(5, until=b"still here"), "a connection with nothing unfinished")
+    s.stop()
+
+
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "limits", "log", "websockets")}
 
 
 def main():

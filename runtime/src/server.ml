@@ -1929,6 +1929,13 @@ let max_ws_inbuf = Websocket.max_payload + 65536
 let ws_write_timeout = 30.
 let ws_read_buf = Bytes.create 65536
 
+(* A message has OL_WS_MESSAGE_SECS seconds (30; 0 for no limit) from its
+   first byte to its last: what has come of one is held in memory. *)
+let ws_message_secs =
+  match Option.bind (Sys.getenv_opt "OL_WS_MESSAGE_SECS") float_of_string_opt with
+  | Some x when Float.is_finite x && x >= 0. -> x
+  | _ -> 30.
+
 let ws_ping_secs =
   match Option.bind (Sys.getenv_opt "OL_WS_PING_SECS") float_of_string_opt with
   | Some x when Float.is_finite x && x >= 0. -> x
@@ -1938,15 +1945,29 @@ type ws = {
   fd : Unix.file_descr;
   tls : Ol_tls.conn option;
   inbuf : Buffer.t;
-  mutable outq : string;
+  mutable need : int; (* bytes the frame at the start of [inbuf] takes, as far as it has said *)
+  outq : Outq.t;
   mutable out_since : float;
   mutable last_rx : float;
   mutable last_ping : float;
   frag : Buffer.t;
-  mutable frag_op : int;
+  mutable frag_op : int; (* the opcode of the message whose fragments are coming, 0 for none *)
+  mutable msg_since : float; (* when the message that is coming began, 0 for none *)
+  mutable held : int; (* its bytes in [total_inbuf] *)
   mutable synced : bool; (* has had its snapshot of the shared state *)
   mutable closing : bool;
 }
+
+let new_ws ?tls ?(outq = Outq.create ()) fd =
+  let now = Unix.gettimeofday () in
+  { fd; tls; inbuf = Buffer.create 256; need = 0; outq; out_since = now; last_rx = now; last_ping = now;
+    frag = Buffer.create 64; frag_op = 0; msg_since = 0.; held = 0; synced = false; closing = false }
+
+(* what [w] holds of messages that have not come whole counts with the HTTP
+   requests' ([OL_MAX_TOTAL_INBUF]) *)
+let ws_hold w n =
+  total_inbuf := max 0 (!total_inbuf + n - w.held);
+  w.held <- n
 
 let conns : (int, ws) Hashtbl.t = Hashtbl.create 16
 let closed : int Queue.t = Queue.create ()
@@ -1959,6 +1980,7 @@ let drop c =
   | Some w ->
       Hashtbl.remove conns c;
       Hashtbl.remove ws_by_fd w.fd;
+      ws_hold w 0;
       Io.forget w.fd;
       (try Unix.close w.fd with _ -> ());
       Queue.add c closed
@@ -1967,28 +1989,18 @@ let drop c =
 (* Non-blocking flush of a WebSocket's outbound buffer so a slow client never
    freezes the single-threaded event loop. *)
 let ws_flush c (w : ws) =
-  let b = Bytes.unsafe_of_string w.outq in
-  let n = Bytes.length b in
-  let rec go off =
-    if off >= n then off
-    else match Unix.single_write w.fd b off (n - off) with
-      | k -> go (off + k)
-      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> off
-  in
-  match go 0 with
+  let before = Outq.pending w.outq in
+  match Outq.flush w.outq w.fd with
   | exception Unix.Unix_error _ -> drop c
-  | off ->
-      if off >= n then begin
-        w.outq <- "";
-        Io.touch w.fd;
-        if w.closing then drop c
-      end else begin
-        if off > 0 then begin
-          w.outq <- String.sub w.outq off (n - off);
-          w.out_since <- Unix.gettimeofday ()
-        end;
-        Io.touch w.fd
-      end
+  | () ->
+      if Outq.pending w.outq < before then w.out_since <- Unix.gettimeofday ();
+      Io.touch w.fd;
+      if w.closing && Outq.is_empty w.outq then drop c
+
+let ws_put c w wire =
+  if Outq.is_empty w.outq then w.out_since <- Unix.gettimeofday ();
+  Outq.add w.outq wire;
+  ws_flush c w
 
 let send_ws_raw c encoded =
   if encoded <> "" then
@@ -2001,12 +2013,9 @@ let send_ws_raw c encoded =
         in
         match encrypted with
         | None -> drop c
-        | Some wire when wire = "" -> ()
-        | Some wire when String.length w.outq + String.length wire > max_ws_outq -> drop c
-        | Some wire ->
-            if w.outq = "" then w.out_since <- Unix.gettimeofday ();
-            w.outq <- (if w.outq = "" then wire else w.outq ^ wire);
-            ws_flush c w)
+        | Some "" -> ()
+        | Some wire when Outq.pending w.outq + String.length wire > max_ws_outq -> drop c
+        | Some wire -> ws_put c w wire)
     | _ -> ()
 
 let send_ws c text = send_ws_raw c (Websocket.encode text)
@@ -2059,7 +2068,64 @@ let view_of st r c db =
   | Some (v, i) -> scoped (Lexer.intern r) (Lexer.intern v) i (Zint.z_of_int c) db
   | None -> db
 
-let ws_open ?tls ?(and_then = ignore) st fd key =
+(* The frames whole in a connection's buffer: one tick per complete text
+   message. They are read in place, and what is left is moved once, so a
+   buffer full of small frames costs its length. *)
+let ws_frames st c w =
+  if Buffer.length w.inbuf > 0 && Buffer.length w.inbuf >= w.need then begin
+    let s = Buffer.contents w.inbuf in
+    let len = String.length s in
+    w.need <- 0;
+    let rec go off =
+      if off >= len || w.closing || not (Hashtbl.mem conns c) then off
+      else
+        match Websocket.parse_at s off with
+        | `Need n -> w.need <- n; off
+        | `Frame (f, used) ->
+            (match f.Websocket.opcode with
+             | 0 | 1 | 2 ->
+                 if (f.opcode = 0) <> (w.frag_op <> 0) then raise (Websocket.Protocol "a fragment out of place");
+                 if f.opcode <> 0 then w.frag_op <- f.opcode;
+                 if Buffer.length w.frag + String.length f.payload > Websocket.max_payload then
+                   raise (Websocket.Protocol "message too large");
+                 if f.fin then begin
+                   let text =
+                     if Buffer.length w.frag = 0 then f.payload else (Buffer.add_string w.frag f.payload; Buffer.contents w.frag)
+                   in
+                   Buffer.reset w.frag;
+                   let op = w.frag_op in
+                   w.frag_op <- 0;
+                   if op = 1 then ws_message st c text
+                 end
+                 else Buffer.add_string w.frag f.payload
+             | 8 ->
+                 send_ws_raw c (Websocket.encode ~opcode:8 "");
+                 w.closing <- true;
+                 if Outq.is_empty w.outq then drop c
+             | 9 -> send_ws_raw c (Websocket.encode ~opcode:10 f.payload)
+             | _ -> ());
+            if w.frag_op = 0 then w.msg_since <- 0.;
+            go (off + used)
+    in
+    let off = go 0 in
+    if off > 0 then begin
+      Buffer.reset w.inbuf;
+      if off < len then Buffer.add_substring w.inbuf s off (len - off)
+    end
+  end;
+  if Hashtbl.mem conns c then begin
+    ws_hold w (Buffer.length w.inbuf + Buffer.length w.frag);
+    if w.held = 0 && w.frag_op = 0 then w.msg_since <- 0.
+    else if w.msg_since = 0. then w.msg_since <- Unix.gettimeofday ();
+    if !total_inbuf > max_total_inbuf then begin
+      Printf.printf "ws #%d: dropped, unfinished requests and messages hold more than %d bytes\n%!" c max_total_inbuf;
+      drop c
+    end
+  end
+
+(* [early]: what the client sent after its request without waiting for the
+   answer; [outq]: what the connection has still to write *)
+let ws_open ?tls ?outq ?(early = "") ?(and_then = ignore) st fd key =
   let resp = Websocket.handshake_response key in
   let encrypted =
     match tls with
@@ -2072,15 +2138,10 @@ let ws_open ?tls ?(and_then = ignore) st fd key =
       (try Unix.close fd with _ -> ())
   | Some wire ->
       let c = next_rid st in
-      let now = Unix.gettimeofday () in
-      let w =
-        { fd; tls; inbuf = Buffer.create 256; outq = wire;
-          out_since = now; last_rx = now; last_ping = now;
-          frag = Buffer.create 64; frag_op = 1; synced = false; closing = false }
-      in
+      let w = new_ws ?tls ?outq fd in
       Hashtbl.replace conns c w;
       Hashtbl.replace ws_by_fd fd c;
-      ws_flush c w;
+      ws_put c w wire;
       Io.touch fd;
       ws_tick st ~what:(Printf.sprintf "ws #%d opened" c) ~quiet:false c (EvWsOpen (Zint.z_of_int c, now_z (), Zint.z_of_int c))
         ~and_then:(fun () ->
@@ -2099,7 +2160,11 @@ let ws_open ?tls ?(and_then = ignore) st fd key =
                send_ws_raw c (Buffer.contents b);
                w.synced <- true
            | None -> ());
-          and_then c)
+          and_then c);
+      if early <> "" && Hashtbl.mem conns c then begin
+        Buffer.add_string w.inbuf early;
+        try ws_frames st c w with Websocket.Protocol _ -> drop c
+      end
 
 (* What each connection in [cs] is sent after a tick from [old_st] to
    [new_st]: the changes of every shared relation (the open ones, then the
@@ -2209,44 +2274,14 @@ let ws_read st c w =
               in
               drain_tls ();
               let extra = Ol_tls.take_out tc in
-              if extra <> "" then (
-                w.outq <- (if w.outq = "" then extra else w.outq ^ extra);
-                ws_flush c w);
+              if extra <> "" then ws_put c w extra;
               true
             with Failure _ | Exit -> false)
       in
       if not fed_ok then drop c
       else begin
         w.last_rx <- Unix.gettimeofday ();
-        let rec frames () =
-          if Hashtbl.mem conns c && Buffer.length w.inbuf > 0 then
-            let cur = Buffer.contents w.inbuf in
-            match Websocket.parse cur with
-            | None -> ()
-            | Some (f, used) ->
-                let rem = String.length cur - used in
-                Buffer.clear w.inbuf;
-                if rem > 0 then Buffer.add_substring w.inbuf cur used rem;
-                (match f.Websocket.opcode with
-                 | 0 | 1 | 2 ->
-                     if f.opcode <> 0 then (Buffer.clear w.frag; w.frag_op <- f.opcode);
-                     Buffer.add_string w.frag f.payload;
-                     if Buffer.length w.frag > Websocket.max_payload then drop c
-                     else if f.fin then begin
-                       let text = Buffer.contents w.frag in
-                       Buffer.clear w.frag;
-                       if w.frag_op = 1 then ws_message st c text
-                     end
-                 | 8 ->
-                     w.closing <- true;
-                     send_ws_raw c (Websocket.encode ~opcode:8 "");
-                     if w.outq = "" then drop c
-                 | 9 -> send_ws_raw c (Websocket.encode ~opcode:10 f.payload)
-                 | 10 -> w.last_rx <- Unix.gettimeofday ()
-                 | _ -> ());
-                frames ()
-        in
-        try frames () with Websocket.Protocol _ -> drop c
+        if Hashtbl.mem conns c then try ws_frames st c w with Websocket.Protocol _ -> drop c
       end)
 
 (* A database written for another shape of the state (Storage.migration):
@@ -2901,16 +2936,17 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
           match List.assoc_opt "sec-websocket-key" req.headers with
           | Some key ->
               (* Keep the socket non-blocking so a stalled client cannot freeze the loop. *)
-              let ws_tls =
+              let ws_tls, outq, early =
                 match Hashtbl.find_opt hconns fd with
                 | Some h ->
-                    total_inbuf := max 0 (!total_inbuf - Buffer.length h.inb);
+                    let early = Buffer.contents h.inb in
+                    total_inbuf := max 0 (!total_inbuf - String.length early);
                     Buffer.reset h.inb;
-                    h.tls
-                | None -> None
+                    (h.tls, Some h.outq, early)
+                | None -> (None, None, "")
               in
               Hashtbl.remove hconns fd;
-              ws_open ?tls:ws_tls st fd key ~and_then:(fun c ->
+              ws_open ?tls:ws_tls ?outq ~early st fd key ~and_then:(fun c ->
                   if dev <> None && !dev_status <> "" then send_ws c (dev_prefix ^ !dev_status))
           | None -> send fd 400 [] "missing Sec-WebSocket-Key\n"; release fd)
       | Some req -> handle st fd req
@@ -3058,7 +3094,11 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     (* Drop stalled WebSocket writers and send server ping keepalives. *)
     Hashtbl.fold
       (fun c w acc ->
-        if w.outq <> "" && now -. w.out_since > ws_write_timeout then (`Drop c) :: acc
+        if (not (Outq.is_empty w.outq)) && now -. w.out_since > ws_write_timeout then (`Drop c) :: acc
+        else if ws_message_secs > 0. && w.msg_since > 0. && now -. w.msg_since > ws_message_secs then begin
+          Printf.printf "ws #%d: dropped, a message did not arrive in %g s\n%!" c ws_message_secs;
+          (`Drop c) :: acc
+        end
         else if ws_ping_secs > 0. && not w.closing then
           if now -. w.last_rx >= (2. *. ws_ping_secs) +. 10. then (`Drop c) :: acc
           else if now -. w.last_rx >= ws_ping_secs && now -. w.last_ping >= ws_ping_secs then (`Ping (c, w)) :: acc
@@ -3164,7 +3204,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     | `Http h -> (if (h.phase = `Reading && not h.eof) || not h.tls_ready then 1 else 0) lor if Outq.is_empty h.outq then 0 else 2
     | `Ws c ->
         (match Hashtbl.find_opt conns c with
-         | Some w -> (if w.closing then 0 else 1) lor (if w.outq <> "" then 2 else 0)
+         | Some w -> (if w.closing then 0 else 1) lor (if Outq.is_empty w.outq then 0 else 2)
          | None -> 0)
     | `None -> 0
     | _ -> 1
@@ -3279,7 +3319,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
         | `Ws c ->
             (match Hashtbl.find_opt conns c with
              | Some w when w.fd = fd ->
-                 if flags land 2 <> 0 && w.outq <> "" then ws_flush c w;
+                 if flags land 2 <> 0 && not (Outq.is_empty w.outq) then ws_flush c w;
                  if flags land 1 <> 0 && Hashtbl.mem conns c && not w.closing then ws_read st c w
              | _ -> ()))
   done;
@@ -3296,8 +3336,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
            w.closing <- true;
            let frame = Websocket.encode ~opcode:8 "" in
            let wire = match w.tls with None -> frame | Some tc -> (try Ol_tls.encrypt tc frame with Failure _ -> "") in
-           if wire <> "" then w.outq <- (if w.outq = "" then wire else w.outq ^ wire);
-           ws_flush c w
+           ws_put c w wire
        | None -> ());
   let drain_until = Unix.gettimeofday () +. 2.0 in
   while (Hashtbl.length hconns > 0 || Hashtbl.length conns > 0) && Unix.gettimeofday () < drain_until do
@@ -3305,7 +3344,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
     Hashtbl.fold (fun _ h acc -> h :: acc) hconns []
     |> List.iter (fun (h : hconn) -> if Outq.is_empty h.outq then hconn_close h else (pending := true; hconn_flush h));
     Hashtbl.fold (fun c w acc -> (c, w) :: acc) conns []
-    |> List.iter (fun (c, w) -> if w.outq <> "" then (pending := true; ws_flush c w) else drop c);
+    |> List.iter (fun (c, w) -> if Outq.is_empty w.outq then drop c else (pending := true; ws_flush c w));
     if !pending then Unix.sleepf 0.01
   done;
   Hashtbl.fold (fun _ h acc -> h :: acc) hconns [] |> List.iter hconn_close;
