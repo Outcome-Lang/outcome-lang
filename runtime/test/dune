@@ -403,3 +403,9 @@
     (setenv OL_WASM_AGG 1 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KA)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 1 (run %{test} ../../../../bench/apps/blog.ol KK)))
     (setenv OL_WASM_AGG 0 (setenv OL_WASM_PAGE 0 (run %{test} ../../../../bench/apps/blog.ol KD))))))))))
+
+; what ol run holds against clients, port handlers and files it cannot trust
+(rule
+ (alias runtest)
+ (deps (glob_files server_guards/*) ../ports/olport.py ../ports/olnet.py ../bin/ol.exe)
+ (action (run python3 %{dep:server_guards/guards.py} %{dep:../bin/ol.exe} framing log)))

@@ -1,0 +1,318 @@
+"""What ol run holds against clients, port handlers and files it cannot trust.
+
+usage: guards.py OL_EXE SECTION...
+
+Each section runs `ol run` on small programs beside this file, on free ports
+of 127.0.0.1, and talks to it over real sockets. A section notes every check
+that fails and goes on, so one run shows all of them. A time limit is always
+a comparison with the same work done alone in the same run, with a floor, so
+a busy machine does not fail it.
+"""
+import http.client
+import os
+import re
+import shutil
+import socket
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+OL = os.path.abspath(sys.argv[1])
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORTS_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "ports")
+TMP = tempfile.mkdtemp(prefix="ol_guards_")
+FORM = "application/x-www-form-urlencoded"
+servers = []
+failed = []
+
+
+def check(cond, what, got=None):
+    if not cond:
+        failed.append(what)
+        print("FAILED: %s%s" % (what, "" if got is None else ": %s" % repr(got)[:300]), flush=True)
+
+
+class Stop(Exception):
+    pass
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    n = s.getsockname()[1]
+    s.close()
+    return n
+
+
+class Server:
+    def __init__(self, prog, *args, env=None, wait=True, cwd=None, before=()):
+        self.port = free_port()
+        self.log = os.path.join(TMP, "%d.log" % self.port)
+        e = {k: v for k, v in os.environ.items() if not k.startswith("OL_") or k in ("OL_STD", "OL_PYTHON")}
+        e.update(PYTHONPATH=PORTS_DIR, **(env or {}))
+        src = prog if os.path.isabs(prog) else os.path.join(HERE, prog)
+        self.p = subprocess.Popen([*before, OL, "run", src, "--bind", "127.0.0.1", "--port", str(self.port), *args],
+                                  stdout=open(self.log, "w"), stderr=subprocess.STDOUT, env=e, cwd=cwd or TMP)
+        servers.append(self)
+        if wait:
+            self.up()
+
+    def text(self):
+        return open(self.log, errors="replace").read()
+
+    def up(self, secs=180):
+        t0 = time.time()
+        while time.time() - t0 < secs:
+            if self.p.poll() is not None:
+                raise Stop("the server exited at startup:\n" + self.text()[-3000:])
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+                return
+            except OSError:
+                time.sleep(0.05)
+        raise Stop("the server did not start listening:\n" + self.text()[-3000:])
+
+    def logged(self, text, secs=10):
+        t0 = time.time()
+        while time.time() - t0 < secs:
+            if text in self.text():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def raw(self, data, half=False, wait=5.0):
+        """what the server answers to [data], until it closes"""
+        s = socket.create_connection(("127.0.0.1", self.port))
+        s.settimeout(wait)
+        out = b""
+        try:
+            s.sendall(data)
+            if half:
+                s.shutdown(socket.SHUT_WR)
+            while True:
+                c = s.recv(65536)
+                if not c:
+                    break
+                out += c
+        except socket.timeout:
+            out += b"<TIMEOUT>"
+        except OSError as e:
+            out += b"<%s>" % type(e).__name__.encode()
+        s.close()
+        return out
+
+    def req(self, method, path, body=None, headers=None, timeout=30, host="127.0.0.1"):
+        """status, headers and body; status 0 if there is no reply"""
+        c = http.client.HTTPConnection(host, self.port, timeout=timeout)
+        h = dict(headers or {})
+        if body is not None:
+            h.setdefault("Content-Type", FORM)
+        try:
+            c.request(method, path, body=body, headers=h)
+            r = c.getresponse()
+            return r.status, r.headers, r.read()
+        except (OSError, http.client.HTTPException) as e:
+            return 0, {}, type(e).__name__.encode()
+        finally:
+            c.close()
+
+    def stop(self, kill=True):
+        if self.p.poll() is None:
+            self.p.kill() if kill else self.p.terminate()
+        self.p.wait(30)
+
+
+def fields(n, *more):
+    return "&".join(["k%d=v" % i for i in range(n)] + list(more))
+
+
+def slowest_other(server, work):
+    """the longest any other client waited for a reply while [work] ran, and
+    the longest one waited before it"""
+    def ask():
+        t = time.time()
+        server.req("GET", "/_ol/healthz", timeout=300)
+        return time.time() - t
+
+    alone = max(ask() for _ in range(5))
+    done = threading.Event()
+
+    def go():
+        try:
+            work()
+        finally:
+            done.set()
+
+    threading.Thread(target=go, daemon=True).start()
+    worst = 0.0
+    while not done.is_set():
+        worst = max(worst, ask())
+        time.sleep(0.01)
+    return worst, alone
+
+
+# ---------- HTTP replies and framing ----------
+
+H = b"Host: x\r\n"
+
+
+def replies(data):
+    """how many bytes of [data] the replies' own lengths account for: each
+    reply's status, and what is left over"""
+    seen = []
+    while data.startswith(b"HTTP/1."):
+        head, _, rest = data.partition(b"\r\n\r\n")
+        m = re.search(rb"(?i)\r\ncontent-length: (\d+)", head)
+        n = int(m.group(1)) if m else 0
+        seen.append(int(head[9:12]))
+        data = rest[n:]
+    return seen, data
+
+
+def framing():
+    s = Server("kv.ol")
+    _, _, full = s.req("GET", "/nope")
+    # a HEAD's reply has the GET's headers and no body: what follows is the next reply
+    r = s.raw(b"HEAD /nope HTTP/1.1\r\n" + H + b"\r\nGET /nope HTTP/1.1\r\n" + H + b"Connection: close\r\n\r\n")
+    first, _, rest = r.partition(b"\r\n\r\n")
+    check(b"Content-Length: %d" % len(full) in first and rest.startswith(b"HTTP/1.1 404"), "HEAD then GET on one connection", r)
+    # half-closed clients: the reply to what came whole, no wait for the rest
+    r = s.raw(b"POST /add HTTP/1.1\r\n" + H + b"Content-Type: " + FORM.encode() + b"\r\nContent-Length: 6\r\n\r\nt=half", half=True)
+    check(r.startswith(b"HTTP/1.1 200") and b"added" in r, "a request, then the client's side closed", r)
+    r = s.raw((b"GET /a HTTP/1.1\r\n" + H + b"\r\n") * 2, half=True)
+    check(replies(r) == ([404, 404], b""), "two requests, then the client's side closed", r)
+    r = s.raw(b"GET / HTTP/1.1\r\nHost", half=True)
+    check(r == b"", "half a request, then the client's side closed", r)
+    r = s.raw(b"GET /nope HTTP/1.1\r\n" + H + b"Host: y\r\n\r\n", wait=2)
+    check(r.startswith(b"HTTP/1.1 400"), "two Host headers", r)
+    for bad in (b"0x7", b"+7", b"7_0", b"-1", b"", b"7 7", b"7,7"):
+        r = s.raw(b"POST /add HTTP/1.1\r\n" + H + b"Content-Length: " + bad + b"\r\n\r\nt=hexcl", wait=2)
+        check(r.startswith(b"HTTP/1.1 400"), "Content-Length %r" % bad, r)
+    s.stop()
+
+    s = Server("web.ol")
+    follow = b"GET / HTTP/1.1\r\n" + H + b"Connection: close\r\n\r\n"
+    r = s.raw(b"GET /204 HTTP/1.1\r\n" + H + b"\r\n" + follow)
+    check(b"INJECT" not in r and replies(r) == ([204, 200], b""), "a 204 with a body", r)
+    r = s.raw(b"GET /101 HTTP/1.1\r\n" + H + b"\r\n", wait=2)
+    check(r.startswith(b"HTTP/1.1 500"), "a program's 101", r)
+    # a tick that raises: its client is told, and the next reply is not taken for its own
+    r = s.raw(b"GET /repeat?n=4611686018427387000 HTTP/1.1\r\n" + H + b"\r\n", wait=20)
+    check(r.startswith(b"HTTP/1.1 500"), "a tick that raises", r)
+    # why a request failed is in the log, not in the reply
+    st, _, body = s.req("GET", "/two")
+    check(st == 500 and b"hidden-fact" not in body and b"several" not in body, "a 500's text", body)
+    check(s.logged("hidden-fact"), "a 500's reason in the log")
+    s.stop()
+
+    s = Server("web.ol", "--dev")
+    st, _, body = s.req("GET", "/two")
+    check(st == 500 and b"hidden-fact" in body, "a 500's text with --dev", body)
+    s.stop()
+
+
+# ---------- the log ----------
+
+def log():
+    s = Server("ws.ol", "--db", os.path.join(TMP, "log.sqlite"))
+    s.raw(b"GET /\x1b]0;x\x07\x1b[2J\x7f HTTP/1.1\r\n" + H + b"\r\n", wait=1)
+    s.raw("GET /\u009b2J HTTP/1.1\r\n".encode() + H + b"\r\n", wait=1)
+    c = Ws(s)
+    c.send(b"x\n[tick 999] GET /forged -> 200")
+    c.send("caf\u00e9 ".encode() * 20)
+    time.sleep(1)
+    data = open(s.log, "rb").read()
+    check(not re.search(rb"[\x00-\x09\x0b-\x1f\x7f]", data), "control characters in the log")
+    check(b"\xc2\x9b" not in data, "a C1 control character in the log")
+    check(b"\n[tick 999]" not in data and b"/forged" in data, "a line of the log a client wrote")
+    check("caf\u00e9".encode() in data, "text that is not ASCII in the log")
+    s.stop()
+
+
+# ---------- WebSocket client ----------
+
+def frame(payload, opcode=1, fin=True, rsv=0):
+    b0 = (0x80 if fin else 0) | rsv | opcode
+    n = len(payload)
+    if n < 126:
+        h = bytes([b0, 0x80 | n])
+    elif n < 65536:
+        h = bytes([b0, 0x80 | 126]) + struct.pack(">H", n)
+    else:
+        h = bytes([b0, 0x80 | 127]) + struct.pack(">Q", n)
+    return h + b"\0\0\0\0" + payload  # a mask of zeros
+
+
+class Ws:
+    def __init__(self, server, extra=b"", rcvbuf=None, headers=b""):
+        self.s = socket.socket()
+        if rcvbuf:
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+        self.s.connect(("127.0.0.1", server.port))
+        self.s.settimeout(30)
+        self.s.sendall(b"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" + headers
+                       + b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n" + extra)
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            c = self.s.recv(4096)
+            if not c:
+                break
+            buf += c
+        self.head, _, self.rest = buf.partition(b"\r\n\r\n")
+
+    def send(self, payload, **kw):
+        self.s.sendall(frame(payload, **kw))
+
+    def recv(self, wait=1.0, until=None):
+        """what comes within [wait] (or until [until] is in it), then <CLOSED> if the server closed"""
+        buf, self.rest = self.rest, b""
+        t0 = time.time()
+        try:
+            while not (until is not None and until in buf):
+                self.s.settimeout(max(0.01, wait - (time.time() - t0)))
+                c = self.s.recv(1 << 20)
+                if not c:
+                    return buf + b"<CLOSED>"
+                buf += c
+        except socket.timeout:
+            pass
+        except OSError:
+            buf += b"<CLOSED>"
+        return buf
+
+    def close(self):
+        self.s.close()
+
+
+SECTIONS = {k: v for k, v in globals().items() if k in ("framing", "log")}
+
+
+def main():
+    names = sys.argv[2:] or list(SECTIONS)
+    try:
+        for name in names:
+            before, t0 = len(failed), time.time()
+            try:
+                SECTIONS[name]()
+            except Stop as e:
+                check(False, "%s stopped" % name, None)
+                print(e)
+            except Exception as e:  # a check that could not run is a failed one
+                import traceback
+                check(False, "%s stopped by %r" % (name, e))
+                traceback.print_exc()
+            print("%s: %s (%.0f s)" % (name, "ok" if len(failed) == before else "%d failed" % (len(failed) - before), time.time() - t0), flush=True)
+    finally:
+        for s in servers:
+            if s.p.poll() is None:
+                s.p.kill()
+        shutil.rmtree(TMP, ignore_errors=True)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

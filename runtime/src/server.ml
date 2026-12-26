@@ -134,6 +134,36 @@ module Metrics = struct
       s;
     Buffer.contents b
 
+  (* What a client sent (a request's target, a message's text) in a line of
+     the log: no control character of either kind (a C1 one is C2 80 to C2 9F
+     in UTF-8), so it cannot start a line of its own nor drive the operator's
+     terminal. *)
+  let plain s =
+    let n = String.length s and utf8 = text_ok (VStr s) in
+    let high i = i < n && s.[i] >= '\x80' && s.[i] <= '\x9f' in
+    let bad i =
+      let c = Char.code s.[i] in
+      c < 32 || c = 127
+      || (c >= 128 && ((not utf8) || (s.[i] = '\xc2' && high (i + 1)) || (i > 0 && s.[i - 1] = '\xc2' && high i)))
+    in
+    let rec any i = i < n && (bad i || any (i + 1)) in
+    if not (any 0) then s
+    else begin
+      let b = Buffer.create (n + 32) in
+      String.iteri (fun i c -> if bad i then Printf.bprintf b "\\x%02x" (Char.code c) else Buffer.add_char b c) s;
+      Buffer.contents b
+    end
+
+  (* the same for a message of several lines, on one *)
+  let one_line s = plain (String.map (function '\n' -> ' ' | c -> c) (String.trim s))
+
+  (* the start of a long text, cut between two characters *)
+  let short s =
+    if String.length s <= 60 then s
+    else
+      let rec cut i = if i > 56 && Char.code s.[i] land 0xC0 = 0x80 then cut (i - 1) else i in
+      String.sub s 0 (cut 60) ^ "..."
+
   (* one tick, as the log has it *)
   let log ~n ~kind ~what ?status ~ms ~facts ~stored ?failed () =
     if log_off && failed = None then ()
@@ -146,8 +176,9 @@ module Metrics = struct
       if not log_buffered then flush stdout
     end
     else begin
+      let what = plain what in
       (match failed with
-       | Some m -> Printf.printf "[tick %d] %s -> failed: %s\n" n what m
+       | Some m -> Printf.printf "[tick %d] %s -> failed: %s\n" n what (one_line m)
        | None ->
            Printf.printf "[tick %d] %s%s  (%d state facts%s, %.1f ms)\n" n what
              (match status with Some s -> Printf.sprintf " -> %d" s | None -> "")
@@ -289,6 +320,34 @@ let max_conns = match Option.bind (Sys.getenv_opt "OL_MAX_CONNS") int_of_string_
 let max_total_inbuf =
   match Option.bind (Sys.getenv_opt "OL_MAX_TOTAL_INBUF") int_of_string_opt with Some n when n > 0 -> n | _ -> 256 lsl 20
 
+(* Output that waits for its descriptor to take it: the main loop never
+   blocks in a write, so one reader that has stopped reading (a client, a
+   port's handler) holds up nobody else. [flush] writes what the descriptor
+   takes now and raises Unix_error if it is broken. *)
+module Outq = struct
+  type t = { q : string Queue.t; mutable off : int (* of the first, already written *); mutable bytes : int }
+
+  let create () = { q = Queue.create (); off = 0; bytes = 0 }
+  let add t s = if s <> "" then (Queue.add s t.q; t.bytes <- t.bytes + String.length s)
+  let clear t = Queue.clear t.q; t.off <- 0; t.bytes <- 0
+  let pending t = t.bytes
+  let is_empty t = t.bytes = 0
+  let length t = Queue.length t.q
+
+  let rec flush t fd =
+    match Queue.peek_opt t.q with
+    | None -> ()
+    | Some s -> (
+        let n = String.length s - t.off in
+        match Unix.single_write_substring fd s t.off n with
+        | 0 -> () (* a full pipe on Windows *)
+        | k ->
+            t.bytes <- t.bytes - k;
+            if k = n then (ignore (Queue.pop t.q); t.off <- 0) else t.off <- t.off + k;
+            flush t fd
+        | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> ())
+end
+
 (* Split strict CRLF-delimited lines from [s] (rejects bare LF or stray CR). *)
 let split_crlf s =
   let n = String.length s in
@@ -335,51 +394,37 @@ let parse_request (s : string) : [ `Need | `Bad of int * string | `Req of reques
   | Some i when i > max_head -> `Bad (431, "the request's head is too large\n")
   | Some i -> (
       let head = String.sub s 0 i in
+      let framed meth target version rest =
+        match parse_headers_strict rest with
+        | None -> `Bad (400, "bad header\n")
+        | Some headers ->
+            (* Reject Transfer-Encoding unconditionally (prevents TE.CL smuggling). *)
+            if List.mem_assoc "transfer-encoding" headers then
+              `Bad (400, "Transfer-Encoding is not supported; send a Content-Length\n")
+            else
+              let values k = List.filter_map (fun (h, v) -> if h = k then Some v else None) headers in
+              match values "content-length", values "host" with
+              | _ :: _ :: _, _ -> `Bad (400, "duplicate Content-Length\n")
+              (* a server in front of this one may have routed the request by the other *)
+              | _, _ :: _ :: _ -> `Bad (400, "duplicate Host\n")
+              | cl_values, _ -> (
+                  let len = match cl_values with [ v ] -> parse_content_length v | _ -> Some 0 in
+                  match len with
+                  | None -> `Bad (400, "bad Content-Length\n")
+                  | Some n when n > max_body -> `Bad (413, Printf.sprintf "the body is larger than %d bytes\n" max_body)
+                  | Some n ->
+                      if String.length s < i + 4 + n then `Need
+                      else `Req ({ meth; target; headers; body = String.sub s (i + 4) n }, version, i + 4 + n))
+      in
       match split_crlf head with
       | None | Some [] -> `Bad (400, "bad request\n")
       | Some (first :: rest) -> (
           match String.split_on_char ' ' first with
           | [ meth; target; version ]
             when meth <> "" && target <> "" && String.for_all is_token_char meth
-                 && (version = "HTTP/1.1" || version = "HTTP/1.0") -> (
-              match parse_headers_strict rest with
-              | None -> `Bad (400, "bad header\n")
-              | Some headers ->
-                  (* Reject Transfer-Encoding unconditionally (prevents TE.CL smuggling). *)
-                  if List.mem_assoc "transfer-encoding" headers then
-                    `Bad (400, "Transfer-Encoding is not supported; send a Content-Length\n")
-                  else
-                    let cl_values = List.filter_map (fun (k, v) -> if k = "content-length" then Some v else None) headers in
-                    match cl_values with
-                    | _ :: _ :: _ -> `Bad (400, "duplicate Content-Length\n")
-                    | _ -> (
-                        let len = match cl_values with [ v ] -> parse_content_length v | _ -> Some 0 in
-                        match len with
-                        | None -> `Bad (400, "bad Content-Length\n")
-                        | Some n when n > max_body -> `Bad (413, Printf.sprintf "the body is larger than %d bytes\n" max_body)
-                        | Some n ->
-                            if String.length s < i + 4 + n then `Need
-                            else
-                              let body = String.sub s (i + 4) n in
-                              `Req ({ meth; target; headers; body }, version, i + 4 + n)))
-          | [ meth; target ] when meth <> "" && target <> "" && String.for_all is_token_char meth -> (
-              match parse_headers_strict rest with
-              | None -> `Bad (400, "bad header\n")
-              | Some headers ->
-                  if List.mem_assoc "transfer-encoding" headers then
-                    `Bad (400, "Transfer-Encoding is not supported; send a Content-Length\n")
-                  else
-                    let cl_values = List.filter_map (fun (k, v) -> if k = "content-length" then Some v else None) headers in
-                    match cl_values with
-                    | _ :: _ :: _ -> `Bad (400, "duplicate Content-Length\n")
-                    | _ -> (
-                        let len = match cl_values with [ v ] -> parse_content_length v | _ -> Some 0 in
-                        match len with
-                        | None -> `Bad (400, "bad Content-Length\n")
-                        | Some n when n > max_body -> `Bad (413, Printf.sprintf "the body is larger than %d bytes\n" max_body)
-                        | Some n ->
-                            if String.length s < i + 4 + n then `Need
-                            else `Req ({ meth; target; headers; body = String.sub s (i + 4) n }, "HTTP/1.0", i + 4 + n)))
+                 && (version = "HTTP/1.1" || version = "HTTP/1.0") -> framed meth target version rest
+          | [ meth; target ] when meth <> "" && target <> "" && String.for_all is_token_char meth ->
+              framed meth target "HTTP/1.0" rest
           | _ -> `Bad (400, "bad request\n")))
 
 let read_request fd : request option =
@@ -408,8 +453,10 @@ type hconn = {
   mutable tls_ready : bool;
   inb : Buffer.t; (* bytes read that are not a request yet *)
   mutable need_total : int; (* >0 once headers parsed and waiting for full body *)
-  mutable outq : string; (* reply bytes not written yet (encrypted if tls <> None) *)
+  outq : Outq.t; (* reply bytes not written yet (encrypted if tls <> None) *)
   mutable keep : bool; (* stay open once the reply is written *)
+  mutable head : bool; (* the request being answered is a HEAD: its reply has no body *)
+  mutable eof : bool; (* the client has sent all it will (it may still be reading) *)
   mutable phase : [ `Reading | `Busy | `Writing ];
   mutable since : float; (* when the phase began (or the first byte of a request came) *)
   local : bool; (* the client is on this machine (loopback) *)
@@ -428,28 +475,22 @@ let hconn_close (h : hconn) =
 (* writes what the socket takes now; then, once the reply is out, the
    connection reads the next request or closes *)
 let hconn_flush (h : hconn) =
-  let b = Bytes.unsafe_of_string h.outq in
-  let n = Bytes.length b in
-  let rec go off =
-    if off >= n then off
-    else match Unix.single_write h.hfd b off (n - off) with
-      | k -> go (off + k)
-      | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> off
-  in
-  match go 0 with
+  match Outq.flush h.outq h.hfd with
   | exception Unix.Unix_error _ -> hconn_close h
-  | off ->
-      h.outq <- String.sub h.outq off (n - off);
+  | () ->
       Io.touch h.hfd;
-      if h.outq = "" && h.phase = `Writing then
-        if h.keep then (h.phase <- `Reading; h.since <- Unix.gettimeofday ()) else hconn_close h
+      if Outq.is_empty h.outq && h.phase = `Writing then
+        (* a client that has sent all it will has no more requests once those
+           in its buffer are answered *)
+        if h.keep && not (h.eof && Buffer.length h.inb = 0) then (h.phase <- `Reading; h.since <- Unix.gettimeofday ())
+        else hconn_close h
 
 let reason = function
   | 200 -> "OK" | 201 -> "Created" | 204 -> "No Content" | 303 -> "See Other" | 304 -> "Not Modified"
   | 400 -> "Bad Request" | 403 -> "Forbidden" | 404 -> "Not Found" | 405 -> "Method Not Allowed"
   | 408 -> "Request Timeout" | 411 -> "Length Required" | 413 -> "Content Too Large"
-  | 431 -> "Request Header Fields Too Large"
-  | 500 -> "Internal Server Error" | _ -> "Status"
+  | 421 -> "Misdirected Request" | 431 -> "Request Header Fields Too Large"
+  | 500 -> "Internal Server Error" | 503 -> "Service Unavailable" | _ -> "Status"
 
 let write_all fd s =
   let b = Bytes.unsafe_of_string s in
@@ -530,14 +571,21 @@ let send fd status headers body =
      not be a request *)
   (match conn with Some h when status >= 400 && status <> 404 && status <> 405 -> h.keep <- false | _ -> ());
   let keep = match conn with Some h -> h.keep | None -> false in
+  (* a 204 or a 304 has no body, nor a length (RFC 9110): on a kept
+     connection what followed its headers would be read as the next reply *)
+  let bodyless = status = 204 || status = 304 in
   let body_len = String.length body in
-  let b = Buffer.create (256 + body_len) in
+  (* a HEAD's reply is the GET's headers, its length too, and no body *)
+  let body = if bodyless then "" else match conn with Some { head = true; _ } -> "" | _ -> body in
+  let b = Buffer.create (256 + String.length body) in
   Buffer.add_string b "HTTP/1.1 ";
   Buffer.add_string b (string_of_int status);
   Buffer.add_char b ' ';
   Buffer.add_string b (reason status);
-  Buffer.add_string b "\r\nContent-Length: ";
-  Buffer.add_string b (string_of_int body_len);
+  if not bodyless then begin
+    Buffer.add_string b "\r\nContent-Length: ";
+    Buffer.add_string b (string_of_int body_len)
+  end;
   Buffer.add_string b "\r\nConnection: ";
   Buffer.add_string b (if keep then "keep-alive" else "close");
   Buffer.add_string b "\r\n";
@@ -548,14 +596,10 @@ let send fd status headers body =
   match conn with
   | Some h -> (
       match h.tls with
-      | None ->
-          h.outq <- (if h.outq = "" then bytes else h.outq ^ bytes);
-          Io.touch fd
+      | None -> Outq.add h.outq bytes; Io.touch fd
       | Some tc -> (
           match Ol_tls.encrypt tc bytes with
-          | wire ->
-              h.outq <- (if h.outq = "" then wire else h.outq ^ wire);
-              Io.touch fd
+          | wire -> Outq.add h.outq wire; Io.touch fd
           | exception Failure _ -> hconn_close h))
   | None -> write_all fd bytes
 
@@ -1533,7 +1577,13 @@ let in_group st f =
   | Some s when grouping && !deferred = None ->
       let q = Queue.create () and before = st.cur and ticks = st.ticks and nfacts = st.nfacts in
       let flush () =
-        Queue.iter (function Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res) q
+        (* one item that raises (a reply to a connection that broke, say)
+           does not keep the others, of ticks already stored, from going out *)
+        Queue.iter
+          (fun it ->
+            try match it with Send g -> g () | Reply (finish, res, w) -> st.written <- w; finish res
+            with e -> Printf.printf "error: after a commit: %s\n%!" (Printexc.to_string e))
+          q
       in
       Storage.begin_group s;
       deferred := Some q;
@@ -1698,32 +1748,38 @@ let program_header name value : (string * string, string) result =
     Error (Printf.sprintf "a sandboxed program cannot set %s (only %s)" name (String.concat ", " sandbox_headers))
   else Ok (name, value)
 
-let respond rid res : int * (string * string) list * string =
+let text_plain = [ ("Content-Type", "text/plain; charset=utf-8") ]
+
+(* The reply, or [Error why]: the platform's account of what went wrong (a
+   failed tick, a program that answered wrongly). That account names the
+   program's outcomes and facts, so it is for the operator. *)
+let respond_why rid res : (int * (string * string) list * string, string) result =
     match res with
-    | Failed msg -> (500, [ ("Content-Type", "text/plain; charset=utf-8") ], msg)
+    | Failed msg -> Error msg
     | Committed out -> (
         let mine = mine rid out in
         let responses =
           List.filter_map
             (fun (r, vs) ->
               match (r, vs) with
+              (* a 1xx is not a reply: the client would wait for the one after it *)
               | "page_response", [ _; VInt s ] ->
                   let status = Zint.int_of_z s in
-                  if status < 100 || status > 599 then Some (500, [], "invalid page status\n")
-                  else (try Some (status, [("Content-Type", "text/html; charset=utf-8")], Page_html.render ~sandbox:!Elab.sandbox out)
-                    with Failure _ | Not_found -> Some (500, [("Content-Type", "text/plain")], "invalid HTTP page\n"))
+                  if status < 200 || status > 599 then Some (Error "a page's status is 200 to 599\n")
+                  else (try Some (Ok (status, [("Content-Type", "text/html; charset=utf-8")], Page_html.render ~sandbox:!Elab.sandbox out))
+                    with Failure _ | Not_found -> Some (Error "invalid HTTP page\n"))
               | "response", [ _; VInt _; VStr ct; VStr _ ] when not (header_safe ct) ->
-                  Some (500, [ ("Content-Type", "text/plain") ], "a content type is one line\n")
+                  Some (Error "a content type is one line\n")
               | "redirect", [ _; VStr loc ] when not (header_safe loc) ->
-                  Some (500, [ ("Content-Type", "text/plain") ], "a redirect's location is one line\n")
+                  Some (Error "a redirect's location is one line\n")
               | "response", [ _; VInt _; VStr ct; VStr _ ] when !Elab.sandbox && script_type ct ->
-                  Some (500, [ ("Content-Type", "text/plain") ], "a sandboxed program serves no scripts\n")
-              | "response", [ _; VInt s; VStr _; VStr _ ] when Zint.int_of_z s < 100 || Zint.int_of_z s > 599 ->
-                  Some (500, [ ("Content-Type", "text/plain") ], "a response's status is 100 to 599\n")
-              | "response", [ _; VInt s; VStr ct; VStr b ] -> Some (Zint.int_of_z s, [ ("Content-Type", ct) ], b)
+                  Some (Error "a sandboxed program serves no scripts\n")
+              | "response", [ _; VInt s; VStr _; VStr _ ] when Zint.int_of_z s < 200 || Zint.int_of_z s > 599 ->
+                  Some (Error "a response's status is 200 to 599\n")
+              | "response", [ _; VInt s; VStr ct; VStr b ] -> Some (Ok (Zint.int_of_z s, [ ("Content-Type", ct) ], b))
               | "redirect", [ _; VStr loc ] when !Elab.sandbox && not (local_url loc) ->
-                  Some (500, [ ("Content-Type", "text/plain") ], "a sandboxed program redirects only to this server\n")
-              | "redirect", [ _; VStr loc ] -> Some (303, [ ("Location", loc) ], "")
+                  Some (Error "a sandboxed program redirects only to this server\n")
+              | "redirect", [ _; VStr loc ] -> Some (Ok (303, [ ("Location", loc) ], ""))
               | _ -> None)
             mine
         in
@@ -1742,14 +1798,28 @@ let respond rid res : int * (string * string) list * string =
             ([], []) mine
         in
         match responses with
-        | _ when bad <> [] -> (500, [ ("Content-Type", "text/plain") ], String.concat "\n" bad ^ "\n")
-        | [ (s, hs, b) ] -> (s, hs @ extra, b)
-        | [] -> (500, [ ("Content-Type", "text/plain") ], "the program produced no response for this request\n")
+        | _ when bad <> [] -> Error (String.concat "\n" bad ^ "\n")
+        | [ Ok (s, hs, b) ] -> Ok (s, hs @ extra, b)
+        | [ Error why ] -> Error why
+        | [] -> Error "the program produced no response for this request\n"
         | _ ->
-            ( 500,
-              [ ("Content-Type", "text/plain") ],
-              "the program produced several responses for this request:\n"
-              ^ String.concat "\n" (List.map Zint.show_fact mine) ^ "\n" ))
+            Error
+              ("the program produced several responses for this request:\n"
+              ^ String.concat "\n" (List.map Zint.show_fact mine) ^ "\n"))
+
+(* The reply with the reason for an error in it, for tools and --dev. *)
+let respond rid res = match respond_why rid res with Ok r -> r | Error why -> (500, text_plain, why)
+
+(* The reply as a client gets it. Why a request failed goes to the log
+   ([say]); the client is told only that it did, and under which number to
+   look for it. With --dev it is told why too. *)
+let respond_public ?(say = fun s -> Printf.printf "%s\n%!" s) ~what rid res =
+  match respond_why rid res with
+  | Ok r -> r
+  | Error why when !dev_mode -> (500, text_plain, why)
+  | Error why ->
+      say (Printf.sprintf "[request %d] %s failed: %s" rid (Metrics.plain what) (Metrics.one_line why));
+      (500, text_plain, Printf.sprintf "the request failed (request %d in the server's log)\n" rid)
 
 (* 128 bits from the operating system's random source, as hex: an HTTP
    request's random(rid, hex) fact, for session tokens. Part of the event, so
@@ -1782,7 +1852,7 @@ let handle st fd (req : request) =
   end
   else
     let finish res =
-      let status, headers, body = respond rid res in
+      let status, headers, body = respond_public ~what:(req.meth ^ " " ^ req.target) rid res in
       let ms = (Unix.gettimeofday () -. t0) *. 1000. in
       Metrics.tick ~kind:"http" ~ok:(match res with Committed _ -> true | Failed _ -> false) ms;
       Metrics.reply status;
@@ -1795,7 +1865,13 @@ let handle st fd (req : request) =
     | Error err -> finish (Failed ("tick refused: " ^ err))
     | Ok inputs ->
         enqueue_inputs ~validated:true st ~what:(req.meth ^ " " ^ req.target) ~rid inputs
-          ~abort:(fun e -> log_error e; close ())
+          ~abort:(fun e ->
+            log_error e;
+            (* the client is told, not left to take the next reply for this one *)
+            Metrics.reply 500;
+            (try send fd 500 text_plain (Printf.sprintf "the request failed (request %d in the server's log)\n" rid)
+             with e -> log_error e);
+            close ())
           finish
 
 (* ---------- WebSockets ----------
@@ -1927,8 +2003,7 @@ let ws_tick ?(and_then = ignore) st ~what ~quiet rid ev =
 
 let ws_message st c text =
   let rid = next_rid st in
-  let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
-  ws_tick st ~what:(Printf.sprintf "ws #%d %s" c shown) ~quiet:true rid
+  ws_tick st ~what:(Printf.sprintf "ws #%d %s" c (Metrics.short text)) ~quiet:true rid
     (EvWsMsg (Zint.z_of_int rid, now_z (), Zint.z_of_int c, text))
 
 let ws_closed st c =
@@ -2472,7 +2547,9 @@ let json_str s =
 let dev_prefix = "\001ol-dev "
 let dev_status = ref ""
 
-let dev_broadcast json = Hashtbl.iter (fun c _ -> send_ws c (dev_prefix ^ json)) conns
+(* a send may drop its connection: not while the table is walked *)
+let dev_broadcast json =
+  List.iter (fun c -> send_ws c (dev_prefix ^ json)) (Hashtbl.fold (fun c _ acc -> c :: acc) conns [])
 
 let set_status state text =
   dev_status := Printf.sprintf "{\"kind\":\"status\",\"state\":%s,\"text\":%s}" (json_str state) (json_str text);
@@ -2798,7 +2875,11 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
       | None -> send fd 400 [] "bad request\n"; release fd
     with e ->
       Printf.printf "error: %s\n%!" (Printexc.to_string e);
-      (match Hashtbl.find_opt hconns fd with Some h -> hconn_close h | None -> (try Unix.close fd with _ -> ()))
+      (match Hashtbl.find_opt hconns fd with
+       | Some h when h.phase = `Busy && Outq.is_empty h.outq ->
+           (try send fd 500 text_plain "the request failed\n"; release fd with _ -> hconn_close h)
+       | Some h -> hconn_close h
+       | None -> ())
   in
   (* Reusable read buffers for the single-threaded event loop. *)
   let http_read_buf = Bytes.create 16384 in
@@ -2806,13 +2887,14 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   (* bytes have come on an HTTP connection: read them all, and handle a
      request once it is whole (one at a time per connection) *)
   let rec hconn_read (h : hconn) =
+    let put out = if out <> "" then (Outq.add h.outq out; hconn_flush h) in
     let rec go () =
       match Unix.read h.hfd http_read_buf 0 16384 with
       | 0 -> `Eof
       | k -> (
           match h.tls with
           | None ->
-              if !total_inbuf + k > max_total_inbuf then `Over
+              if !total_inbuf + k > max_total_inbuf then `Broken
               else begin
                 Buffer.add_subbytes h.inb http_read_buf 0 k;
                 total_inbuf := !total_inbuf + k;
@@ -2823,13 +2905,8 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                 Ol_tls.feed tc http_read_buf 0 k;
                 if not h.tls_ready then begin
                   match Ol_tls.handshake tc with
-                  | `Done ->
-                      h.tls_ready <- true;
-                      let out = Ol_tls.take_out tc in
-                      if out <> "" then (h.outq <- (if h.outq = "" then out else h.outq ^ out); hconn_flush h)
-                  | `Want_io ->
-                      let out = Ol_tls.take_out tc in
-                      if out <> "" then (h.outq <- (if h.outq = "" then out else h.outq ^ out); hconn_flush h)
+                  | `Done -> h.tls_ready <- true; put (Ol_tls.take_out tc)
+                  | `Want_io -> put (Ol_tls.take_out tc)
                 end;
                 let eof = ref false and over = ref false in
                 if h.tls_ready && Hashtbl.mem hconns h.hfd then begin
@@ -2847,35 +2924,39 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                     | Ol_tls.Eof -> eof := true
                   in
                   drain_plain ();
-                  let out = Ol_tls.take_out tc in
-                  if out <> "" && Hashtbl.mem hconns h.hfd then (
-                    h.outq <- (if h.outq = "" then out else h.outq ^ out);
-                    hconn_flush h)
+                  if Hashtbl.mem hconns h.hfd then put (Ol_tls.take_out tc)
                 end;
-                if !over then `Over
-                else if !eof && Buffer.length h.inb = 0 then `Eof
+                if !over then `Broken
+                else if !eof then `Eof
+                else if not (Hashtbl.mem hconns h.hfd) then `Broken
                 else if Buffer.length h.inb > max_head + max_body then `More
                 else go ()
-              with Failure _ -> `Eof))
+              with Failure _ -> `Broken))
       | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) -> `More
-      | exception Unix.Unix_error _ -> `Eof
+      | exception Unix.Unix_error _ -> `Broken
     in
     let was_empty = Buffer.length h.inb = 0 in
     match go () with
-    | `Eof | `Over -> hconn_close h
-    | `More ->
+    | `Broken -> if Hashtbl.mem hconns h.hfd then hconn_close h
+    | (`More | `Eof) as got ->
         if Hashtbl.mem hconns h.hfd then begin
           if was_empty && Buffer.length h.inb > 0 then h.since <- Unix.gettimeofday ();
-          if h.tls_ready then hconn_try h
+          (* the end of what the client sends is not the end of the
+             connection: it may close its side right after a request and wait
+             for the reply. What it sent whole is answered first. *)
+          if got = `Eof then (h.eof <- true; Io.touch h.hfd);
+          if h.tls_ready then hconn_try h else if h.eof then hconn_close h
         end
   (* a whole request in the buffer: handle it without O(N^2) re-copying while
      accumulating a large body *)
   and hconn_try (h : hconn) =
-    if h.phase = `Reading && Buffer.length h.inb > 0 then begin
-      if h.need_total > 0 && Buffer.length h.inb < h.need_total then ()
+    if h.phase = `Reading && Buffer.length h.inb = 0 then (if h.eof then hconn_close h)
+    else if h.phase = `Reading then begin
+      if h.need_total > 0 && Buffer.length h.inb < h.need_total then (if h.eof then hconn_close h)
       else
         let raw = Buffer.contents h.inb in
         match parse_request raw with
+        | `Need when h.eof -> hconn_close h
         | `Need ->
             (* If headers are complete, remember total needed bytes so we skip
                copying/re-parsing the body buffer until all bytes arrive. *)
@@ -2895,6 +2976,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
         | `Bad (status, msg) ->
             h.need_total <- 0;
             h.keep <- false;
+            h.head <- false;
             h.phase <- `Busy;
             Io.touch h.hfd;
             send h.hfd status [ ("Content-Type", "text/plain") ] msg;
@@ -2903,10 +2985,12 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
             let rest_len = Buffer.length h.inb - used in
             let rest = if rest_len > 0 then Buffer.sub h.inb used rest_len else "" in
             total_inbuf := max 0 (!total_inbuf - used);
-            Buffer.clear h.inb;
+            (* gives a large body's memory back: a kept connection may be idle for long *)
+            Buffer.reset h.inb;
             if rest_len > 0 then Buffer.add_string h.inb rest;
             h.need_total <- 0;
             h.keep <- keeps_alive req version;
+            h.head <- req.meth = "HEAD";
             h.phase <- `Busy;
             Io.touch h.hfd;
             h.since <- Unix.gettimeofday ();
@@ -2921,6 +3005,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
            match h.phase with
            | `Reading when Buffer.length h.inb > 0 && now -. h.since > 10. ->
                h.keep <- false;
+               h.head <- false;
                h.phase <- `Busy;
                Io.touch h.hfd;
                send h.hfd 408 [ ("Content-Type", "text/plain") ] "the request did not arrive in time\n";
@@ -3034,7 +3119,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   in
   let wants fd =
     match kind_of fd with
-    | `Http h -> (if h.phase = `Reading || not h.tls_ready then 1 else 0) lor if h.outq <> "" then 2 else 0
+    | `Http h -> (if (h.phase = `Reading && not h.eof) || not h.tls_ready then 1 else 0) lor if Outq.is_empty h.outq then 0 else 2
     | `Ws c ->
         (match Hashtbl.find_opt conns c with
          | Some w -> (if w.closing then 0 else 1) lor (if w.outq <> "" then 2 else 0)
@@ -3083,7 +3168,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
       (fun fd ->
         Io.set fd (wants fd);
         match Hashtbl.find_opt hconns fd with
-        | Some h when h.phase = `Reading && h.tls_ready && Buffer.length h.inb > 0 -> again := fd :: !again
+        | Some h when h.phase = `Reading && h.tls_ready && (Buffer.length h.inb > 0 || h.eof) -> again := fd :: !again
         | _ -> ())
       touched;
     let timeout = if clock () then Float.max 0. (!next_clock -. Unix.gettimeofday ()) else 0.25 in
@@ -3106,7 +3191,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                   let h_tls = Option.map Ol_tls.create_conn tls_ctx in
                   Hashtbl.replace hconns c
                     { hfd = c; tls = h_tls; tls_ready = (h_tls = None); inb = Buffer.create 1024;
-                      need_total = 0; outq = ""; keep = true; phase = `Reading;
+                      need_total = 0; outq = Outq.create (); keep = true; head = false; eof = false; phase = `Reading;
                       since = Unix.gettimeofday ();
                       local = (match addr with Unix.ADDR_INET (a, _) -> Ol_platform.is_loopback_addr a | Unix.ADDR_UNIX _ -> true) };
                   Io.touch c
@@ -3117,8 +3202,8 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
           accept_all ()
         | `None -> Io.set fd 0
         | `Http h ->
-            if flags land 2 <> 0 && Hashtbl.mem hconns h.hfd && h.outq <> "" then hconn_flush h;
-            if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && (h.phase = `Reading || not h.tls_ready) then hconn_read h
+            if flags land 2 <> 0 && Hashtbl.mem hconns h.hfd && not (Outq.is_empty h.outq) then hconn_flush h;
+            if flags land 1 <> 0 && Hashtbl.mem hconns h.hfd && ((h.phase = `Reading && not h.eof) || not h.tls_ready) then hconn_read h
         | `Port h -> (
               match Unix.read fd port_read_buf 0 65536 with
               | 0 | (exception _) ->
@@ -3131,11 +3216,11 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
                   List.iter
                     (fun text ->
                       let rid = next_rid st in
-                      let shown = if String.length text > 60 then String.sub text 0 60 ^ "..." else text in
+                      let shown = Metrics.short text in
                       let ev = EvExtern (Zint.z_of_int rid, now_z (), text) in
                       if not (List.exists (fun (r, _) -> List.mem_assoc r st.program.Elab.ports_in)
                                 (inputs_of st.program.Elab.prog.decls (schema st.program) ev))
-                      then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname shown;
+                      then Printf.printf "port %s: message dropped (not a declared message, or it breaks its contract): %s\n%!" h.pname (Metrics.plain shown);
                       (* the net port waits for this before it reads the next
                          piece of a streamed reply *)
                       let ack () = if h.pname = "%net" then try write_all h.to_h (frame "%ack") with _ -> () in
@@ -3176,7 +3261,7 @@ let serve ?dev ?record ?admitted_bounds ?(bind = "0.0.0.0") ?tls ?(dir = ".") ?(
   while (Hashtbl.length hconns > 0 || Hashtbl.length conns > 0) && Unix.gettimeofday () < drain_until do
     let pending = ref false in
     Hashtbl.fold (fun _ h acc -> h :: acc) hconns []
-    |> List.iter (fun (h : hconn) -> if h.outq <> "" then (pending := true; hconn_flush h) else hconn_close h);
+    |> List.iter (fun (h : hconn) -> if Outq.is_empty h.outq then hconn_close h else (pending := true; hconn_flush h));
     Hashtbl.fold (fun c w acc -> (c, w) :: acc) conns []
     |> List.iter (fun (c, w) -> if w.outq <> "" then (pending := true; ws_flush c w) else drop c);
     if !pending then Unix.sleepf 0.01
