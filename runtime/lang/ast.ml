@@ -204,6 +204,15 @@ type decl =
       (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its
          columns, the declaration's text; an owned fact lives only while its owner does
          (Elab.desugar_updates) *)
+  | DFirst of string option * decl list * pos
+      (* [first [R] { rule1. rule2. ... }]: ordered priority rules; earlier branches shadow
+         later ones on R's declared key (Elab.expand_first) *)
+  | DClear of string * expr * string * pos
+      (* [clear R on fact(...).]: delete all facts of R whenever the trigger fact holds
+         (Elab.desugar_updates) *)
+  | DTtl of string * Z.t * string * string option * pos
+      (* [ttl R 60000 by at [on clock].]: expire facts of R when clock - col > ms
+         (Elab.desugar_updates) *)
   | DStored of string * string * pos
       (* [input old_todo(...) from stored todo]: the input that holds, when the database is
          migrated, the facts of the stored table [todo] in their old shape *)

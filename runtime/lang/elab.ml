@@ -2372,6 +2372,229 @@ let enum_candidates (rels : (string * rel_info) list) (enums : (string * string 
              ri.cols))
     rels
 
+(* ---------- inferring relational postconditions of views ----------
+
+   A view whose every rule positively requires a fact of relation T (e.g.
+   [wt_go(w, f) :- ..., wt_state(w, Removing, _), wt_idle(w).] or
+   [cli_send(i, t) :- ..., tab(i, ..).]) implies [always V(...) => T(...)].
+   Each inferred relational lemma is verified by the Rocq-extracted [C.prove_prop]
+   and propagated bottom-up across strata only into downstream rules whose head
+   has a relational property (or [own] owner check) mentioning T. Because [V => T]
+   is proved, adding the redundant witness [LPos (T, ...)] preserves tick semantics
+   identically while letting [Props.v]'s [wit] verify the property with zero changes
+   to the verified core. *)
+
+let rec pf_atoms (acc : string list) : C.pf -> string list = function
+  | C.PfGuard _ -> acc
+  | C.PfAtom (r, _) -> if List.mem r acc then acc else r :: acc
+  | C.PfAnd (a, b) | C.PfOr (a, b) -> pf_atoms (pf_atoms acc a) b
+
+let pat_subsumes (existing : C.pat list) (want : C.pat list) : bool =
+  List.length existing = List.length want
+  && List.for_all2 (fun e w -> w = C.PWild || e = w) existing want
+
+let pat_lgg (p1 : C.pat list) (p2 : C.pat list) : C.pat list option =
+  if List.length p1 <> List.length p2 then None
+  else Some (List.map2 (fun a b -> if a = b then a else C.PWild) p1 p2)
+
+let subst_pf_pats (pvars : string list) (v_pats : C.pat list) (t_pats : C.pat list) : C.pat list =
+  let find x =
+    let rec go ps vs =
+      match (ps, vs) with
+      | p :: ps', v :: vs' -> if p = x then v else go ps' vs'
+      | _ -> C.PWild
+    in
+    go pvars v_pats
+  in
+  List.map (function C.PVar x -> find x | C.PConst c -> C.PConst c | C.PWild -> C.PWild) t_pats
+
+let materialize_witnesses (cdecls : C.reldecl list) (rel_inferred : (string * C.prop) list)
+    (want_rels : string list) (stratum_of : string -> int) (cur_stratum : int) (r : C.rule) : C.rule =
+  if want_rels = [] || rel_inferred = [] then r
+  else
+    let extra = ref [] in
+    let already body t pats =
+      List.exists (function C.LPos (t', ps) when t' = t -> pat_subsumes ps pats | _ -> false) (body @ !extra)
+    in
+    List.iter
+      (function
+        | C.LPos (v, v_pats) ->
+            List.iter
+              (fun (v', (pr : C.prop)) ->
+                match pr.C.pbody with
+                | C.PfAtom (t, t_pats)
+                  when v' = v && t <> r.C.head && List.mem t want_rels
+                       && (r.C.rwhen = C.Next || stratum_of t < cur_stratum) ->
+                    let inst = subst_pf_pats pr.C.pvars0 v_pats t_pats in
+                    if not (already r.C.body t inst) then
+                      let trial = { r with C.body = r.C.body @ !extra @ [ C.LPos (t, inst) ] } in
+                      if C.check_rule cdecls trial then extra := !extra @ [ C.LPos (t, inst) ]
+                | _ -> ())
+              rel_inferred
+        | _ -> ())
+      r.C.body;
+    if !extra = [] then r else { r with C.body = r.C.body @ !extra }
+
+let infer_relational_views (cdecls : C.reldecl list) (rels : (string * rel_info) list)
+    (strata : C.rule list list) (next_rules : C.rule list)
+    (initial_needs : (string * string list) list) :
+    C.rule list list * C.rule list * (string * C.prop) list * (C.rule * C.rule) list =
+  if initial_needs = [] then (strata, next_rules, [], [])
+  else
+    let needs_tbl : (string, string list) Hashtbl.t = Hashtbl.create 32 in
+    let add_need h t =
+      let cur = Option.value ~default:[] (Hashtbl.find_opt needs_tbl h) in
+      if not (List.mem t cur) then (Hashtbl.replace needs_tbl h (t :: cur); true) else false
+    in
+    List.iter (fun (h, ts) -> List.iter (fun t -> ignore (add_need h t)) ts) initial_needs;
+    (* Propagate needed target relations backwards along positive reads of views *)
+    let is_view n = match List.assoc_opt n rels with Some ri -> ri.role = RView | None -> false in
+    let all_rules = List.concat strata @ next_rules in
+    let changed = ref true in
+    while !changed do
+      changed := false;
+      List.iter
+        (fun (r : C.rule) ->
+          match Hashtbl.find_opt needs_tbl r.C.head with
+          | None -> ()
+          | Some ts ->
+              List.iter
+                (function
+                  | C.LPos (v, _) when is_view v ->
+                      List.iter (fun t -> if t <> v && add_need v t then changed := true) ts
+                  | _ -> ())
+                r.C.body)
+        all_rules
+    done;
+    let needs_of h = Option.value ~default:[] (Hashtbl.find_opt needs_tbl h) in
+    (* Map each relation to its stratum index (-1 for input/state) *)
+    let st_tbl : (string, int) Hashtbl.t = Hashtbl.create 64 in
+    List.iteri
+      (fun si st -> List.iter (fun (r : C.rule) -> Hashtbl.replace st_tbl r.C.head si) st)
+      strata;
+    let stratum_of n = Option.value ~default:(-1) (Hashtbl.find_opt st_tbl n) in
+    let rel_inferred = ref [] in
+    let replacements = ref [] in
+    let strata' =
+      List.mapi
+        (fun si st ->
+          (* 1. Materialize already-proved relational witnesses into rules in this stratum *)
+          let st1 =
+            List.map
+              (fun r ->
+                let r' = materialize_witnesses cdecls !rel_inferred (needs_of r.C.head) stratum_of si r in
+                if r' != r then replacements := (r, r') :: !replacements;
+                r')
+              st
+          in
+          (* 2. Infer relational postconditions for non-recursive, non-aggregate views in this stratum *)
+          let heads = List.sort_uniq compare (List.map (fun (r : C.rule) -> r.C.head) st1) in
+          let recursive_heads =
+            List.filter
+              (fun h ->
+                List.exists
+                  (fun (r : C.rule) ->
+                    r.C.head = h
+                    && List.exists
+                         (function C.LPos (s, _) | C.LNeg (s, _) -> List.mem s heads | _ -> false)
+                         r.C.body)
+                  st1)
+              heads
+          in
+          List.iter
+            (fun h ->
+              let want = needs_of h in
+              match List.assoc_opt h rels with
+              | Some ri when ri.role = RView && want <> [] && not (List.mem h recursive_heads) ->
+                  let rs = List.filter (fun (r : C.rule) -> r.C.head = h) st1 in
+                  if rs <> [] && List.for_all (fun (r : C.rule) -> r.C.ragg = None) rs then begin
+                    let ps = List.mapi (fun i _ -> Printf.sprintf "%%%s.%d" h i) ri.cols in
+                    let rule_atoms (r : C.rule) =
+                      let vmap = ref [] in
+                      List.iteri
+                        (fun i a ->
+                          match a with
+                          | C.EVar x when not (List.mem_assoc x !vmap) -> vmap := (x, List.nth ps i) :: !vmap
+                          | _ -> ())
+                        r.C.head_args;
+                      List.filter_map
+                        (function
+                          | C.LPos (t, pats) when t <> h && List.mem t want && stratum_of t < si ->
+                              let proj =
+                                List.map
+                                  (function
+                                    | C.PVar x -> (match List.assoc_opt x !vmap with Some p -> C.PVar p | None -> C.PWild)
+                                    | C.PConst c -> C.PConst c
+                                    | C.PWild -> C.PWild)
+                                  pats
+                              in
+                              if pats = [] || List.exists (function C.PVar _ -> true | _ -> false) proj then
+                                Some (t, proj)
+                              else None
+                          | _ -> None)
+                        r.C.body
+                    in
+                    let per_rule = List.map rule_atoms rs in
+                    (* Intersect across all rules of [h], generalizing differing constants via [pat_lgg] *)
+                    let common =
+                      match per_rule with
+                      | [] -> []
+                      | first :: rest ->
+                          List.fold_left
+                            (fun acc cur ->
+                              List.filter_map
+                                (fun (t, p1) ->
+                                  let matching =
+                                    List.filter_map
+                                      (fun (t', p2) ->
+                                        if t' <> t then None
+                                        else
+                                          match pat_lgg p1 p2 with
+                                          | Some g when g = [] || List.exists (function C.PVar _ -> true | _ -> false) g ->
+                                              Some g
+                                          | _ -> None)
+                                      cur
+                                  in
+                                  (* Prefer most specific common pattern (fewest wildcards) *)
+                                  let score l = List.length (List.filter (fun p -> p <> C.PWild) l) in
+                                  match List.sort (fun a b -> compare (score b) (score a)) matching with
+                                  | best :: _ -> Some (t, best)
+                                  | [] -> None)
+                                acc)
+                            first rest
+                    in
+                    let common = List.sort_uniq compare common in
+                    List.iter
+                      (fun (t, pats) ->
+                        let pr = { C.pvars0 = ps; pbody = C.PfAtom (t, pats) } in
+                        if
+                          C.prop_wf cdecls (h, pr)
+                          && List.for_all
+                               (fun (ru : C.rule) ->
+                                 match C.check_body cdecls [] ru.C.body with
+                                 | Some g -> C.prove_prop cdecls [] ru g pr = None
+                                 | None -> false)
+                               rs
+                        then rel_inferred := !rel_inferred @ [ (h, pr) ])
+                      common
+                  end
+              | _ -> ())
+            heads;
+          st1)
+        strata
+    in
+    (* 3. Materialize witnesses into next_rules whose head needs them *)
+    let max_st = List.length strata' in
+    let next_rules' =
+      List.map
+        (fun r ->
+          let r' = materialize_witnesses cdecls !rel_inferred (needs_of r.C.head) stratum_of max_st r in
+          if r' != r then replacements := (r, r') :: !replacements;
+          r')
+        next_rules
+    in
+    (strata', next_rules', !rel_inferred, !replacements)
+
 let infer_candidates (rels : (string * rel_info) list) (strata : C.rule list list)
     (known : (string * C.prop) list) : (string * C.prop) list =
   let inferred = ref [] in
@@ -2591,11 +2814,22 @@ let rec pp_expr (env : (string * string) list) (e : C.expr) : string =
 
 and pp_and env e = match e with C.EBin (C.OAnd, _, _) -> pp_expr env e | _ -> pp_expr env e
 
+let rec pp_pf (env : (string * string) list) : C.pf -> string = function
+  | C.PfGuard g -> pp_expr env g
+  | C.PfAtom (r, ps) ->
+      let pp_pat = function
+        | C.PVar x -> (match List.assoc_opt x env with Some s -> s | None -> x)
+        | C.PWild -> "_"
+        | C.PConst v -> Zint.show_value v
+      in
+      Printf.sprintf "%s(%s)" r (String.concat ", " (List.map pp_pat ps))
+  | C.PfAnd (a, b) -> pp_pf env a ^ " && " ^ pp_pf env b
+  | C.PfOr (a, b) -> "(" ^ pp_pf env a ^ " || " ^ pp_pf env b ^ ")"
+
 let show_inferred (rels : (string * rel_info) list) ((h, (pr : C.prop)) : string * C.prop) : string =
   let cols = match List.assoc_opt h rels with Some ri -> List.map fst ri.cols | None -> pr.C.pvars0 in
   let env = List.combine pr.C.pvars0 cols in
-  let body = match pr.C.pbody with C.PfGuard g -> pp_expr env g | _ -> "..." in
-  Printf.sprintf "%s(%s) => %s" h (String.concat ", " cols) body
+  Printf.sprintf "%s(%s) => %s" h (String.concat ", " cols) (pp_pf env pr.C.pbody)
 
 (* ---------- suggested fixes ---------- *)
 
@@ -3378,6 +3612,9 @@ let rec rename_decl f (d : decl) : decl =
   | DRebuild (n, p) -> DRebuild (f n, p)
   | DPrefer (k, n, p) -> DPrefer (k, f n, p)
   | DOwn (n, cs, o, ocs, t, p) -> DOwn (f n, cs, f o, ocs, t, p)
+  | DFirst (opt_r, ds, p) -> DFirst (Option.map f opt_r, List.map (rename_decl f) ds, p)
+  | DClear (n, trig, t, p) -> DClear (f n, r trig, t, p)
+  | DTtl (n, ms, col, clk, p) -> DTtl (f n, ms, col, Option.map f clk, p)
   | DKey (n, cols, p) -> DKey (f n, cols, p)
   | DLimit (n, k, p) -> DLimit (f n, k, p)
   | DAnswers (s, k, ts, p) -> DAnswers (f s, k, List.map (fun (t, c) -> (f t, c)) ts, p)
@@ -3403,7 +3640,8 @@ let decl_pos = function
   | DChecked (_, p) | DPartition (_, _, p) | DUse (_, p) | DUseAs (_, _, _, p) | DParam (_, _, p)
   | DParamConst (_, _, _, p) | DExport (_, p) | DEnum (_, _, p) | DStored (_, _, p) | DMsg (_, _, _, _, p)
   | DServeClient (_, p) | DShare (_, _, p) | DShared (_, _, p) | DExtern (_, _, p) | DWidget (_, p) | DPort (_, _, _, p)
-  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DOwn (_, _, _, _, _, p) ->
+  | DUnion (_, _, p) | DNominal (_, _, _, p) | DRoute (_, _, _, _, p) | DType (_, _, p) | DOwn (_, _, _, _, _, p)
+  | DFirst (_, _, p) | DClear (_, _, _, p) | DTtl (_, _, _, _, p) ->
       p
   | DTest td -> td.test_pos
   | DRule (_, h, _) | DUpdate (_, h, _) -> h.hpos
@@ -3446,6 +3684,8 @@ let no_constant_names (constants : string list) (decls : decl list) : unit =
   in
   let rec check = function
     | DRule (_, h, lits) | DUpdate (_, h, lits) -> rule (h.hargs @ Option.to_list h.hagg) lits
+    | DFirst (_, ds, _) -> List.iter check ds
+    | DClear (_, trig, _, _) -> ex [] trig
     | DProp pd -> List.iter (ex []) pd.pargs; ex [] pd.prhs
     | DEventually ld ->
         List.iter (ex []) (ld.largs @ ld.lconds @ [ ld.ldeadline ]);
@@ -3598,23 +3838,25 @@ let resolve_types (decls : decl list) : decl list =
     in
     let head h = { h with hargs = List.map ex h.hargs; hagg = Option.map ex h.hagg } in
     let cols p = List.map (fun (n, t) -> (n, ty_at p t)) in
-    List.map
-      (function
-        | DRel (r, n, cs, p) -> DRel (r, n, cols p cs, p)
-        | DRule (nx, h, b) -> DRule (nx, head h, List.map lit b)
-        | DUpdate (k, h, b) -> DUpdate (k, head h, List.map lit b)
-        | DInit (n, es, p) -> DInit (n, List.map ex es, p)
-        | DFn (n, tps, ps, e, p) -> DFn (n, tps, cols p ps, ex e, p)
-        | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols p cs, p)
-        | DShared (n, cs, p) -> DShared (n, cols p cs, p)
-        | DParam (n, cs, p) -> DParam (n, cols p cs, p)
-        | DParamConst (n, t, e, p) -> DParamConst (n, ty_at p t, Option.map ex e, p)
-        | DType (n, t, p) -> DType (n, ty_at p t, p)
-        | DUnion (n, cs, p) -> DUnion (n, List.map (fun (k, fs) -> (k, cols p fs)) cs, p)
-        | DNominal (n, t, w, p) -> DNominal (n, ty_at p t, Option.map ex w, p)
-        | DRoute (m, segs, fs, v, p) -> DRoute (m, segs, cols p fs, v, p)
-        | d -> d)
-      decls
+    let rec map_decl = function
+      | DRel (r, n, cs, p) -> DRel (r, n, cols p cs, p)
+      | DRule (nx, h, b) -> DRule (nx, head h, List.map lit b)
+      | DUpdate (k, h, b) -> DUpdate (k, head h, List.map lit b)
+      | DFirst (opt_r, ds, p) -> DFirst (opt_r, List.map map_decl ds, p)
+      | DClear (n, trig, t, p) -> DClear (n, ex trig, t, p)
+      | DInit (n, es, p) -> DInit (n, List.map ex es, p)
+      | DFn (n, tps, ps, e, p) -> DFn (n, tps, cols p ps, ex e, p)
+      | DMsg (i, c, n, cs, p) -> DMsg (i, c, n, cols p cs, p)
+      | DShared (n, cs, p) -> DShared (n, cols p cs, p)
+      | DParam (n, cs, p) -> DParam (n, cols p cs, p)
+      | DParamConst (n, t, e, p) -> DParamConst (n, ty_at p t, Option.map ex e, p)
+      | DType (n, t, p) -> DType (n, ty_at p t, p)
+      | DUnion (n, cs, p) -> DUnion (n, List.map (fun (k, fs) -> (k, cols p fs)) cs, p)
+      | DNominal (n, t, w, p) -> DNominal (n, ty_at p t, Option.map ex w, p)
+      | DRoute (m, segs, fs, v, p) -> DRoute (m, segs, cols p fs, v, p)
+      | d -> d
+    in
+    List.map map_decl decls
 
 (* The directory a sandboxed compile may take files from, besides std/: the entry
    program's own, or the one set here ([ol] sets the server's, so the client it
@@ -3768,6 +4010,7 @@ let no_made_names (decls : decl list) : decl list =
     | DExtern (n, _, p) | DRoute (_, _, _, n, p) | DNominal (n, _, _, p) ->
         own p n
     | DRule (_, h, _) | DUpdate (_, h, _) | DAnswersElse (_, _, _, h, _) -> own h.hpos h.hname
+    | DFirst (opt_r, ds, p) -> Option.iter (own p) opt_r; List.iter check ds
     | DEnum (n, cs, p) -> List.iter (own p) (n :: cs)
     | DUnion (n, cs, p) -> List.iter (own p) (n :: List.map fst cs)
     | DNet n -> own n.npos n.nname
@@ -4947,6 +5190,158 @@ let partitioning (decls : decl list) (rels : (string * rel_info) list) (rules : 
    proved like any. *)
 (* [keep R.] of the last program desugared: R and the relations its rule's
    [not] literals are on, for Keep.keep_rule *)
+(* [first [R] { rule1. rule2. ... }]: ordered priority rules.
+   Each branch i writes an internal branch view R#fK_bI (which carries R's key
+   so a non-deterministic branch is still caught). For i > 1, branch i is guarded
+   by [not R#fK_s(i-1)(key)], where each shadow view R#fK_sJ has one single-atom
+   rule [R#fK_sJ(key) :- R#fK_bM(all).] per earlier branch M <= J. Because each
+   shadow rule has a single positive atom and no join, Static.v's [closure_of]
+   proves pairwise disjointness on R's key in O(1) refutation steps without any
+   change to the verified checker. *)
+let expand_first (decls : decl list) : decl list =
+  if not (List.exists (function DFirst _ -> true | _ -> false) decls) then decls
+  else
+    let counter = ref 0 in
+    let rel_cols r =
+      List.find_map (function DRel (_, n, cols, _) when n = r -> Some cols | _ -> None) decls
+    in
+    let rel_key r =
+      List.find_map
+        (function
+          | DKey (n, ks, _) when n = r -> Some (ks, false)
+          | DChecked (DKey (n, ks, _), _) when n = r -> Some (ks, true)
+          | _ -> None)
+        decls
+    in
+    let branch_info = function
+      | DRule (nx, h, body) -> (if nx then `Next else `Now), h, body
+      | DUpdate (k, h, body) -> `Upd k, h, body
+      | _ -> assert false
+    in
+    let expand_one opt_target branches p =
+      let first_kind, first_h, _ = branch_info (List.hd branches) in
+      let r =
+        match opt_target with
+        | Some t -> t
+        | None -> first_h.hname
+      in
+      let cols =
+        match rel_cols r with
+        | Some cs -> cs
+        | None -> error p "first block targets unknown relation %s (declare %s first)" r r
+      in
+      let ks, key_checked =
+        match rel_key r with
+        | Some k -> k
+        | None ->
+            error p
+              "first block on %s needs a key (declare `key %s(...).` so the compiler knows which facts compete)"
+              r r
+      in
+      let is_state_write = function `Next | `Upd _ -> true | `Now -> false in
+      let expect_state = is_state_write first_kind in
+      List.iter
+        (fun d ->
+          let kind, h, _ = branch_info d in
+          if h.hname <> r then
+            error h.hpos "every rule in this first block must target %s (found %s)" r h.hname;
+          if h.hagg <> None then
+            error h.hpos "rules inside a first block cannot aggregate";
+          if is_state_write kind <> expect_state then
+            error h.hpos "cannot mix current-tick rules and next/update rules in one first block on %s" r;
+          if List.length h.hargs <> List.length cols then
+            error h.hpos "%s has %d columns" r (List.length cols))
+        branches;
+      if List.length branches = 1 then branches
+      else begin
+        incr counter;
+        let pre = Printf.sprintf "%s#f%d_" r !counter in
+        let key_tys =
+          List.map
+            (fun k ->
+              match List.assoc_opt k cols with
+              | Some t -> (k, t)
+              | None -> error p "%s has no column %s" r k)
+            ks
+        in
+        let col_vars q = List.mapi (fun i _ -> { e = EVar (Printf.sprintf "%%f%d" i); pos = q }) cols in
+        let pick_keys q args =
+          List.map
+            (fun k ->
+              let rec find i = function
+                | [] -> error q "%s has no column %s" r k
+                | (c, _) :: rest -> if c = k then List.nth args i else find (i + 1) rest
+              in
+              find 0 cols)
+            ks
+        in
+        let key_atom_with_wilds q args =
+          List.map2 (fun (c, _) a -> if List.mem c ks then a else { e = EWild; pos = q }) cols args
+        in
+        let n = List.length branches in
+        let bname i = pre ^ "b" ^ string_of_int i in
+        let sname i = pre ^ "s" ^ string_of_int i in
+        let branch_decls =
+          List.concat
+            (List.mapi
+               (fun idx d ->
+                 let i = idx + 1 in
+                 let kind, h, body = branch_info d in
+                 let q = h.hpos in
+                 let bn = bname i in
+                 (* For update/add branches, match their firing condition inside the branch view
+                    so an update on a missing key or add on an existing key does not shadow later branches. *)
+                 let bbody =
+                   match kind with
+                   | `Upd "update" ->
+                       body @ [ LExpr { e = ECall (r, key_atom_with_wilds q h.hargs); pos = q } ]
+                   | `Upd "add" ->
+                       body @ [ LNot (r, key_atom_with_wilds q h.hargs, q) ]
+                   | _ -> body
+                 in
+                 let kd = DKey (bn, ks, q) in
+                 let kd = if key_checked then DChecked (kd, q) else kd in
+                 let view_decl = DRel (RView, bn, cols, q) in
+                 let view_rule = DRule (false, { h with hname = bn }, bbody) in
+                 let shadow_decls =
+                   if i = n then []
+                   else
+                     let sn = sname i in
+                     let xs = col_vars q in
+                     let kxs = pick_keys q xs in
+                     DRel (RView, sn, key_tys, q)
+                     :: List.init i (fun j ->
+                            let bj = bname (j + 1) in
+                            DRule
+                              ( false,
+                                { hname = sn; hargs = kxs; hagg = None; hpos = q },
+                                [ LExpr { e = ECall (bj, xs); pos = q } ] ))
+                 in
+                 let xs = col_vars q in
+                 let kxs = pick_keys q xs in
+                 let out_body =
+                   LExpr { e = ECall (bn, xs); pos = q }
+                   :: (if i = 1 then [] else [ LNot (sname (i - 1), kxs, q) ])
+                 in
+                 let out_head = { hname = r; hargs = xs; hagg = None; hpos = q } in
+                 let out_rule =
+                   match kind with
+                   | `Now -> DRule (false, out_head, out_body)
+                   | `Next -> DRule (true, out_head, out_body)
+                   | `Upd k -> DUpdate (k, out_head, out_body)
+                 in
+                 [ view_decl; kd; view_rule ] @ shadow_decls @ [ out_rule ])
+               branches)
+        in
+        branch_decls
+      end
+    in
+    List.concat_map
+      (function
+        | DFirst (opt_r, bs, p) -> expand_one opt_r bs p
+        | d -> [ d ])
+      decls
+
 let last_kept : (string * string list) list ref = ref []
 
 (* [own R(...) by O(...).] of the last program desugared, by position: O, and
@@ -4954,9 +5349,118 @@ let last_kept : (string * string list) list ref = ref []
    suggests) *)
 let last_owned : ((int * int) * (string * int list)) list ref = ref []
 
+(* Ownership metadata of the last program desugared: (child_rel, child_fk_cols, owner_rel, owner_key_cols) *)
+let last_own_meta : (string * string list * string * string list) list ref = ref []
+
+(* Pending compile-time owner-establishment checks for add/upsert rules on owned
+   relations whose body did not explicitly name O#next(...). Checked after
+   inter-view relational inference so view chains (e.g. dlg -> here -> win) work. *)
+let last_own_checks : (string * string * expr list * head * literal list * string * pos) list ref = ref []
+
 let desugar_updates (decls : decl list) : decl list =
   last_kept := [];
   last_owned := [];
+  last_own_meta := [];
+  last_own_checks := [];
+  (* First expand declarative state lifetimes ([clear R on fact.], [ttl R ms by col.])
+     into ordinary [delete] rules so they integrate cleanly with keep, prefer, key and #op. *)
+  let clears = List.filter_map (function DClear (r, trig, t, p) -> Some (r, trig, t, p) | _ -> None) decls in
+  let ttls = List.filter_map (function DTtl (r, ms, col, clk, p) -> Some (r, ms, col, clk, p) | _ -> None) decls in
+  let cols_of_any r =
+    List.find_map (function DRel (_, n, cols, _) when n = r -> Some cols | _ -> None) decls
+  in
+  let state_cols_of r =
+    List.find_map (function DRel (RState, n, cols, _) when n = r -> Some cols | _ -> None) decls
+  in
+  let key_of_raw r p =
+    match List.find_map (function DKey (n, ks, _) | DChecked (DKey (n, ks, _), _) when n = r -> Some ks | _ -> None) decls with
+    | Some ks -> ks
+    | None -> error p "clear and ttl need a key of %s: declare one (key %s(...).)" r r
+  in
+  let lifetime_deletes =
+    List.map
+      (fun (r, trig, _, p) ->
+        let cols =
+          match state_cols_of r with
+          | Some cs -> cs
+          | None -> error p "clear %s: %s is not a state relation" r r
+        in
+        let ks = key_of_raw r p in
+        let pat =
+          List.map
+            (fun (c, _) -> if List.mem c ks then { e = EVar ("%cl_" ^ c); pos = p } else { e = EWild; pos = p })
+            cols
+        in
+        DUpdate
+          ( "delete",
+            { hname = r; hargs = pat; hagg = None; hpos = p },
+            [ LExpr trig; LExpr { e = ECall (r, pat); pos = p } ] ))
+      clears
+    @ List.map
+        (fun (r, ms, col, clk_opt, p) ->
+          let cols =
+            match state_cols_of r with
+            | Some cs -> cs
+            | None -> error p "ttl %s: %s is not a state relation" r r
+          in
+          if Z.leq ms Z.zero then error p "ttl %s: timeout must be positive (got %s)" r (Z.to_string ms);
+          (match List.assoc_opt col cols with
+           | Some TyInt -> ()
+           | Some t -> error p "ttl %s by %s: %s must be an int timestamp column (it is %s)" r col col (show_sty t)
+           | None -> error p "ttl %s by %s: %s has no column %s" r col r col);
+          let ks = key_of_raw r p in
+          let clk_name, clk_cols =
+            match clk_opt with
+            | Some cn -> (
+                match cols_of_any cn with
+                | Some cs -> (cn, cs)
+                | None -> error p "ttl %s on %s: there is no relation %s" r cn cn)
+            | None -> (
+                match cols_of_any "clock" with
+                | Some cs -> ("clock", cs)
+                | None -> (
+                    match cols_of_any "now" with
+                    | Some cs -> ("now", cs)
+                    | None ->
+                        error p
+                          "ttl %s needs a clock(ms), clock(rid, ms), or now(rid, ms) relation (or specify `ttl %s by %s on <clock_rel>.`)"
+                          r (Z.to_string ms) col))
+          in
+          let clk_args =
+            match clk_cols with
+            | [ (_, TyInt) ] -> [ { e = EVar "%ttl_now"; pos = p } ]
+            | [ (_, _); (_, TyInt) ] -> [ { e = EWild; pos = p }; { e = EVar "%ttl_now"; pos = p } ]
+            | _ ->
+                error p "ttl %s on %s: %s must have 1 int column (ms) or 2 columns ending in int (rid, ms)"
+                  r clk_name clk_name
+          in
+          let head_pat =
+            List.map
+              (fun (c, _) -> if List.mem c ks then { e = EVar ("%tl_" ^ c); pos = p } else { e = EWild; pos = p })
+              cols
+          in
+          let ts_var = if List.mem col ks then "%tl_" ^ col else "%ttl_ts" in
+          let body_pat =
+            List.map
+              (fun (c, _) ->
+                if List.mem c ks then { e = EVar ("%tl_" ^ c); pos = p }
+                else if c = col then { e = EVar ts_var; pos = p }
+                else { e = EWild; pos = p })
+              cols
+          in
+          let cmp =
+            { e = EBin (">", { e = EBin ("-", { e = EVar "%ttl_now"; pos = p }, { e = EVar ts_var; pos = p }); pos = p }, { e = EInt ms; pos = p });
+              pos = p }
+          in
+          DUpdate
+            ( "delete",
+              { hname = r; hargs = head_pat; hagg = None; hpos = p },
+              [ LExpr { e = ECall (r, body_pat); pos = p };
+                LExpr { e = ECall (clk_name, clk_args); pos = p };
+                LExpr cmp ] ))
+        ttls
+  in
+  let decls = List.filter (function DClear _ | DTtl _ -> false | _ -> true) decls @ lifetime_deletes in
   let uses = List.filter_map (function DUpdate (k, h, _) -> Some (k, h.hname) | _ -> None) decls in
   let kept = List.filter_map (function DKeep (r, p) -> Some (r, p) | _ -> None) decls in
   let rebuilt = List.filter_map (function DRebuild (r, p) -> Some (r, p) | _ -> None) decls in
@@ -5083,13 +5587,21 @@ let desugar_updates (decls : decl list) : decl list =
             "own %s: %s must be written with add, update, upsert and delete (and keep %s. or rebuild %s.), so its facts can go with their owner's"
             r r r r)
       owns;
-    (* the owners of R, each as the columns of R that hold O's key, in the key's order *)
-    let owners r =
+    (* the owners of R, each as (owner_rel, R's columns holding O's key in O's key order, decl_text, decl_pos) *)
+    let owners_full r =
       List.filter_map
-        (fun (r', cs, o, ocs, _, p) ->
-          if r' <> r then None else Some (o, List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p)))
+        (fun (r', cs, o, ocs, text, p) ->
+          if r' <> r then None
+          else Some (o, List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p), text, p))
         owns
     in
+    let owners r = List.map (fun (o, cs, _, _) -> (o, cs)) (owners_full r) in
+    last_own_meta :=
+      List.map
+        (fun (r, cs, o, ocs, _, p) ->
+          let fk = List.map (fun k -> List.assoc k (List.combine ocs cs)) (key_of o p) in
+          (r, fk, o, key_of o p))
+        owns;
     (* O#next(K): O's key K has a fact in the next state (the bodies of O's next rules) *)
     let owner_lits p r (args : expr list) =
       let cols = cols_or p r in
@@ -5098,6 +5610,27 @@ let desugar_updates (decls : decl list) : decl list =
           LExpr
             { e = ECall (o ^ "#next", List.map (fun c -> List.assoc c (List.combine (List.map fst cols) args)) cs); pos = p })
         (owners r)
+    in
+    let has_owner_next body o =
+      List.exists
+        (function LExpr { e = ECall (n, _); _ } when n = o ^ "#next" -> true | _ -> false)
+        body
+    in
+    (* For add/upsert of an owned relation R: when the rule does not explicitly
+       name O#next(...), imply O#next(fk) so owner deletion wins on the same tick,
+       and record a compile-time obligation verifying that the rule still establishes
+       owner O exists or is created in this tick (catching bogus foreign keys). *)
+    let auto_own_lits p r h body =
+      let cols = cols_or p r in
+      let col_names = List.map fst cols in
+      List.filter_map
+        (fun (o, cs, text, op) ->
+          if has_owner_next body o then None
+          else
+            let fk_exprs = List.map (fun c -> List.assoc c (List.combine col_names h.hargs)) cs in
+            last_own_checks := (r, o, fk_exprs, h, body, text, op) :: !last_own_checks;
+            Some (LExpr { e = ECall (o ^ "#next", fk_exprs); pos = p }))
+        (owners_full r)
     in
     let pos_of r = match List.assoc_opt r kept with Some p -> p | None -> { line = 1; col = 1 } in
     let extra =
@@ -5127,8 +5660,11 @@ let desugar_updates (decls : decl list) : decl list =
           let p = h.hpos in
           let r = h.hname in
           let ks = key_args p r h.hargs in
-          (* an update of an owned fact applies only while its owner stays: it goes with the owner *)
-          let body = if kind = "update" then body @ owner_lits p r h.hargs else body in
+          (* an update or upsert of an owned fact applies only while its owner stays: owner deletion wins *)
+          let body =
+            if kind = "update" then body @ owner_lits p r h.hargs
+            else body @ auto_own_lits p r h body
+          in
           let body =
             (if kind = "update" then body @ [ pos_lit p r (key_atom p r h.hargs) ] else body)
             @ if prefer r = Some "delete" then [ not_lit p (r ^ "#deleted") ks ] else []
@@ -5154,10 +5690,11 @@ let desugar_updates (decls : decl list) : decl list =
              else [])
           @ if conflict r then [ op_rule p r ks body 2 ] else []
       | DUpdate (_, h, body) ->
-          (* add: only for a key no fact has *)
+          (* add: only for a key no fact has; if owned, owner deletion wins in the same tick *)
           let p = h.hpos in
           let r = h.hname in
           let ks = key_args p r h.hargs in
+          let body = body @ auto_own_lits p r h body in
           [ DRule
               ( true,
                 h,
@@ -6480,6 +7017,25 @@ let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answ
     let kept = has (function DKeep (n, _) -> n = r | _ -> false) in
     let rebuilt = has (function DRebuild (n, _) -> n = r | _ -> false) in
     let owners = List.filter_map (function DOwn (n, _, o, _, _, _) when n = r -> Some o | _ -> None) written in
+    let clears =
+      List.filter_map
+        (function
+          | DClear (n, _, t, _) when n = r ->
+              let s = String.trim t in
+              Some (if String.ends_with ~suffix:"." s then String.sub s 0 (String.length s - 1) else s)
+          | _ -> None)
+        written
+    in
+    let ttls =
+      List.filter_map
+        (function DTtl (n, ms, col, _, _) when n = r -> Some (Printf.sprintf "ttl %s by %s" (Z.to_string ms) col) | _ -> None)
+        written
+    in
+    let life_note =
+      match clears @ ttls with
+      | [] -> ""
+      | xs -> "; lifetimes: " ^ String.concat ", " xs
+    in
     let undeclared, retention =
       if kept && owners <> [] then
         ( false,
@@ -6496,7 +7052,15 @@ let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answ
             (List.length next_rules)
             (if List.length next_rules = 1 then "" else "s") )
     in
-    let ops k = has (function DUpdate (k', h, _) -> k' = k && h.hname = r | _ -> false) in
+    let ops k =
+      let rec has_op = function
+        | DUpdate (k', h, _) -> k' = k && h.hname = r
+        | DFirst (_, ds, _) -> List.exists has_op ds
+        | DClear (n, _, _, _) | DTtl (n, _, _, _, _) -> k = "delete" && n = r
+        | _ -> false
+      in
+      List.exists has_op written
+    in
     let conflicts =
       match List.find_map (function DPrefer (k, n, _) when n = r -> Some k | _ -> None) written with
       | Some k -> [ "an update and a delete of one key: prefer " ^ k ]
@@ -6505,7 +7069,7 @@ let requirements_report ~written ~rels ~rules ~keys ~proved_keys ~key_text ~answ
     in
     let across = props_on ~next:true r and always = props_on ~next:false r in
     ( undeclared,
-      Printf.sprintf "state %s: retention: %s; %s%s; properties: %s" r retention (key_of r)
+      Printf.sprintf "state %s: retention: %s%s; %s%s; properties: %s" r retention life_note (key_of r)
         (String.concat "" (List.map (fun c -> "; " ^ c) conflicts))
         (match always @ across with [] -> "none stated" | l -> String.concat "; " l) )
   in
@@ -6924,6 +7488,8 @@ let no_case_names (decls : decl list) : decl list =
   let head h = List.iter see h.hargs; Option.iter see h.hagg in
   let rec check = function
     | DRule (_, h, lits) | DUpdate (_, h, lits) -> head h; List.iter lit lits
+    | DFirst (_, ds, _) -> List.iter check ds
+    | DClear (_, trig, _, _) -> see trig
     | DAnswersElse (_, _, _, h, _) -> head h
     | DFn (_, _, ps, body, p) -> List.iter (fun (x, _) -> own p x) ps; see body
     | DProp pd ->
@@ -7015,6 +7581,8 @@ let resolve_named (decls : decl list) : decl list =
     | DUpdate (k, h, lits) ->
         (* [delete R(k, _)]: a delete names only the key, so it may end with .. *)
         DUpdate (k, head ~rest_ok:(k = "delete") h, List.map lit lits)
+    | DFirst (opt_r, ds, p) -> DFirst (opt_r, List.map decl ds, p)
+    | DClear (n, trig, t, p) -> DClear (n, ex trig, t, p)
     | DInit (n, es, p) -> DInit (n, List.map ex (atom ~head:true n p es), p)
     | DFn (n, tps, ps, body, p) -> DFn (n, tps, ps, ex body, p)
     | DChecked (d, p) -> DChecked (decl d, p)
@@ -7063,7 +7631,8 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   inference_gave_up := [];
   fixes := [];
   let parsed = List.filter (function DTest _ -> false | _ -> true) (expand_uses file (Parser.parse_program src)) in
-  let written = expand_formulas (no_case_names (resolve_types (resolve_named (expand_pages (no_made_names parsed))))) in
+  let written0 = no_case_names (resolve_types (resolve_named (expand_pages (no_made_names parsed)))) in
+  let written = expand_formulas (expand_first written0) in
   no_constant_names (constant_fns written) written;
   let decls = desugar_updates written in
   let decls = expand_routes (declare_types decls) in
@@ -7649,6 +8218,91 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
              cdecls;
        })
   in
+  (* Inter-view relational postcondition inference + targeted witness materialization:
+     infer [always V(...) => T(...)] for views whose rules require T, and materialize
+     the proved witness into downstream rules that need T for a relational property or
+     an [own] owner-establishment check. *)
+  let own_siblings o =
+    List.filter_map (fun (ch, _, o', _) -> if o' = o then Some ch else None) !last_own_meta
+  in
+  let orig_next_rules = prog.C.next_rules in
+  let owner_creation_triggers o =
+    match List.find_opt (fun (r, _) -> r = o) keys with
+    | None -> []
+    | Some (_, oks) ->
+        let is_keep_rule (ru : C.rule) =
+          let key_vars =
+            List.filter_map
+              (fun ki -> match List.nth_opt ru.C.head_args ki with Some (C.EVar x) -> Some x | _ -> None)
+              oks
+          in
+          List.length key_vars = List.length oks
+          && List.exists
+               (function
+                 | C.LPos (s, pats) when s = o ->
+                     List.for_all2
+                       (fun ki kv -> match List.nth_opt pats ki with Some (C.PVar y) -> y = kv | _ -> false)
+                       oks key_vars
+                 | _ -> false)
+               ru.C.body
+        in
+        List.concat_map
+          (fun (ru : C.rule) ->
+            if ru.C.head <> o || is_keep_rule ru then []
+            else
+              List.filter_map
+                (function
+                  | C.LPos (s, _)
+                    when s <> o
+                         && not (String.ends_with ~suffix:"#next" s)
+                         && not (String.ends_with ~suffix:"#updated" s) ->
+                      Some s
+                  | _ -> None)
+                ru.C.body)
+          orig_next_rules
+  in
+  let rel_needs =
+    let from_props =
+      List.filter_map
+        (fun (_, (h, (pr : C.prop))) ->
+          let ts = pf_atoms [] pr.C.pbody in
+          if ts = [] then None else Some (h, ts))
+        (elaborated @ nexts)
+    in
+    let from_owns =
+      List.concat_map
+        (fun (r, o, _, _, orig_body, _, _) ->
+          let ts = o :: (o ^ "#next") :: own_siblings o @ owner_creation_triggers o in
+          let read_views =
+            List.filter_map
+              (function
+                | LExpr { e = ECall (v, _); _ } -> (
+                    match List.assoc_opt v rels with Some ri when ri.role = RView -> Some (v, ts) | _ -> None)
+                | _ -> None)
+              orig_body
+          in
+          (r, ts) :: read_views)
+        !last_own_checks
+    in
+    from_props @ from_owns
+  in
+  let strata, next_rules, rel_inferred, rel_repls =
+    if not !proving then (strata, prog.C.next_rules, [], [])
+    else infer_relational_views cdecls rels strata prog.C.next_rules rel_needs
+  in
+  let prog, rules =
+    if rel_repls = [] then (prog, rules)
+    else
+      let prog' = { C.decls = cdecls; strata; next_rules } in
+      if C.wf_prog prog' then
+        let replace r =
+          match List.find_opt (fun (old_r, _) -> old_r == r) rel_repls with
+          | Some (_, new_r) -> new_r
+          | None -> r
+        in
+        (prog', List.map (fun (r, p) -> (replace r, p)) rules)
+      else (prog, rules)
+  in
   (* what is true of views, inferred and proved, so programs need not state
      the steps in between *)
   let base = platform @ contracts @ input_contracts @ List.map snd imports @ List.map snd elaborated in
@@ -7694,7 +8348,10 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
             (String.concat "
         " (List.map (show_inferred rels) kept))
             (String.concat ", " (List.filter_map (fun c -> if List.memq c kept then None else Some (fst c)) cands));
-        kept))
+        if trace && rel_inferred <> [] then
+          Printf.eprintf "      inferred relational lemmas:\n        %s\n%!"
+            (String.concat "\n        " (List.map (show_inferred rels) rel_inferred));
+        rel_inferred @ kept))
   in
   let props = platform @ contracts @ input_contracts @ List.map snd imports @ inferred @ List.map snd elaborated in
   let src (d : prop_decl) = Printf.sprintf "line %d: %s" d.ppos.line d.ptext in
@@ -7829,6 +8486,160 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   in
   if !proving && not (timed "verified check of properties across ticks" (fun () -> C.next_ok_c Proofcache.oracle prog props (List.map snd nexts))) then
     error { line = 1; col = 1 } "internal compiler error: the verified checker rejects the properties across ticks";
+  (* Compile-time owner-establishment check for add/upsert rules on [own] relations
+     where O#next(...) was implied automatically: verify the rule's original body
+     establishes that owner O exists (directly, via an inferred relational view, or
+     via an owned sibling state) or is created in this tick, so bogus foreign keys
+     remain compile errors while same-tick owner deletion wins cleanly. *)
+  if !proving && !last_own_checks <> [] then begin
+    let stratum_of_rel _ = 0 in
+    let max_st = List.length strata + 1 in
+    List.iter
+      (fun (r, o, fk_exprs, h, orig_body, own_text, own_pos) ->
+        let o_ri = rel_info c o own_pos in
+        let o_key_idxs =
+          match List.find_opt (fun (rn, _) -> rn = o) keys with
+          | Some (_, ks) -> ks
+          | None -> []
+        in
+        let fk_tys = List.map (fun ki -> core_ty (snd (List.nth o_ri.cols ki))) o_key_idxs in
+        let chk_rel = "%own_chk" in
+        let cdecls' = cdecls @ [ { C.rname = chk_rel; rcols = fk_tys; rrole = C.Derived } ] in
+        let fk_pvars = List.mapi (fun i _ -> Printf.sprintf "%%ok%d" i) o_key_idxs in
+        (* Elaborate original pre-injection body and materialize inferred relational witnesses *)
+        let cbody, env = elab_body c orig_body in
+        let fk_cargs =
+          List.map2
+            (fun e ki ->
+              let ce, ct = elab c env e in
+              let want_t = snd (List.nth o_ri.cols ki) in
+              if not (fits e ct want_t) then error e.pos "type mismatch in own key";
+              ce)
+            fk_exprs o_key_idxs
+        in
+        let ru0 = { C.head = chk_rel; head_args = fk_cargs; body = cbody; rwhen = C.Now; ragg = None } in
+        let want_ts = o :: (o ^ "#next") :: own_siblings o @ owner_creation_triggers o in
+        let ru = materialize_witnesses cdecls' rel_inferred want_ts stratum_of_rel max_st ru0 in
+        (* Disjunct 1: owner O exists at start of tick *)
+        let o_pats =
+          List.mapi
+            (fun ci _ ->
+              let rec find_pos k = function
+                | [] -> C.PWild
+                | ki :: rest -> if ki = ci then C.PVar (List.nth fk_pvars k) else find_pos (k + 1) rest
+              in
+              find_pos 0 o_key_idxs)
+            o_ri.cols
+        in
+        let d_owner = C.PfAtom (o, o_pats) in
+        (* Disjunct 2: O#next explicitly established *)
+        let d_next = C.PfAtom (o ^ "#next", List.map (fun v -> C.PVar v) fk_pvars) in
+        (* Disjunct 3: any sibling state S owned by O exists at start of tick *)
+        let d_siblings =
+          List.filter_map
+            (fun (ch, ch_fk_cols, o', _) ->
+              if o' <> o then None
+              else
+                match List.assoc_opt ch rels with
+                | None -> None
+                | Some ch_ri ->
+                    let ch_pats =
+                      List.map
+                        (fun (cname, _) ->
+                          let rec find_pos k = function
+                            | [] -> C.PWild
+                            | fc :: rest -> if fc = cname then C.PVar (List.nth fk_pvars k) else find_pos (k + 1) rest
+                          in
+                          find_pos 0 ch_fk_cols)
+                        ch_ri.cols
+                    in
+                    Some (C.PfAtom (ch, ch_pats)))
+            !last_own_meta
+        in
+        (* Disjunct 4: a creation rule of owner O (add/upsert/next O, excluding keep) holds on this tick *)
+        let d_creators =
+          let is_keep (cr : C.rule) =
+            let kvs =
+              List.filter_map
+                (fun ki -> match List.nth_opt cr.C.head_args ki with Some (C.EVar x) -> Some x | _ -> None)
+                o_key_idxs
+            in
+            List.length kvs = List.length o_key_idxs
+            && List.exists
+                 (function
+                   | C.LPos (s, pats) when s = o ->
+                       List.for_all2
+                         (fun ki kv -> match List.nth_opt pats ki with Some (C.PVar y) -> y = kv | _ -> false)
+                         o_key_idxs kvs
+                   | _ -> false)
+                 cr.C.body
+          in
+          List.filter_map
+            (fun (cr : C.rule) ->
+              if cr.C.head <> o || is_keep cr then None
+              else
+                let kv_map =
+                  List.filter_map
+                    (fun (kpos, ki) ->
+                      match List.nth_opt cr.C.head_args ki with
+                      | Some (C.EVar x) -> Some (x, List.nth fk_pvars kpos)
+                      | _ -> None)
+                    (List.mapi (fun i ki -> (i, ki)) o_key_idxs)
+                in
+                let pos_goals =
+                  List.filter_map
+                    (function
+                      | C.LPos (s, pats)
+                        when s <> o
+                             && not (String.ends_with ~suffix:"#next" s)
+                             && not (String.ends_with ~suffix:"#updated" s) ->
+                          let proj =
+                            List.map
+                              (function
+                                | C.PVar x -> (match List.assoc_opt x kv_map with Some pv -> C.PVar pv | None -> C.PWild)
+                                | C.PConst c -> C.PConst c
+                                | C.PWild -> C.PWild)
+                              pats
+                          in
+                          if pats = [] || List.exists (function C.PVar _ -> true | _ -> false) proj then
+                            Some (C.PfAtom (s, proj))
+                          else None
+                      | _ -> None)
+                    cr.C.body
+                in
+                let guard_goals =
+                  List.filter_map
+                    (function
+                      | C.LGuard g when List.for_all (fun v -> List.mem_assoc v kv_map) (fv g) ->
+                          let m = List.map (fun (x, pv) -> (x, C.EVar pv)) kv_map in
+                          Some (C.PfGuard (subst m g))
+                      | _ -> None)
+                    cr.C.body
+                in
+                match pos_goals @ guard_goals with
+                | [] -> None
+                | g0 :: gs -> Some (List.fold_left (fun a b -> C.PfAnd (a, b)) g0 gs))
+            orig_next_rules
+        in
+        let goal_pf = List.fold_left (fun a b -> C.PfOr (a, b)) d_owner (d_next :: d_siblings @ d_creators) in
+        let goal_prop = { C.pvars0 = fk_pvars; pbody = goal_pf } in
+        match C.check_body cdecls' [] ru.C.body with
+        | None -> ()
+        | Some g -> (
+            if trace then
+              Printf.eprintf "      own-check %s -> %s: body=[%s] goal=%s\n%!" r o
+                (String.concat ", "
+                   (List.map (function C.LPos (s, _) -> s | C.LNeg (s, _) -> "not " ^ s | _ -> "?") ru.C.body))
+                (show_inferred rels (chk_rel, goal_prop));
+            match C.prove_prop cdecls' props ru g goal_prop with
+            | None -> ()
+            | Some _ ->
+                let rule_text = match span_of h.hpos with Some t -> t | None -> "(rule)" in
+                error own_pos
+                  "cannot prove this property:\n    %s\n  The rule at line %d produces %s facts:\n    %s\n  Nothing establishes that owner %s exists or is created in this tick.\n  Add %s(...) or %s#next(...) to the rule."
+                  own_text h.hpos.line r rule_text o o o))
+      (List.rev !last_own_checks)
+  end;
   List.iter
     (fun (f, p) ->
       if not (C.inv_check props init [ f ]) then
@@ -8220,14 +9031,21 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
               (if example <> "" && parts = [] then "" else hint ~outcome:("key " ^ key_text k) parts ^ inference_note ()))
   in
   let runtime_keys = List.filter (fun k -> not (List.mem k proved_keys)) keys in
+  let is_first_branch_key r =
+    match String.index_opt r '#' with
+    | Some i when i + 1 < String.length r && r.[i + 1] = 'f' -> true
+    | _ -> false
+  in
   let keys_report =
-    List.map (fun k -> "proved: key " ^ key_text k) (List.filter (fun k -> List.mem k keys) proved_keys)
+    List.map (fun k -> "proved: key " ^ key_text k)
+      (List.filter (fun ((r, _) as k) -> List.mem k keys && not (is_first_branch_key r)) proved_keys)
     @ List.map
         (fun (r, ks) ->
           if ks = [] then Printf.sprintf "proved: at most one %s fact per tick" r
           else "proved: key " ^ key_text (r, ks))
-        (List.filter (fun k -> not (List.mem k keys)) kd)
-    @ List.map (fun k -> "not proved, checked on every tick instead: key " ^ key_text k) runtime_keys
+        (List.filter (fun ((r, _) as k) -> not (List.mem k keys) && not (is_first_branch_key r)) kd)
+    @ List.map (fun k -> "not proved, checked on every tick instead: key " ^ key_text k)
+        (List.filter (fun (r, _) -> not (is_first_branch_key r)) runtime_keys)
   in
   (* answers: proved at compile time (Answers.v) where possible *)
   (* An answer about state means the next state (a foreign key, a promise):

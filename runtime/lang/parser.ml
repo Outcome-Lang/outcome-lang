@@ -1369,6 +1369,73 @@ let rec parse_decl s =
       expect_sym s ")";
       let text = end_decl s p in
       DOwn (r, cols, o, ocols, text, p)
+  | IDENT "clear" when (match peek2 s, peek_at s 2 with IDENT _, IDENT "on" -> true | _ -> false) ->
+      (* clear update_job on boot(_). *)
+      advance s;
+      let r = ident s in
+      expect s (IDENT "on");
+      let q = pos s in
+      let a = parse_primary s in
+      (match a.e with
+       | ECall (_, args) ->
+           let rec simple (x : expr) =
+             match x.e with
+             | EVar _ | EWild | EInt _ | EStr _ | EBool _ | EUnit | EUn ("-", { e = EInt _; _ }) | ERest -> ()
+             | ENamed (_, v) -> simple v
+             | _ -> error x.pos "clear on takes a fact with names, _ or constants"
+           in
+           List.iter simple args
+       | _ -> error q "clear on takes one fact, like clear job on boot(_).");
+      let text = end_decl s p in
+      DClear (r, a, text, p)
+  | IDENT "ttl" when (match peek2 s, peek_at s 2 with IDENT _, INT _ -> true | _ -> false) ->
+      (* ttl attach_done 60000 by at [on clock]. *)
+      advance s;
+      let r = ident s in
+      let ms = match peek s with INT n -> advance s; n | _ -> assert false in
+      expect s (KW "by");
+      let col = ident s in
+      let clk =
+        if peek s = IDENT "on" then (advance s; Some (ident s)) else None
+      in
+      expect_sym s ".";
+      DTtl (r, ms, col, clk, p)
+  | IDENT "first"
+    when peek2 s = SYM "{"
+         || (match peek2 s, peek_at s 2 with IDENT _, SYM "{" -> true | _ -> false) ->
+      (* first [R] { rule1. rule2. ... }: earlier branches take priority on R's key *)
+      advance s;
+      let target = if peek s = SYM "{" then None else Some (ident s) in
+      let where = match target with Some n -> "first " ^ n | None -> "first" in
+      let saved = !extra in
+      extra := [];
+      expect_sym s "{";
+      let rec go acc =
+        match peek s with
+        | SYM "}" -> advance s; List.rev acc
+        | EOF -> error (pos s) "%s block has no closing }" where
+        | _ ->
+            let q = pos s in
+            (match (peek s, peek2 s) with
+             | IDENT "on", IDENT _
+             | IDENT "otherwise", SYM "{"
+             | IDENT "route", IDENT _
+             | IDENT "first", (SYM "{" | IDENT _) ->
+                 error q "blocks do not nest: write this one outside %s" where
+             | _ -> ());
+            let d = parse_decl s in
+            if !extra <> [] then error q "only rules go inside %s; write this declaration outside the block" where;
+            (match d with
+             | DRule _ | DUpdate (("add" | "upsert" | "update"), _, _) -> ()
+             | DUpdate ("delete", _, _) ->
+                 error q "delete rules cannot go inside a %s block (put them outside; use prefer for update/delete precedence)" where
+             | _ -> error q "only rules go inside %s; write this declaration outside the block" where);
+            go (d :: acc)
+      in
+      let ds = go [] in
+      extra := saved;
+      if ds = [] then error p "this %s block has no rules" where;
+      DFirst (target, ds, p)
   | IDENT "on" when (match peek2 s with IDENT _ -> true | _ -> false) -> (
       (* on say(rid, conn, room, text) { rules }: each rule with the fact first
          in its body (docs/archive/research/blocks.md) *)
@@ -1604,6 +1671,10 @@ and block_rule s (where : string) (prefix : literal) : decl =
   (match (peek s, peek2 s) with
    | IDENT "on", IDENT _ | IDENT "otherwise", SYM "{" | IDENT "route", IDENT _ ->
        error q "blocks do not nest: write this one outside %s" where
+   | IDENT "first", SYM "{" ->
+       error q "blocks do not nest: write this one outside %s" where
+   | IDENT "first", IDENT _ when peek_at s 2 = SYM "{" ->
+       error q "blocks do not nest: write this one outside %s" where
    | _ -> ());
   let d = parse_decl s in
   if !extra <> [] then error q "only rules go inside %s; write this declaration outside the block" where;
@@ -1734,7 +1805,7 @@ and relation_block s (name : string) (cols : string list) : decl list =
       error (snd sub.toks.(sub.i)) "unexpected %s in %s's block" (show_token (fst sub.toks.(sub.i))) name;
     let rec allowed = function
       | DKey _ | DKeep _ | DRebuild _ | DPrefer _ | DLimit _ | DShare _ | DPartition _ | DOwn _
-      | DAnswers _ | DAnswersElse _ | DProp _ | DInit _ -> true
+      | DClear _ | DTtl _ | DAnswers _ | DAnswersElse _ | DProp _ | DInit _ -> true
       | DChecked (d, _) -> allowed d
       | _ -> false
     in
@@ -1778,6 +1849,8 @@ and relation_item name cols q (item : (token * pos) list) : (token * pos) list =
       (* own by tab(id): the columns of the same names *)
       let rec keys = function (SYM ")", _) :: _ | [] -> [] | t :: r -> t :: keys r in
       (k :: nm :: sym "(" :: keys inner) @ (sym ")" :: rest)
+  | ((IDENT "clear", _) as k) :: (((IDENT "on", _) :: _) as rest) -> k :: nm :: rest
+  | ((IDENT "ttl", _) as k) :: (((INT _, _) :: _) as rest) -> k :: nm :: rest
   | ((KW "answers", _) as k) :: c :: rest | ((IDENT ("foreign" | "promise"), _) as k) :: c :: rest ->
       k :: nm :: sym "(" :: c :: sym ")" :: rest
   | ((IDENT "always", _) as k) :: (((KW "next", _) as n) :: rest) ->
@@ -1786,7 +1859,7 @@ and relation_item name cols q (item : (token * pos) list) : (token * pos) list =
   | ((KW "init", _) as k) :: rest -> k :: nm :: rest
   | (_, tq) :: _ ->
       error tq
-        "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, answers, foreign, promise, always and init. Rules go at the top level or in an on block"
+        "a relation's block holds what is true of it: key, keep, rebuild, prefer, limit, share, partition, own, clear, ttl, answers, foreign, promise, always and init. Rules go at the top level or in an on block"
   | [] -> error q "an empty line in %s's block" name
 
 (* the names a rule mentions, with where *)

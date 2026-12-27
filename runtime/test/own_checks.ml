@@ -99,10 +99,25 @@ let () =
     "The rule at line 11 produces buf facts";
   rejects "an add without its owner (the message)" (base ^ "own buf(id) by tab(id).\nadd buf(id, \"\") :- ev(_, \"edit\", id).\n")
     "own buf(id) by tab(id).";
-  (* the owner exists now, but may be closing in this very tick *)
-  rejects "an add whose owner may be going"
-    (base ^ "own buf(id) by tab(id).\nadd buf(id, \"\") :- ev(_, \"edit\", id), tab(id, _).\n")
-    "cannot prove this property";
+  (* the owner exists now, and may be closing in this very tick: own implies
+     tab#next(id) so owner deletion wins on the same tick without forcing the
+     programmer to repeat tab#next(id) on every write rule *)
+  (let p_ow =
+     try Elab.compile ~file:"own_wins.ol" (base ^ "own buf(id) by tab(id).\nadd buf(id, \"\") :- ev(_, \"edit\", id), tab(id, _).\n")
+     with Ast.Error (pos, m) -> fail "owner-wins add with existing tab failed: %s: %s" (Ast.show_pos pos) m
+   in
+   let st0 = [ ("tab", [ z 1; C.VStr "t" ]) ] in
+   (* edit alone adds buf *)
+   (match C.tick 1000 p_ow.Elab.prog st0 (C.norm [ ("ev", [ z 1; C.VStr "edit"; z 1 ]) ]) with
+    | Some (st1, _) when List.mem ("buf", [ z 1; C.VStr "" ]) st1 -> ()
+    | _ -> fail "owner-wins: edit on live tab did not add buf");
+   (* edit + close in the same tick: owner deletion wins, buf is NOT added *)
+   match
+     C.tick 1000 p_ow.Elab.prog st0
+       (C.norm [ ("ev", [ z 2; C.VStr "edit"; z 1 ]); ("ev", [ z 2; C.VStr "close"; z 1 ]) ])
+   with
+   | Some (st2, _) when not (List.mem ("tab", [ z 1; C.VStr "t" ]) st2) && not (List.mem ("buf", [ z 1; C.VStr "" ]) st2) -> ()
+   | _ -> fail "owner-wins: same-tick close did not prevent buf add");
   rejects "an upsert without its owner" (base ^ "own buf(id) by tab(id).\nupsert buf(id, \"x\") :- ev(_, \"edit\", id).\n")
     "cannot prove this property";
   rejects "no such owner" (base ^ "own buf(id) by tabs(id).\n") "there is no relation tabs";

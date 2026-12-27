@@ -119,7 +119,9 @@ let inspect ~emit ~path decls =
         List.iter (fun (_, sources, _) -> List.iter (fun (s, p) -> net_source p s) sources) n.nfrom;
         Option.iter (List.iter (fun (s, p) -> net_source p s)) n.nwhen;
         Option.iter (List.iter (fun (s, p) -> net_source p s)) n.nstop
-    | DKeep _ | DRebuild _ | DPrefer _ | DOwn _ | DStored _ | DKey _ | DLimit _
+    | DFirst (_, ds, _) -> List.iter decl ds
+    | DClear (_, e, _, _) -> expr e
+    | DKeep _ | DRebuild _ | DPrefer _ | DOwn _ | DTtl _ | DStored _ | DKey _ | DLimit _
     | DAnswers _ | DMsg _ | DShare _ | DShared _ | DPartition _ | DParam _
     | DExport _ | DPort _ | DTest _ -> ()
   in
