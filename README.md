@@ -1,28 +1,16 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="Outcome Lang (OL)" width="112">
+  <img src="docs/assets/logo.svg" alt="" width="112">
 </p>
 
-<h1 align="center">Outcome Lang (<code>ol</code>)</h1>
+# Outcome Lang
 
-<p align="center">
-  <strong>A language for writing programs with verifiable properties.</strong><br>
-  You state what must always be true. The compiler proves it for every possible input, or shows you an input that breaks it.
-</p>
+Outcome Lang (`ol`) is a language for writing programs with verifiable properties. You write down what must always be true about your program, and it won't compile until the compiler can prove it. When a proof fails, you usually get an input that breaks the rule.
 
-<p align="center">
-  <a href="https://github.com/the-rooster/outcome-lang/actions/workflows/check.yml"><img src="https://github.com/the-rooster/outcome-lang/actions/workflows/check.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
-  <a href="https://the-rooster.github.io/outcome-lang/"><img src="https://img.shields.io/badge/playground-WebAssembly-0e7a6b.svg" alt="Interactive Playground"></a>
-  <a href="https://github.com/the-rooster/outcome-lang/releases"><img src="https://img.shields.io/badge/release-v0.1.0-345ddb.svg" alt="v0.1.0"></a>
-</p>
+The syntax is close to Prolog. A program is a list of rules that read input tables and fill in output tables. You can try it in the [playground](https://the-rooster.github.io/outcome-lang/), which runs the compiler in your browser.
 
----
+## Example
 
-**[Try it in your browser](https://the-rooster.github.io/outcome-lang/)**: the real compiler and proof checker, running in your tab.
-
-## A program and its properties
-
-Say you are writing a jetpack for a game. It must never push a player harder than 500:
+Here's a jetpack for a game. We never want `push` to go over 500.
 
 ```ol
 input use(rid: int, power: int)
@@ -34,9 +22,7 @@ output push(rid: int, force: int) {
 push(r, power * 10) :- use(r, power).
 ```
 
-A program reads **input** tables and writes **output** tables. Read `:-` as "is produced when": each `use` produces a `push` ten times as strong. `always` states a property.
-
-This program breaks its property, and `ol check jetpack.ol --strict` refuses it with an example:
+Read `:-` as "if". Every `use` creates a `push` that is ten times as strong. `ol check jetpack.ol --strict` rejects it:
 
 ```text
 jetpack.ol:4:3: cannot prove this property:
@@ -46,32 +32,28 @@ jetpack.ol:4:3: cannot prove this property:
   Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
     use(1, -1)
   the rule at line 7 makes push(1, -10), which breaks it
-  ...
-  Suggested fix (with it, the checker proves the property for this rule; narrows this rule's domain — `ol check --fix --allow-narrowing` applies it):
-    line 7: add `0 <= (power * 10) && (power * 10) <= 500`
 ```
 
-Add the condition, or let `ol check jetpack.ol --fix --allow-narrowing` add it:
+We forgot about negative numbers, and nothing stops a big one either. You can add the missing condition yourself or have `ol check jetpack.ol --fix --allow-narrowing` do it:
 
 ```ol
 push(r, power * 10) :- use(r, power), 0 <= (power * 10) && (power * 10) <= 500.
 ```
 
-```text
-proved for every run:
-  4    always push(rid, force) => force >= 0 && force <= 500.   (1 rule)
-```
+This version compiles. A `use` that's out of range now does nothing, which is fine for a jetpack but probably wrong for a web request. For those, `answers` makes the compiler check that every request gets a reply.
 
-That holds for every input, not only the ones a test tried. With the condition, a use that would push too hard produces nothing. `--fix` makes you ask for that with `--allow-narrowing`, so a request is never dropped quietly. To require an answer to every request, state that too, with `answers`.
+`always` and `answers` are two of the things you can ask for. You can also say that a column is unique (`key`), that a rule holds between one request and the next (`always next`), that something happens before a deadline (`eventually`), or which data may be sent to which host (`to net`). They're all in the [language reference](docs/language.md).
 
-## Properties that travel with the program
+## Running code from other people
 
-Compile the jetpack, and you get a small WebAssembly file and a certificate:
+You can compile the jetpack to WebAssembly and give it to someone else:
 
 ```sh
-ol gen wasm jetpack.ol jetpack.wasm --strict    # writes jetpack.wasm and jetpack.wasm.olcert
-olverify jetpack.wasm --show-contract           # needs neither the source nor the compiler
+ol gen wasm jetpack.ol jetpack.wasm --strict
+olverify jetpack.wasm --show-contract
 ```
+
+The first command writes `jetpack.wasm` and a certificate, `jetpack.wasm.olcert`. The second is what the other person runs. It checks the proof against the exact bytes of the `.wasm` file and prints what was proved, and it doesn't need your source code:
 
 ```text
 relations:
@@ -81,139 +63,53 @@ proved of every tick:
   always push(rid, force) => ((0 <= force) && (force <= 500))
 ```
 
-Whoever receives the file can check the proof and read the limits before running it. If one byte of the file changes, `olverify` refuses it.
+The module doesn't import anything, so it can't read files or open connections. It fills in its output tables, and the program that loaded it decides what to do with them. A game would take `push` and move the player.
 
-The program cannot open a file, a socket or a clock. The WebAssembly module imports nothing from its host. All it can do is fill its output tables, and the host decides what they mean: `push` moves a player in a game, and `response` answers a request on a server.
+That makes it a good fit for game mods, for plugins, for tools you hand to an AI agent, and for sites where people publish apps that an AI wrote for them. In all of those you end up running code that nobody has read closely.
 
-So the same language, checker and proofs serve hosts that have little else in common:
+A program does need a host that knows its tables, so you can't load the jetpack into a web server and expect it to do something. Certificates also don't cover the whole language yet, and big programs don't fit. The todo app below is already too big for one, although you can still check it and run it with `--sandbox`.
 
-- **Game mods and items.** An item states the most it can do. Each game, or each region of one game, compares that with its own limits and lets the item in or keeps it out.
-- **Vibe coding platforms.** People and agents write apps that nobody reviews line by line. The author's agent gets a concrete counterexample to fix. The platform checks each upload again, with a bound on what a request can cost, and trusts neither the author nor the agent.
-- **Plugins and agent tools.** A customer's extension says what it reads, and which hosts it may send what to (`to net`). You approve that contract instead of the code.
-- **Your own apps.** A web app with its routes, pages and database in one program, where a missing reply or a duplicate key is a compile error.
+## Web apps
 
-### Where programs run
-
-| Host | How |
-| --- | --- |
-| HTTP and WebSocket server, with SQLite and TLS | `ol run` |
-| Server for programs you don't trust | `ol run --sandbox`, or `ol instances --sandbox` for many |
-| Inside your own game, app or service | `ol gen wasm`, and any WebAssembly runtime |
-| Browser pages, Cloudflare Workers | [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web) |
-| Desktop apps | [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) |
-
-A program moves between hosts that give it the same tables. A web app and a game item have different ones, so an app does not become a mod, and each host accepts a different part of the language. [Tradeoffs](#tradeoffs--current-status) lists the limits that matter most.
-
-## What you can state and prove
-
-- **Limits and rules** (`always`): bounds on amounts, allowed statuses, who may see what. A solver looks for the proof, and a small checker that is itself proved correct accepts or refuses it.
-- **Changes over time** (`always next`, `eventually`): a deleted note stays deleted, and every job finishes or times out by its deadline.
-- **One of each, and none missing** (`key`, `answers`): one row per name, and exactly one reply per request.
-- **What leaves the program** (`to net`): which hosts it calls, and which data each request may depend on.
-- **Cost and overflow** (`--sandbox`, `--check-overflow`): a bound on the work of one step, and arithmetic that stays in range.
-- **Changes of format** (`from stored`): a new version takes over the old data, checked against the new version's properties.
-
-It comes with a [standard library](docs/library.md), a formatter (`ol fmt`), a test runner (`ol test`), a VS Code extension and a language server for other editors.
-
-## Other repositories
-
-| Repository | Contents |
-| --- | --- |
-| [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web) | Browser client, JavaScript server core, and the Cloudflare Workers adapter |
-| [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) | Native desktop host for Windows, macOS and Linux |
-| [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator) | Verified service for delegating authority between agents |
-| [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless) | Experimental runtime for programs that act on the operating system |
-
-## Quick Start
-
-### 1. Install `ol`
-
-On Linux and Windows, download an archive from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) and put its `bin/` on your `PATH`. On macOS, build from source for now. Neither needs Docker: see [docs/install.md](docs/install.md).
+`ol run` is a web server with WebSockets, TLS and storage in SQLite, so you can write a whole web app in `ol`. The todo example is one:
 
 ```sh
-ol --version
-```
-
-### 2. Check and run the todo web app
-
-The examples are in this repository, not in the release archives:
-
-```sh
-git clone https://github.com/the-rooster/outcome-lang && cd outcome-lang
+git clone https://github.com/the-rooster/outcome-lang
+cd outcome-lang
 ol check examples/todo/todo.ol --strict
 ol run examples/todo/todo.ol --port 8787 --db todo.sqlite
 ```
 
-Open `http://127.0.0.1:8787`. Add, toggle and clear todos. Press `Ctrl+C` and start it again: they are still there.
+Then open http://127.0.0.1:8787. There are about twenty more programs in [examples](examples/README.md).
 
-### 3. Run a certified program
+Code that runs in the browser or on Cloudflare Workers is in [Outcome-Lang/web](https://github.com/Outcome-Lang/web), and desktop apps are in [Outcome-Lang/desktop](https://github.com/Outcome-Lang/desktop). There are two smaller repositories as well: [coordinator](https://github.com/Outcome-Lang/coordinator), a service for handing out permissions to agents, and [headless](https://github.com/Outcome-Lang/headless), an experiment with programs that control the operating system.
 
-```sh
-# Compile it, with a proof of its properties and a bound on its cost:
-ol gen wasm examples/migrations/before.ol before.wasm --sandbox --strict
+## Install
 
-# Check it again, as someone who has only the .wasm and .olcert files:
-olverify before.wasm --sandbox
+For Linux and Windows, download the [latest release](https://github.com/the-rooster/outcome-lang/releases) and put its `bin` folder on your `PATH`. On a Mac you have to build it from source for now. [docs/install.md](docs/install.md) explains both.
 
-# Serve exactly those verified bytes in the Wasmtime sandbox:
-ol run examples/migrations/before.ol --sandbox --strict --cert before.wasm --port 8787 --db before.sqlite
-```
+There's a [VS Code extension](editors/vscode/README.md), and its language server also works in Neovim, Helix and Zed.
 
-### 4. Serve with IPv6 & native TLS 1.2/1.3
+## Before you use it for something real
 
-```sh
-ol run app.ol --bind :: --port 8443 --tls-cert fullchain.pem --tls-key privkey.pem --db app.sqlite
-```
+This is version 0.1, and the language will still change.
 
-`GET /_ol/healthz` reports readiness; `SIGINT`, `SIGTERM`, and Windows `Ctrl+C` drain active ticks, close WebSockets, checkpoint SQLite WAL, and exit cleanly.
+There are no floating point numbers, only integers. State has to fit in memory, because SQLite only saves it. When compiled to WebAssembly, integers are 62 bits wide and the program stops if one overflows. `ol check --check-overflow` makes the compiler prove that this can't happen.
 
-## Tradeoffs & Current Status
+Some proofs are slow, mostly in programs with a lot of branching. Finished proofs are cached, so you wait again only for the parts you changed.
 
-Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with yourself about the tradeoffs and exact proof boundaries before picking it up:
+An `always` on stored state can only talk about one row at a time, so you can't directly say that the rows of a table add up to less than 100. A few other things, like `checked` inputs and replies from outside services, are checked while the program runs and not proved ahead of time.
 
-- **Not for floating-point or physics workloads**: `ol`'s checkers reason over discrete atoms and exact integers. Floating-point math is not a good fit (and isn't built in today; see [ROADMAP.md](ROADMAP.md)).
-- **Proof-branch blowups can happen**: Checking all possible execution branches at compile time is harder than running a typechecker. Complex rules with many disjunctive branches can slow down proof checking; `ol` warns about slow obligations and caches proofs per obligation in `.ol-cache/`, though structuring rules cleanly still matters.
-- **Static proofs vs. runtime monitors**: `always`, `always next`, `key`, `answers`, `eventually`, and `to net` egress contracts are proved statically (with `always` over `state` constrained to a single row's own columns, and folds, strings, lists, and non-linear arithmetic treated as opaque). `foreign ... references`, `promise ... => next`, `limit`, and `checked` outcomes are enforced at runtime by verified monitors rather than static proofs.
-- **Wasm & `--sandbox` proof boundaries**:
-  - Core semantics and proofs operate over unbounded exact integers (`Z`), while the Wasm backend narrows integers to 62-bit (`in_range_62`) and traps on overflow, linear-memory exhaustion, or per-call timeout. Use `ol check --check-overflow` (and `checked_add`/`checked_sub`/`checked_mul`/`checked_neg`) to prove Wasm 62-bit arithmetic stays in range at compile time. End-to-end Wasm theorems (`GirWasmEndToEnd`, `CarriedArtifactSound`) prove soundness on **normal return** (partial correctness); in `--sandbox`, traps terminate the instance/server before commit.
-  - Sandbox admission cost bounds (`CostCheck.sandbox_tick`) bound abstract work units of the **reference incremental evaluator**, not Wasm instruction counts or host RSS; Wasmtime enforces separate runtime linear-memory (≤128 MiB) and ~100 ms per-call ceilings.
-  - Default Wasm execution uses `WasmLib.mixed_lib` (with unproved benchmark primitive fallbacks); only `ol gen wasm` / `olverify` (`ol-carried-proved-v1`) and `OL_WASM_LIB=proved` are covered by the end-to-end Wasm proofs, and `ol-carried-proved-v1` requires flat state columns, excludes page primitives, and enforces explicit certificate node caps (large inlined helpers such as `std/json.ol` can exceed them).
-- **Not every program can be certified or sandboxed yet**:
-  - Certificates (`ol gen wasm`) cover a subset of the language, and larger programs exceed the certificate's size limit: the todo app does. `ol check` still proves the properties of such programs, and `ol run --sandbox` can still run them.
-  - A certificate made with `--sandbox` also carries a bound on the worst case of one request, and is refused above a limit. The default is tight: many of the bundled examples need lower fact limits (`--state-facts`, `--input-facts`) or a higher `--tick-limit`.
-  - The HTTP sandbox does not accept `checked` input contracts. In a certificate they are premises: a host that embeds the module must enforce them on every call.
-- **In-memory single-node state & pre-1.0 stability**: Active state must fit in RAM (SQLite is the durability/WAL sink), and there are no long-term stability promises yet (see [docs/stability.md](docs/stability.md)). Take it for a spin, throw your coding agent at it, break things, and open issues!
+## How much of this is proved
 
-## Formal Verification & Trust Boundary
+The part that accepts or rejects a proof is written in [Rocq](https://rocq-prover.org/) and proved correct there, along with the meaning of the language and most of the compiler behind `ol gen wasm`. None of those proofs are left unfinished or assume extra axioms, and a script in CI checks that.
 
-`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/` and `extraction/`, 426 `.v` files).
+The parser, the last step that writes out the WebAssembly bytes, the web server, the SQLite code and Wasmtime are ordinary code, and a bug in them could still hurt you. `ol run --sandbox` also uses some faster WebAssembly routines that haven't been proved, unless you give it a certified file with `--cert`. [SECURITY.md](SECURITY.md) has the full list, and says how to report a problem.
 
-- **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all audited theorems across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, and `extraction/WasmBackendAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
-- **Explicit TCB**: The surface frontend/elaborator (`runtime/lang/`), Wasm binary encoder (`WasmSubEncode.encode`), default `WasmLib.mixed_lib` fallbacks, Wasmtime, and native HTTP/TLS/SQLite/net-port host glue remain outside the proved kernel. See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for the full trust boundary.
+## Docs
 
-## Documentation
+Start with the [guide](docs/guide.md), which builds a first app. After that there's the [language reference](docs/language.md), the [standard library](docs/library.md), the [command line](docs/cli.md) and [troubleshooting](docs/troubleshooting.md).
 
-| Document | Topic |
-| --- | --- |
-| [docs/install.md](docs/install.md) | Native installation (Linux, macOS, Windows), opam, and source builds |
-| [docs/guide.md](docs/guide.md) | Step-by-step first app tutorial |
-| [docs/language.md](docs/language.md) | Complete language & contract reference |
-| [docs/cli.md](docs/cli.md) | CLI commands (`ol`, `olverify`) and environment variables |
-| [docs/library.md](docs/library.md) | Standard library (`std/*.ol`) |
-| [docs/artifact-certificates.md](docs/artifact-certificates.md) | Cross-tick Wasm artifact certificates (`ol-carried-proved-v1`) |
-| [docs/index.html](docs/index.html) | Interactive browser tour & playground |
-| [docs/proof-stack.html](docs/proof-stack.html) | Visual guide to the Rocq proof stack |
-| [docs/runtime-paths.html](docs/runtime-paths.html) | Execution paths (interpreters, GIR, Wasmtime, certificates) |
-| [docs/internals.md](docs/internals.md) | Architecture, server, storage, and migrations |
-| [docs/stability.md](docs/stability.md) | Versioning and compatibility guarantees |
-| [docs/troubleshooting.md](docs/troubleshooting.md) | Common issues and FAQ |
-| [examples/README.md](examples/README.md) | Guided catalog of 25+ example programs |
-| [editors/vscode/README.md](editors/vscode/README.md) | VS Code extension and standalone LSP (Neovim, Helix, Zed) |
-| [docs/development.md](docs/development.md) | Repository layout and contributor workflow |
-| [ROADMAP.md](ROADMAP.md) | Post-v0.1.0 ecosystem roadmap |
-| [SECURITY.md](SECURITY.md) | Security policy & TCB |
-| [CHANGELOG.md](CHANGELOG.md) | Release history |
+If you want to know how it works inside, read [internals](docs/internals.md), [certificates](docs/artifact-certificates.md) and the [map of the proofs](docs/proof-stack.html). To work on it, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/development.md](docs/development.md). Plans are in the [roadmap](ROADMAP.md), and changes are in the [changelog](CHANGELOG.md).
 
-## License
-
-Outcome Lang is licensed under the [MIT License](LICENSE). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT licensed. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
