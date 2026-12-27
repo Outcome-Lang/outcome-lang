@@ -7,7 +7,7 @@ Outcome Lang (`ol`) runs **natively on Linux, macOS, and Windows**. Docker is op
 Download the archive for your platform from the [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) page and verify its checksum against `SHA256SUMS.txt`:
 
 - **Linux (`x86_64`)**: `outcome-lang-0.1.0-linux-x86_64.tar.gz`
-- **macOS (`arm64` / Apple Silicon)**: `outcome-lang-0.1.0-macos-arm64.tar.gz`
+- **macOS**: no archive for now. [Build from source](#option-2-build-from-source-native-ocaml--opam).
 - **Windows (`x86_64`)**: `outcome-lang-0.1.0-windows-x86_64.zip`
 
 Each archive is self-contained and includes:
@@ -15,11 +15,11 @@ Each archive is self-contained and includes:
 - `bin/olverify` — standalone offline WebAssembly artifact verifier
 - `share/outcome-lang/std/` — core standard library modules (`std/*.ol`)
 - `share/outcome-lang/ports/` — built-in `%net` port adapter (`olnet.py`)
-- Required shared libraries (Windows MinGW/Wasmtime DLLs, macOS `libgmp.10.dylib`) beside the executables
+- Required shared libraries (Windows MinGW/Wasmtime DLLs) beside the executables
 
 *(Optional satellite hosts — `ol-desktop`, `olcoord`, `olhost`, and `olweb`/Cloudflare — live in dedicated repositories under the `outcome-lang` organization.)*
 
-### Linux & macOS
+### Linux
 
 ```sh
 tar -xzf outcome-lang-0.1.0-linux-x86_64.tar.gz -C ~/.local

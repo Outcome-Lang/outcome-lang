@@ -126,9 +126,9 @@ It comes with a [standard library](docs/library.md), a formatter (`ol fmt`), a t
 
 ## Quick Start
 
-### 1. Install `ol` (Linux, macOS, Windows — no Docker needed)
+### 1. Install `ol`
 
-Download a prebuilt archive from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) and put `bin/` on your `PATH`, or build from source in minutes — see [docs/install.md](docs/install.md).
+On Linux and Windows, download an archive from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) and put its `bin/` on your `PATH`. On macOS, build from source for now. Neither needs Docker: see [docs/install.md](docs/install.md).
 
 ```sh
 ol --version

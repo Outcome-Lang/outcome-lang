@@ -10,7 +10,7 @@ First official public release of Outcome Lang.
 
 ### Rebuilt on 2026-12-26
 
-The v0.1.0 downloads were replaced with builds of a later commit, which has the fixes below. `ol --version` prints `wasmtime: 48.0.12` in the new builds and `37.0.3` in the first ones.
+The v0.1.0 downloads were replaced with builds of a later commit, which has the fixes below. The macOS download was removed until there is a new build of it. `ol --version` prints `wasmtime: 48.0.12` in the new builds and `37.0.3` in the first ones.
 
 - **Security**
   - Wasmtime moves from 37.0.3 to 48.0.12, a long-term support version.
