@@ -5,8 +5,8 @@
 <h1 align="center">Outcome Lang (<code>ol</code>)</h1>
 
 <p align="center">
-  <strong>A verified declarative programming language built for general application development.</strong><br>
-  Prolog-inspired syntax, Rust-inspired compiler diagnostics, and a proof checker extracted from Rocq — programs state their invariants and will not compile until every invariant is proved true.
+  <strong>A language for writing programs with verifiable properties.</strong><br>
+  You state what must always be true. The compiler proves it for every possible input, or shows you an input that breaks it.
 </p>
 
 <p align="center">
@@ -18,100 +18,111 @@
 
 ---
 
-👉 **[Try Outcome Lang live in your browser](https://the-rooster.github.io/outcome-lang/)** — runs the real compiler, verified checkers, and verified core in WebAssembly inside your tab.
+**[Try it in your browser](https://the-rooster.github.io/outcome-lang/)**: the real compiler and proof checker, running in your tab.
 
-## Why Outcome Lang?
+## A program and its properties
 
-Outcome Lang (`ol`) grew out of two observations:
-
-1. **Carving out provable lanes for coding agents.** Left unattended in imperative languages (TypeScript, Go, Rust), coding agents routinely contradict earlier design decisions, duplicate logic, and leave behind state spaces that explode into infinity — no pile of markdown instructions or unit tests truly constrains all reachable states. Rust tamed memory and thread safety with the borrow checker, but still leaves logic bugs and unintended states wide open. `ol` lets you state the invariants your system must uphold so the compiler refuses to build anything that violates them — letting both humans and coding agents move fast inside hard, machine-checked guardrails.
-2. **Knowing what untrusted code will do before running it.** In multi-tenant hosting and agentic platforms, it is hugely valuable to inspect a program's invariants, input/output contracts, egress data flow, and reference-model admission cost bounds (paired with Wasmtime memory and per-call timeout ceilings) *before* executing a single request.
-
-Under the hood, `ol`'s semantics, checkers, and code generator are mechanized in **[Rocq 9.0](https://rocq-prover.org/)** and extracted to OCaml and WebAssembly — relying only on Rocq's proof-checking kernel (zero `Admitted`, zero extra axioms).
-
-## How It Works (in 30 Seconds)
-
-An `ol` program processes inputs into outputs in deterministic, transactional **ticks**. Every tick has a unique request id (`rid`), reads the current state and arriving input facts, and derives outputs and next-tick state via declarative rules.
-
-Here is a tiny program that takes an integer `num` and an `instruction` (`"+"` or `"-"`) and emits the result:
+Say you are writing a jetpack for a game. It must never push a player harder than 500:
 
 ```ol
-input num(rid: int, n: int)
-input instruction(rid: int, instr: str)
-output out(rid: int, n: int)
+input use(rid: int, power: int)
 
-out(r, n + 1) :- num(r, n), instruction(r, i), i == "+".
-out(r, n - 1) :- num(r, n), instruction(r, i), i == "-".
-```
-
-Read `:-` as *"emit the left side when every condition on the right holds."*
-
-Now constrain the output to `[0, 100]` with an **`always`** invariant:
-
-```ol
-input num(rid: int, n: int)
-input instruction(rid: int, instr: str)
-
-output out(rid: int, n: int) {
-  always n >= 0 && n <= 100.
+output push(rid: int, force: int) {
+  always force >= 0 && force <= 500.
 }
 
-out(r, n + 1) :- num(r, n), instruction(r, i), i == "+".
-out(r, n - 1) :- num(r, n), instruction(r, i), i == "-".
+push(r, power * 10) :- use(r, power).
 ```
 
-`ol check step.ol --strict` refuses to compile, gives a concrete counterexample, and suggests a verified fix:
+A program reads **input** tables and writes **output** tables. Read `:-` as "is produced when": each `use` produces a `push` ten times as strong. `always` states a property.
+
+This program breaks its property, and `ol check jetpack.ol --strict` refuses it with an example:
 
 ```text
-step.ol:5:3: cannot prove this property:
-    always out(rid, n) => n >= 0 && n <= 100.
-  The rule at line 8 produces out facts:
-    out(r, n + 1) :- num(r, n), instruction(r, i), i == "+".
+jetpack.ol:4:3: cannot prove this property:
+    always push(rid, force) => force >= 0 && force <= 500.
+  The rule at line 7 produces push facts:
+    push(r, power * 10) :- use(r, power).
   Nothing rules out this case (found by the compiler, and confirmed by running the rules on it):
-    num(1, -2)
-    instruction(1, "+")
-  the rule at line 8 makes out(1, -1), which breaks it
-  A whole tick of the program on these input facts does the same: if they can come in one
-  event, this is a bug.
-  Suggested fix (with it, the checker proves the property for this rule; `ol check --fix` applies it):
-    line 8: add `0 <= (n + 1) && (n + 1) <= 100`
-  Add a condition to the rule, or state a property of a fact it reads (always ... => ...).
+    use(1, -1)
+  the rule at line 7 makes push(1, -10), which breaks it
+  ...
+  Suggested fix (with it, the checker proves the property for this rule; narrows this rule's domain — `ol check --fix --allow-narrowing` applies it):
+    line 7: add `0 <= (power * 10) && (power * 10) <= 500`
 ```
 
-Apply the guard (or run `ol check --fix --allow-narrowing`), and the invariant is proved across **every** possible input:
+Add the condition, or let `ol check jetpack.ol --fix --allow-narrowing` add it:
 
 ```ol
-out(r, n + 1) :- num(r, n), instruction(r, i), i == "+", 0 <= (n + 1), (n + 1) <= 100.
-out(r, n - 1) :- num(r, n), instruction(r, i), i == "-", 0 <= (n - 1), (n - 1) <= 100.
+push(r, power * 10) :- use(r, power), 0 <= (power * 10) && (power * 10) <= 500.
 ```
 
 ```text
-ok: 3 relations, 2 rules in 1 strata (+0 next rules); verified checker accepted
 proved for every run:
-  5    always out(rid, n) => n >= 0 && n <= 100.   (2 rules)
+  4    always push(rid, force) => force >= 0 && force <= 500.   (1 rule)
 ```
 
-> **Note on `--fix`:** Adding a guard like `0 <= (n + 1) && (n + 1) <= 100` proves the invariant by narrowing which inputs match (out-of-range inputs produce no `out` fact). By default, `ol check --fix` refuses silent domain-narrowing edits so neither you nor a coding agent accidentally drops requests to satisfy a proof; pass `--allow-narrowing` to opt in explicitly (and `ol check --fix` rolls back any narrowing edit that breaks `answers` totality). Pair guards with `answers` (or `route` blocks) when every request must receive an explicit response or error.
+That holds for every input, not only the ones a test tried. With the condition, a use that would push too hard produces nothing. `--fix` makes you ask for that with `--allow-narrowing`, so a request is never dropped quietly. To require an answer to every request, state that too, with `answers`.
 
-## Beyond Toys: What You Can Build in `ol`
+## Properties that travel with the program
 
-- **Verified linear arithmetic & constructor proofs**: An untrusted exact-rational Simplex + Chvátal-Gomory cut + branch-and-bound solver produces Farkas/cut/split certificates checked in linear time by a Rocq-verified checker (`Props.lia_cert_ok`), alongside symbolic constructor disjointness for enums, `option`, `result`, and lists.
-- **Persistent state & proved migrations**: Carry state between ticks in SQLite with WAL durability, and evolve schemas safely using `from stored` migration rules checked against your new invariants.
-- **Cross-tick & temporal proofs**: Prove state invariants (`always`), cross-tick provenance (`always next`), uniqueness (`key`), exhaustive HTTP route response coverage (`answers`), static Wasm 62-bit integer overflow bounds (`--check-overflow`), and deadline liveness (`eventually` — e.g., every pending request reaches a result or timeout by its deadline).
-- **Transactional HTTP & WebSocket backends**: Build HTTP/WebSocket servers (native IPv4/IPv6 + TLS 1.2/1.3) with typed routes, refinements (including inside `option<T>` / `list<T>`), generic functions (`fn f<T>`), sessions, egress confinement (`to net`), and SQLite WAL persistence.
-- **Sandbox admission & certified WebAssembly**: Compute static reference-evaluator tick cost bounds (`CostCheck.sandbox_tick`) alongside Wasmtime linear-memory and per-call timeout ceilings for untrusted code, and emit portable cross-tick `.wasm` + `.olcert` artifacts (`ol-carried-proved-v1`, for flat-column state programs within the proved primitive subset) that any host can verify offline with `olverify` (no `.ol` source, no compiler, no signing keys) and execute inside Wasmtime (`ol run --sandbox --strict --cert`).
-- **Standard library, formatter, test runner & editor tooling**: 7 core `std/*.ol` modules (`lists`, `text`, `money`, `ratelimit`, `ws`, `json`, `codestyles`), canonical formatter (`ol fmt`), declarative tick/HTTP test runner (`ol test`), plus a VS Code extension and standalone LSP (`outcome-lang-lsp`) for Neovim, Helix, and Zed.
+Compile the jetpack, and you get a small WebAssembly file and a certificate:
 
-## Ecosystem Repositories
+```sh
+ol gen wasm jetpack.ol jetpack.wasm --strict    # writes jetpack.wasm and jetpack.wasm.olcert
+olverify jetpack.wasm --show-contract           # needs neither the source nor the compiler
+```
 
-To keep the core language, verifier, and runtime lean and focused, optional hosts and platform adapters live in dedicated repositories under the `Outcome-Lang` organization:
+```text
+relations:
+  input use(int, int)
+  output push(int, int)
+proved of every tick:
+  always push(rid, force) => ((0 <= force) && (force <= 500))
+```
+
+Whoever receives the file can check the proof and read the limits before running it. If one byte of the file changes, `olverify` refuses it.
+
+The program cannot open a file, a socket or a clock. The WebAssembly module imports nothing from its host. All it can do is fill its output tables, and the host decides what they mean: `push` moves a player in a game, and `response` answers a request on a server.
+
+So the same language, checker and proofs serve hosts that have little else in common:
+
+- **Game mods and items.** An item states the most it can do. Each game, or each region of one game, compares that with its own limits and lets the item in or keeps it out.
+- **Vibe coding platforms.** People and agents write apps that nobody reviews line by line. The author's agent gets a concrete counterexample to fix. The platform checks each upload again, with a bound on what a request can cost, and trusts neither the author nor the agent.
+- **Plugins and agent tools.** A customer's extension says what it reads, and which hosts it may send what to (`to net`). You approve that contract instead of the code.
+- **Your own apps.** A web app with its routes, pages and database in one program, where a missing reply or a duplicate key is a compile error.
+
+### Where programs run
+
+| Host | How |
+| --- | --- |
+| HTTP and WebSocket server, with SQLite and TLS | `ol run` |
+| Server for programs you don't trust | `ol run --sandbox`, or `ol instances --sandbox` for many |
+| Inside your own game, app or service | `ol gen wasm`, and any WebAssembly runtime |
+| Browser pages, Cloudflare Workers | [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web) |
+| Desktop apps | [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) |
+
+A program moves between hosts that give it the same tables. A web app and a game item have different ones, so an app does not become a mod, and each host accepts a different part of the language. [Tradeoffs](#tradeoffs--current-status) lists the limits that matter most.
+
+## What you can state and prove
+
+- **Limits and rules** (`always`): bounds on amounts, allowed statuses, who may see what. A solver looks for the proof, and a small checker that is itself proved correct accepts or refuses it.
+- **Changes over time** (`always next`, `eventually`): a deleted note stays deleted, and every job finishes or times out by its deadline.
+- **One of each, and none missing** (`key`, `answers`): one row per name, and exactly one reply per request.
+- **What leaves the program** (`to net`): which hosts it calls, and which data each request may depend on.
+- **Cost and overflow** (`--sandbox`, `--check-overflow`): a bound on the work of one step, and arithmetic that stays in range.
+- **Changes of format** (`from stored`): a new version takes over the old data, checked against the new version's properties.
+
+It comes with a [standard library](docs/library.md), a formatter (`ol fmt`), a test runner (`ol test`), a VS Code extension and a language server for other editors.
+
+## Other repositories
 
 | Repository | Contents |
 | --- | --- |
-| [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) | Native desktop host (`ol-desktop`, WebView2/WKWebView/WebKitGTK, PTY/CLI shims), `std/desktop.ol`, `std/term.ol`, `std/highlight.ol`, desktop fuzzer, and experimental `olr` renderer |
-| [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator) | Verified delegation & authority coordinator (`olcoord`), its Rocq proofs, and SQLite/HTTP service |
-| [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless) | Experimental headless OS-effect runtime (`olhost`), bundle exporter, and `std/headless.ol` |
-| [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web) | Reactive browser DOM client (`ol-dom.js`, `olweb`), JS server core (`olserve`), and Cloudflare Workers + Durable Objects adapter |
+| [`Outcome-Lang/web`](https://github.com/Outcome-Lang/web) | Browser client, JavaScript server core, and the Cloudflare Workers adapter |
+| [`Outcome-Lang/desktop`](https://github.com/Outcome-Lang/desktop) | Native desktop host for Windows, macOS and Linux |
+| [`Outcome-Lang/coordinator`](https://github.com/Outcome-Lang/coordinator) | Verified service for delegating authority between agents |
+| [`Outcome-Lang/headless`](https://github.com/Outcome-Lang/headless) | Experimental runtime for programs that act on the operating system |
 
 ## Quick Start
 
@@ -125,24 +136,27 @@ ol --version
 
 ### 2. Check and run the todo web app
 
+The examples are in this repository, not in the release archives:
+
 ```sh
+git clone https://github.com/the-rooster/outcome-lang && cd outcome-lang
 ol check examples/todo/todo.ol --strict
 ol run examples/todo/todo.ol --port 8787 --db todo.sqlite
 ```
 
-Open `http://127.0.0.1:8787`. Add, toggle, and clear todos; press `Ctrl+C` for a clean shutdown and restart to see state persist.
+Open `http://127.0.0.1:8787`. Add, toggle and clear todos. Press `Ctrl+C` and start it again: they are still there.
 
-### 3. Emit, verify, and run a cross-tick WebAssembly certificate
+### 3. Run a certified program
 
 ```sh
-# Emit a carried-state Wasm module + proof certificate:
-ol gen wasm examples/migrations/after.ol after.wasm --strict
+# Compile it, with a proof of its properties and a bound on its cost:
+ol gen wasm examples/migrations/before.ol before.wasm --sandbox --strict
 
-# Verify independently (no .ol source or compiler needed):
-olverify after.wasm
+# Check it again, as someone who has only the .wasm and .olcert files:
+olverify before.wasm --sandbox
 
-# Run the verified binary directly in the Wasmtime sandbox:
-ol run examples/migrations/after.ol --sandbox --strict --cert after.wasm --port 8787 --db after.sqlite
+# Serve exactly those verified bytes in the Wasmtime sandbox:
+ol run examples/migrations/before.ol --sandbox --strict --cert before.wasm --port 8787 --db before.sqlite
 ```
 
 ### 4. Serve with IPv6 & native TLS 1.2/1.3
@@ -164,11 +178,15 @@ Outcome Lang is **v0.1.0** — young, ambitious, and moving fast. Be honest with
   - Core semantics and proofs operate over unbounded exact integers (`Z`), while the Wasm backend narrows integers to 62-bit (`in_range_62`) and traps on overflow, linear-memory exhaustion, or per-call timeout. Use `ol check --check-overflow` (and `checked_add`/`checked_sub`/`checked_mul`/`checked_neg`) to prove Wasm 62-bit arithmetic stays in range at compile time. End-to-end Wasm theorems (`GirWasmEndToEnd`, `CarriedArtifactSound`) prove soundness on **normal return** (partial correctness); in `--sandbox`, traps terminate the instance/server before commit.
   - Sandbox admission cost bounds (`CostCheck.sandbox_tick`) bound abstract work units of the **reference incremental evaluator**, not Wasm instruction counts or host RSS; Wasmtime enforces separate runtime linear-memory (≤128 MiB) and ~100 ms per-call ceilings.
   - Default Wasm execution uses `WasmLib.mixed_lib` (with unproved benchmark primitive fallbacks); only `ol gen wasm` / `olverify` (`ol-carried-proved-v1`) and `OL_WASM_LIB=proved` are covered by the end-to-end Wasm proofs, and `ol-carried-proved-v1` requires flat state columns, excludes page primitives, and enforces explicit certificate node caps (large inlined helpers such as `std/json.ol` can exceed them).
+- **Not every program can be certified or sandboxed yet**:
+  - Certificates (`ol gen wasm`) cover a subset of the language, and larger programs exceed the certificate's size limit: the todo app does. `ol check` still proves the properties of such programs, and `ol run --sandbox` can still run them.
+  - A certificate made with `--sandbox` also carries a bound on the worst case of one request, and is refused above a limit. The default is tight: many of the bundled examples need lower fact limits (`--state-facts`, `--input-facts`) or a higher `--tick-limit`.
+  - The HTTP sandbox does not accept `checked` input contracts. In a certificate they are premises: a host that embeds the module must enforce them on every call.
 - **In-memory single-node state & pre-1.0 stability**: Active state must fit in RAM (SQLite is the durability/WAL sink), and there are no long-term stability promises yet (see [docs/stability.md](docs/stability.md)). Take it for a spin, throw your coding agent at it, break things, and open issues!
 
 ## Formal Verification & Trust Boundary
 
-`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/`, `extraction/`, 429 `.v` files).
+`ol`'s core semantics, checkers, optimizer passes, and certified WebAssembly backend are mechanized in **Rocq 9.0** (`theories/` and `extraction/`, 426 `.v` files).
 
 - **Zero `Admitted`, zero extra axioms**: CI enforces `Closed under the global context` on all audited theorems across `extraction/CoreAssumptions.v`, `extraction/ArtifactAssumptions.v`, and `extraction/WasmBackendAssumptions.v` via [`scripts/check-assumptions.py`](scripts/check-assumptions.py).
 - **Explicit TCB**: The surface frontend/elaborator (`runtime/lang/`), Wasm binary encoder (`WasmSubEncode.encode`), default `WasmLib.mixed_lib` fallbacks, Wasmtime, and native HTTP/TLS/SQLite/net-port host glue remain outside the proved kernel. See [SECURITY.md](SECURITY.md) and [docs/proof-stack.html](docs/proof-stack.html) for the full trust boundary.

@@ -1,6 +1,6 @@
 # ol against TypeScript, written by the same small model
 
-Run on 2026-12-24: ol v0.1.0 (the released Windows build), TypeScript 7.1.2 on Node 24,
+Run on 2026-12-24: ol v0.1.0 (the Windows build released on 2026-12-19, since replaced), TypeScript 7.1.2 on Node 24,
 `claude-haiku-5-5` through Claude Code headless. 100 scored runs, 50 per language.
 
 **Result: no difference in correctness, and ol cost 3 to 5 times as much.** Every program in

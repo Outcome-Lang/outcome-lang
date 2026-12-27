@@ -8,6 +8,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 First official public release of Outcome Lang.
 
+### Rebuilt on 2026-12-26
+
+The v0.1.0 downloads were replaced with builds of a later commit, which has the fixes below. `ol --version` prints `wasmtime: 48.0.12` in the new builds and `37.0.3` in the first ones.
+
+- **Security**
+  - Wasmtime moves from 37.0.3 to 48.0.12, a long-term support version.
+  - Sandbox: limits on compile time, generated code, memory and time per call. Each program of `ol instances` runs in its own process, and starts again after a failure.
+  - Server: posts from other sites are refused; form fields, headers, cookies, connections and unfinished WebSocket messages are limited; one server per database, and a damaged database stops the start.
+  - `to net`: contracts cover what a reply repeats, a request has one deadline, and `--secret` names the host a secret may go to.
+  - Proof caches, compiled code and admitted folders are used only if nobody else can write to them.
+- **Proofs**: a refinement built inside `fold` or `foldl` could be proved from an outer variable of the same name. It is now refused. Names that could stand for two things, and large numbers that wrapped around, are refused too.
+- **Added**: `ol fmt`, `ol test`, generic functions, `count0`/`sum0`/`collect0`, `checked_*` arithmetic, `--check-overflow`, a solver for linear integer properties, and `ol check --fix --allow-narrowing`.
+- **Changed**
+  - `ol gen wasm` writes only `ol-carried-proved-v1` certificates. Those made by the first v0.1.0 are refused: compile the programs again. A host that reads certificates itself must accept the new profile.
+  - `ol check --fix` no longer narrows what a rule accepts unless you pass `--allow-narrowing`.
+- **Removed from the archives**: `ol-desktop` and `olcoord`, with `std/desktop.ol`, `std/term.ol`, `std/highlight.ol` and `std/headless.ol`, now live in the [`Outcome-Lang`](https://github.com/Outcome-Lang) repositories. `ol-wasm` is gone; `ol gen wasm` does its work.
+
 ### Added
 - **Licensing & Packaging**
   - MIT License (`LICENSE`, `editors/vscode/LICENSE`), `THIRD_PARTY_NOTICES.md`, canonical `VERSION` (`0.1.0`), `Olart.version`, Dune/opam package metadata (`runtime/dune-project`), and install stanzas for `ol`, `olverify`, `olcoord`, `ol-wasm`, `ol-desktop`, `std/`, `web/`, and `ports/`.

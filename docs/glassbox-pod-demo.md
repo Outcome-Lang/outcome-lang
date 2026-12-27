@@ -286,7 +286,7 @@ Be explicit about what the weekend browser demo proves *today* versus what produ
 
 ## Weekend Build Checklist (~1–2 Days Using Existing Repo Assets)
 
-1. **Create `docs/pod-demo/index.html` + `pod-host.js`** (~250 lines of vanilla JS) importing existing [`docs/play/worker.js`](play/worker.js) and [`docs/play/ol-dom.js`](play/ol-dom.js) with `OL_SANDBOX = true`.
+1. **Create `docs/pod-demo/index.html` + `pod-host.js`** (~250 lines of vanilla JS) importing existing [`docs/play/worker.js`](play/worker.js) and [`docs/assets/ol-dom.js`](assets/ol-dom.js) (which `docs/build.sh` copies to `docs/play/`) with `OL_SANDBOX = true`.
 2. **Add a tiny manifest inspector in `worker.js`:** expose each compiled program’s declared `inputs`, `outputs`, `to net` contracts, and proved `always` claims so `pod-host.js` can automatically enforce:
    * **Lens rule:** `to_net.length === 0`, allowed `pod_*` inputs only, writes scoped to `app:<id>.*`.
    * **Net rule:** `pod_*` inputs forbidden, outbound wire logged verbatim in the **Live Wire Inspector**.
