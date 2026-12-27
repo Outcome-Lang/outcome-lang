@@ -150,6 +150,7 @@ theories/GirWasmKeepView.v
 theories/GirWasmKeepViewObl.v
 theories/GirWasmKeepViewRun.v
 theories/GirWasmAlloc.v
+theories/WasmCost.v
 theories/GirWasmTests.v
 theories/GirWasmProof.v
 theories/GirWasmFoot.v
@@ -303,6 +304,8 @@ theories/GirIndex.v
 theories/Demand.v
 theories/Reuse.v
 theories/GirOrder.v
+theories/CostRoute.v
+theories/GirWasmBound.v
 theories/GirDeltaSub.v
 theories/GirDelta.v
 theories/GirDeltaOrder.v

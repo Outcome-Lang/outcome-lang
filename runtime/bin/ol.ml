@@ -200,6 +200,36 @@ let strict file (p : Elab.program) =
     exit 1
   end
 
+let enforce_strict_bounds file args (p : Elab.program) =
+  if !Server.strict_bounds then begin
+    let l = match !Server.sandbox_limits with Some l -> l | None -> failwith "no sandbox limits" in
+    let rec find_flag name = function k :: v :: _ when k = name -> Some v | _ :: xs -> find_flag name xs | [] -> None in
+    let memory_limit =
+      match find_flag "--memory-mib" args with
+      | Some n -> (
+          match int_of_string_opt n with
+          | Some m when m >= 1 && m * 1024 * 1024 <= Girwasm.sandbox_memory_cap -> Some (m * 1024 * 1024)
+          | _ ->
+              Printf.eprintf "%s: --memory-mib takes a whole number of MiB from 1 to %d\n%!"
+                file (Girwasm.sandbox_memory_cap / (1024 * 1024));
+              exit 2)
+      | None -> if !Elab.sandbox then Some Girwasm.sandbox_memory_cap else None
+    in
+    match Server.strict_bounds_check p l ?wasm_instr_limit:!Server.wasm_instr_limit ?memory_limit () with
+    | Ok plan ->
+        let module B = Olart.Sandbox_budget in
+        Printf.printf "strict-bounds ok: tick bound %s steps; wasm peak RAM %s (%s pages); wasm instr budget %s / tick\n%!"
+          (Big_int_Z.string_of_big_int plan.B.w)
+          (Server.fmt_bytes plan.B.wasm_peak_bytes)
+          (Big_int_Z.string_of_big_int plan.B.wasm_pages)
+          (Big_int_Z.string_of_big_int plan.B.wasm_instrs)
+    | Error errs ->
+        let k = List.length errs in
+        Printf.eprintf "%s: --strict-bounds: %d bound-discipline violation%s:\n" file k (if k = 1 then "" else "s");
+        List.iter (fun e -> Printf.eprintf "  - %s\n" e) errs;
+        exit 1
+  end
+
 (* --bounds: print each rule's cost bound *)
 let show_bounds = ref false
 
@@ -541,7 +571,10 @@ Check options:
   --show-core             Print translated core program and properties
   --estimate              Predict proof cost without running proofs
   --bounds                Print per-rule symbolic cost bounds
-  --tick-bound            Print whole-tick sandbox bound breakdown
+  --tick-bound            Print whole-tick sandbox bound breakdown (routed + Wasm peak RAM/instrs)
+  --strict-bounds         Require explicit `limit` caps, proved state string bounds, keyed joins,
+                          guarded wide-string parses, and Wasm RAM/instruction bounds within limits
+  --wasm-instr-limit N    Cap the proved Wasm instruction budget per tick (enforced with --sandbox / --strict-bounds)
   --fix [--allow-narrowing | --stopgap]
                           Apply compiler-suggested fixes (narrowing guards require --allow-narrowing)
   --admission             Verify HTTP sandbox admission profile
@@ -666,6 +699,12 @@ let () =
             limits r
         | _ -> Printf.eprintf "%s takes a positive number
 " flag; exit 2)
+    | "--wasm-instr-limit" :: n :: r ->
+        if n <> "" && String.length n <= 40 && String.for_all (fun c -> c >= '0' && c <= '9') n then begin
+          let z = Big_int_Z.big_int_of_string n in
+          if Big_int_Z.sign_big_int z > 0 then (Server.wasm_instr_limit := Some z; limits r)
+          else (Printf.eprintf "--wasm-instr-limit takes a positive number\n"; exit 2)
+        end else (Printf.eprintf "--wasm-instr-limit takes a positive number\n"; exit 2)
     | _ :: r -> limits r
     | [] -> ()
   in
@@ -709,6 +748,7 @@ let () =
     Option.iter (fun l -> Elab.int_max_bound := Some (Z.of_int l.Server.int_max)) !Server.sandbox_limits;
   if Array.exists (( = ) "--bounds") Sys.argv then show_bounds := true;
   if Array.exists (( = ) "--tick-bound") Sys.argv then show_tick_bound := true;
+  if Array.exists (( = ) "--strict-bounds") Sys.argv then Server.strict_bounds := true;
   (* --metrics: GET /_ol/metrics, to clients on this machine (Server.Metrics) *)
   if Array.exists (( = ) "--metrics") Sys.argv then Server.Metrics.enabled := true;
   (* --allow-cross-origin-post: the server takes posts other sites' pages send
@@ -901,8 +941,8 @@ let () =
       if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
       validate_flags ~cmd:"ol check"
-        ~bool_flags:[ "--strict"; "--check-overflow"; "--fix"; "--allow-narrowing"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
-        ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
+        ~bool_flags:[ "--strict"; "--strict-bounds"; "--check-overflow"; "--fix"; "--allow-narrowing"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
+        ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
         rest;
       Genwasm.with_admission_gc (fun () ->
       let p = compile file in
@@ -923,6 +963,7 @@ let () =
         List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.overflow_report;
         exit 1
       end;
+      enforce_strict_bounds file rest p;
       let client = client_of ~strict_:(List.mem "--strict" rest) file p in
       let client_proofs = if client = None then [] else Proofcache.snapshot () in
       let rec emit = function "--emit-admitted" :: dir :: _ -> Some dir | _ :: r -> emit r | [] -> None in
@@ -951,9 +992,9 @@ let () =
   | _ :: "gen" :: "wasm" :: file :: rest ->
       let out, flag_args = match rest with o :: xs when o <> "" && o.[0] <> '-' -> (Some o, xs) | xs -> (None, xs) in
       validate_flags ~cmd:"ol gen wasm"
-        ~bool_flags:[ "--strict"; "--check-overflow"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--allow-narrowing"; "--stopgap"; "--bounds"; "--tick-bound" ]
+        ~bool_flags:[ "--strict"; "--strict-bounds"; "--check-overflow"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--allow-narrowing"; "--stopgap"; "--bounds"; "--tick-bound" ]
         ~val_flags:[ "--memory-mib"; "--check-budget"; "--proof-secs"; "--check-secs"; "--check-mb";
-                     "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit" ]
+                     "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit" ]
         flag_args;
       (* A fixed proved-library cross-tick profile and an independently checked sidecar. *)
       let p = compile file in
@@ -964,6 +1005,7 @@ let () =
         List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.overflow_report;
         exit 1
       end;
+      enforce_strict_bounds file flag_args p;
       if !Elab.sandbox && not (List.mem "--strict" rest) then
         (prerr_endline "ol gen wasm --sandbox requires --strict"; exit 2);
       Certify.build ~file ~args:flag_args ~out p
@@ -1126,12 +1168,13 @@ let () =
       let p = match cached with Some (p, _, _, _) -> p | None -> compile file in
       summary ~cache:!cache_note p;
       if List.mem "--strict" rest then strict file p;
+      enforce_strict_bounds file rest p;
       let client = match cached with Some (_, c, _, _) -> c | None -> client_of ~strict_:(List.mem "--strict" rest) file p in
       let admitted_bounds = Option.map (fun (_,_,b,_) -> b) cached in
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
-        | ("--strict" | "--check-overflow" | "--fix" | "--allow-narrowing" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
-        | ("--admitted" | "--cert" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit") :: _ :: r ->
+        | ("--strict" | "--strict-bounds" | "--check-overflow" | "--fix" | "--allow-narrowing" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
+        | ("--admitted" | "--cert" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--wasm-instr-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r

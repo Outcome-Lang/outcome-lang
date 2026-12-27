@@ -105,3 +105,17 @@ Print Assumptions GirWasmHostGlue.glue_load_run_sound_wo.
 Print Assumptions GirWasmHostGlue.glue_life_sound_wo.
 Print Assumptions GirWasmHostGlue.glue_load_run_sound_wfo.
 Print Assumptions GirWasmHostGlue.glue_life_sound_wfo.
+
+(** Costed WasmSub execution, OOM-free allocator bounds, and static Wasm
+    linear-memory / instruction budgets under route specialization. *)
+From OC Require WasmCost GirWasmBound.
+Print Assumptions WasmCost.exec_c_agrees.
+Print Assumptions WasmCost.straight_seq_c_bound.
+Print Assumptions WasmCost.alloc_c_no_oom.
+Print Assumptions GirWasmBound.wbound_alloc.
+Print Assumptions GirWasmBound.wbound_alloc_call.
+Print Assumptions GirWasmBound.wbound_loop_rank.
+Print Assumptions GirWasmBound.wasm_pages_cover_peak.
+Print Assumptions GirWasmBound.state_wasm_bytes_sound.
+Print Assumptions GirWasmBound.input_wasm_bytes_sound.
+Print Assumptions GirWasmBound.routed_wasm_mem_sound.

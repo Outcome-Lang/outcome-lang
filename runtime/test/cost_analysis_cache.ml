@@ -8,6 +8,8 @@ let rec reference sg = function
   | BMul(p,q) -> N.mul (reference sg p) (reference sg q)
   | BMax(p,q) -> N.max (reference sg p) (reference sg q)
   | BW p -> wdsN (reference sg p)
+  | BDiv16 p -> N.div (reference sg p) (N.of_nat 16)
+  | BShowC p -> show_costN (reference sg p)
 let source n = Printf.sprintf {|
 input request(rid: int, method: str, path: str)
 state item(name: str, n: int) { key name. keep. limit 4. }

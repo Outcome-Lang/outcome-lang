@@ -735,13 +735,32 @@ module Sandbox_budget = struct
 
   type limits = { in_facts : int; st_facts : int; vsize : int; int_max : int }
 
+  (* Static data/header arena ceiling in bytes (1 Wasm page = 64 KiB). *)
+  let default_static_top = Big_int_Z.big_int_of_int 65536
+
+  let show_rcase = function
+    | RCNone -> "non-HTTP (no request)"
+    | RCPath (m, p) -> Printf.sprintf "%s %s" m p
+    | RCSeg0 (m, Some s) -> Printf.sprintf "%s /%s" m s
+    | RCSeg0 (m, None) -> Printf.sprintf "%s /" m
+    | RCOther _ -> "other route (fallback)"
+
   type plan = {
     cp : cplan;
     keys : (rel * int list) list;
     lims : ((rel * int) * int) list;
     caps : (rel * int) list;
     sg : int -> Big_int_Z.big_int;
-    w : Big_int_Z.big_int;
+    w_base : Big_int_Z.big_int; (* CostCheck.sandbox_tick unrouted bound *)
+    routed_w : Big_int_Z.big_int option; (* CostRoute.routed_sandbox_tick bound (max across routes + ord_prog) *)
+    route_cases : rcase0 list;
+    w : Big_int_Z.big_int; (* effective proved tick bound: min w_base routed_w *)
+    wasm_state_bytes : Big_int_Z.big_int;
+    wasm_input_bytes : Big_int_Z.big_int;
+    wasm_derived_bytes : Big_int_Z.big_int;
+    wasm_peak_bytes : Big_int_Z.big_int; (* GirWasmBound peak linear memory bound *)
+    wasm_pages : Big_int_Z.big_int;      (* GirWasmBound.wasm_pages_needed wasm_peak_bytes *)
+    wasm_instrs : Big_int_Z.big_int;     (* GirWasmBound Wasm instruction budget *)
     state_facts : int; (* the quota used: the limit, or the caps' sum when smaller *)
   }
 
@@ -803,16 +822,39 @@ module Sandbox_budget = struct
       else begin
         mark "symbols";
         let n = Big_int_Z.big_int_of_int in
+        let s_n = n l.vsize and nin_n = n l.in_facts and nst_n = n state_facts and zl_n = n l.int_max in
         let constraints = an_cons cp keys lims caps in
         mark "solve symbols";
-        let sg = solveN constraints (limitsN cp (n l.vsize) (n l.in_facts) (n state_facts) (n l.int_max) one_per_event) in
+        let sg = solveN constraints (limitsN cp s_n nin_n nst_n zl_n one_per_event) in
         mark "constraints";
         if not (checkN constraints sg) then Error "invalid sandbox limits"
         else begin
           mark "tick bound";
-          let w = sandbox_W cp keys lims sg in
+          let w_base = sandbox_W cp keys lims sg in
+          let wasm_state_bytes = wasm_state_bytes cp lims caps sg in
+          let wasm_input_bytes = wasm_input_bytes cp lims sg in
+          let wasm_derived_bytes = wasm_derived_bytes cp lims sg in
+          let peak_base = wasm_peak_bytes default_static_top cp lims caps sg in
+          let instrs_base = wasm_instr_budget cp keys lims caps sg in
+          mark "route specialization";
+          let route_cases = infer_route_cases prog in
+          let routed_w, wasm_peak_bytes, wasm_instrs =
+            if routed_ok prog keys lims caps s_n nin_n nst_n zl_n route_cases then
+              let rw = routed_W prog keys lims caps s_n nin_n nst_n zl_n route_cases in
+              let rp = routed_wasm_peak_bytes default_static_top prog keys lims caps s_n nin_n nst_n zl_n route_cases in
+              let ri = routed_wasm_instrs prog keys lims caps s_n nin_n nst_n zl_n route_cases in
+              (Some rw, Big_int_Z.min_big_int peak_base rp, Big_int_Z.min_big_int instrs_base ri)
+            else (None, peak_base, instrs_base)
+          in
+          let w_eff = match routed_w with Some rw -> Big_int_Z.min_big_int w_base rw | None -> w_base in
+          let wasm_pages = wasm_pages_needed wasm_peak_bytes in
           mark "complete";
-          Result.map (fun w -> { cp; keys; lims; caps; sg; w; state_facts }) (sound_bound w)
+          match sound_bound w_base, sound_bound w_eff with
+          | Error e, _ | _, Error e -> Error e
+          | Ok w_base, Ok w ->
+              Ok { cp; keys; lims; caps; sg; w_base; routed_w; route_cases; w;
+                   wasm_state_bytes; wasm_input_bytes; wasm_derived_bytes;
+                   wasm_peak_bytes; wasm_pages; wasm_instrs; state_facts }
         end
       end
     end

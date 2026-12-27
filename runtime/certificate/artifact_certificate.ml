@@ -37,6 +37,7 @@ type policy = { p_limits : limits; tick_limit : Big_int_Z.big_int; memory_limit 
 type verified = {
   claims : claims;
   budget : budget option;
+  plan : Sandbox_budget.plan option;
   codec : C.gcodec;
   bytes : string;
   digest : string;
@@ -244,8 +245,8 @@ let verify ?(steps = 1_000_000) ?expected_contract ?policy ~artifact ~certificat
   check_policy policy budget;
   check_evidence steps c evidence;
   let k = Compiler_certificate.verify ~steps ~program:c.program ~artifact translation in
-  Option.iter (fun b -> ignore (check_budget c b)) budget;
-  { claims = c; budget; codec = k; bytes = artifact; digest; contract;
+  let plan = Option.map (check_budget c) budget in
+  { claims = c; budget; plan; codec = k; bytes = artifact; digest; contract;
     inputs = k.C.gk_rels; outputs = k.C.gk_outs; states = k.C.gk_states })
 
 let issue ?(steps = 1_000_000) ?budget c = protect (fun () ->
@@ -306,17 +307,24 @@ let write ~path (v, certificate) =
   write_atomic path v.bytes;
   write_atomic (path ^ ".olcert") certificate
 
-let budget_report = function
-  | None -> "no sandbox budget: resource admission is entirely separate
-"
-  | Some b -> Printf.sprintf
-      "sandbox budget checked: tick cost at most %s reference steps; memory %d bytes; for %d input facts, %d state facts, values of size %d, integers of at most %d; %d state limits
-HTTP-only profile; the host must still enforce these limits on every input and commit
-"
-      (Big_int_Z.string_of_big_int b.tick_cost) b.memory b.limits.in_facts b.limits.st_facts b.limits.vsize
-      b.limits.int_max (List.length b.caps)
+let budget_report plan = function
+  | None -> "no sandbox budget: resource admission is entirely separate\n"
+  | Some b ->
+      let wasm_line =
+        match plan with
+        | Some p ->
+            Printf.sprintf "wasm static bounds (GirWasmBound): peak linear memory %s bytes (%s x 64 KiB pages); instruction budget %s / tick\n"
+              (Big_int_Z.string_of_big_int p.Sandbox_budget.wasm_peak_bytes)
+              (Big_int_Z.string_of_big_int p.Sandbox_budget.wasm_pages)
+              (Big_int_Z.string_of_big_int p.Sandbox_budget.wasm_instrs)
+        | None -> ""
+      in
+      Printf.sprintf
+        "sandbox budget checked: tick cost at most %s reference steps; memory %d bytes; for %d input facts, %d state facts, values of size %d, integers of at most %d; %d state limits\n%sHTTP-only profile; the host must still enforce these limits on every input and commit\n"
+        (Big_int_Z.string_of_big_int b.tick_cost) b.memory b.limits.in_facts b.limits.st_facts b.limits.vsize
+        b.limits.int_max (List.length b.caps) wasm_line
 
-let report v = (fun main -> main ^ budget_report v.budget) @@ Printf.sprintf
+let report v = (fun main -> main ^ budget_report v.plan v.budget) @@ Printf.sprintf
   "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation and carried compiler equations checked; complete cross-tick WASM bytes (load/step/dump/reclaim) matched\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
   v.digest v.contract (List.length v.claims.properties) (List.length v.claims.next_properties)
   (List.length v.claims.state_keys + List.length v.claims.derived_keys)

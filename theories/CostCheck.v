@@ -84,7 +84,16 @@ Definition limitsN (cp : cplan) (S Nin Nst Zl : N) (one : list rel) : nat -> N :
            match j with
            | 0%nat => S | 1%nat => Nin | 2%nat => Nst
            | _ => if Nat.eqb ((j - 3) mod 3) 2 then
-                    match nth_error (an_R cp) ((j - 3) / 3) with Some r => if mem r one then 1 else Nin | None => 0 end
+                    match nth_error (an_R cp) ((j - 3) / 3) with
+                    | Some r => match find_decl (an_D cp) r with
+                                | Some d => match rrole d with
+                                            | Input => if mem r one then 1 else Nin
+                                            | _ => 0
+                                            end
+                                | None => 0
+                                end
+                    | None => 0
+                    end
                   else 0
            end.
 

@@ -65,7 +65,7 @@ From OC Require Symbols SymbolsGir SymbolsDelta.
 From OC Require GirWasmEndToEndW GirWasmSkipWFused.
 From OC Require GirDeltaAgg.
 From OC Require GirDeltaExtrema.
-From OC Require Demand GirLookup GirSimp Reuse.
+From OC Require Demand GirLookup GirSimp Reuse CostRoute WasmCost GirWasmBound.
 
 Extraction Language OCaml.
 (* nat is already a nonnegative machine int under ExtrOcamlNatInt. The
@@ -113,7 +113,9 @@ Extract Constant Bound.bsubst =>
          | BAdd(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BAdd(x,y)
          | BMul(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMul(x,y)
          | BMax(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMax(x,y)
-         | BW a -> let x = go a in if x == a then p else BW x in
+         | BW a -> let x = go a in if x == a then p else BW x
+         | BDiv16 a -> let x = go a in if x == a then p else BDiv16 x
+         | BShowC a -> let x = go a in if x == a then p else BShowC x in
        H.add memo p v; v in go)".
 Extract Constant Bound.msubst =>
   "(fun n f ->
@@ -125,7 +127,9 @@ Extract Constant Bound.msubst =>
          | BAdd(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BAdd(x,y)
          | BMul(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMul(x,y)
          | BMax(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMax(x,y)
-         | BW a -> let x = go a in if x == a then p else BW x in
+         | BW a -> let x = go a in if x == a then p else BW x
+         | BDiv16 a -> let x = go a in if x == a then p else BDiv16 x
+         | BShowC a -> let x = go a in if x == a then p else BShowC x in
        H.add memo p v; v in go)".
 Extract Constant Bound.bexp_eq_dec =>
   "(fun a b ->
@@ -136,7 +140,7 @@ Extract Constant Bound.bexp_eq_dec =>
        let v = match a,b with
          | BC x,BC y | BV x,BV y -> x = y
          | BAdd(a,b),BAdd(c,d) | BMul(a,b),BMul(c,d) | BMax(a,b),BMax(c,d) -> eq a c && eq b d
-         | BW a,BW b -> eq a b | _ -> false in
+         | BW a,BW b | BDiv16 a,BDiv16 b | BShowC a,BShowC b -> eq a b | _ -> false in
        H.add memo (a,b) v; v in eq a b)".
 Extract Constant Bound.bmax_has =>
   "(fun a root ->
@@ -156,7 +160,9 @@ Extract Constant Bound.bsimpl =>
          | BAdd(a,b) -> badd_s (go a) (go b)
          | BMul(a,b) -> bmul_s (go a) (go b)
          | BMax(a,b) -> bmax_s (go a) (go b)
-         | BW a -> bword_s (go a) in
+         | BW a -> bword_s (go a)
+         | BDiv16 a -> bdiv16_s (go a)
+         | BShowC a -> bshowc_s (go a) in
        H.add memo p v; v in go root)".
 (* Nat.log2's unary implementation is unsuitable for machine-sized naturals.
    This computes exactly S ((log2 k + 1) / 64), including k = 0. *)
@@ -261,7 +267,9 @@ Extract Constant TickLimit.bevalN =>
            | BAdd (p,q) -> N.add (eval p) (eval q)
            | BMul (p,q) -> N.mul (eval p) (eval q)
            | BMax (p,q) -> N.max (eval p) (eval q)
-           | BW p -> wdsN (eval p) in H.add cache b v; v in eval)".
+           | BW p -> wdsN (eval p)
+           | BDiv16 p -> N.div (eval p) (N.of_nat 16)
+           | BShowC p -> show_costN (eval p) in H.add cache b v; v in eval)".
 
 (* Same functions as the standard library's "(=)" realizations, specialized to
    strings; a physically equal pair (the common case: relation names are
@@ -720,11 +728,11 @@ Extract Constant decode_rels_n =>
    are. [GirWasmBench.bench_lib] is an UNPROVED primitives library for
    benchmarks only (OL_GEN_KIND=w, opt-in), until WasmPrims lands. *)
 Extraction "runtime/core/oc_core.ml"
-  Bound.badd_s Bound.bmul_s Bound.bmax_s Bound.bword_s Bound.wds
+  Bound.badd_s Bound.bmul_s Bound.bmax_s Bound.bword_s Bound.bdiv16_s Bound.bshowc_s Bound.wds
   Bound.memo_eb Bound.bsimpl Bound.bexp_eq_dec Bound.bsubst Bound.msubst
   CostAnalysis.hcol CostAnalysis.hdom
   CostAnalysis.nbd
-  wdsN
+  wdsN show_costN
   wf_prog tick eval_b within db_fits dsize amax nmax zwords zwords_def ebound vsize rule_bound rule_poly prog_bounded rules_of rule_vars rule_exprs fvs key_check answers_check value_cmp show_int escape escape_ref typeof check_rule
   show_int_ref parse_int parse_int_ref big_val big_val_ref dec_len dec_len_ref zbound CostPlan.glen TopK.win_read TopK.enum_win
   generative chars_cmp
@@ -767,6 +775,8 @@ Extraction "runtime/core/oc_core.ml"
   CostAnalysis.dep_keys_upto
   CostAnalysis.tab_upto CostAnalysis.tcol CostAnalysis.dtab_upto CostAnalysis.tdom
   fast_path an_ok sandbox_symbols sandbox_ok sandbox_W inputs_okb commit_okb state_okb input_keys
+  CostRoute.infer_route_cases CostRoute.full_cases CostRoute.case_prog CostRoute.case_prog_for CostRoute.case_W CostRoute.routed_ok CostRoute.routed_W CostRoute.pick_case CostRoute.matches_case
+  GirWasmBound.db_wasm_bytes GirWasmBound.rel_row_wasm_bytes GirWasmBound.wasm_state_bytes GirWasmBound.wasm_input_bytes GirWasmBound.wasm_derived_bytes GirWasmBound.wasm_peak_bytes GirWasmBound.wasm_pages_needed GirWasmBound.wasm_instr_budget GirWasmBound.case_wasm_peak GirWasmBound.case_wasm_instrs GirWasmBound.routed_wasm_peak_bytes GirWasmBound.routed_wasm_instrs
   an_scbs an_nb an_rb an_TB an_srules bevalN
   ist_tick_c fast_path_c citick_go_ivm_c after_c stratum_c stratum_mp plan_out_c rm_clear rm_add rm_index next_one_c
   gen gen_run gen_tick ir_exec_ref run_prog geval

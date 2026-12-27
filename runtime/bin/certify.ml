@@ -176,6 +176,17 @@ let admission ~profile ~file ~args ~compile (p : Elab.program) =
      | None -> ());
     Printf.printf "admission contract: %s\nadmission budget: tick cost at most %s reference steps (limit %d); memory ceiling %d MiB\n%!"
       contract (Big_int_Z.string_of_big_int bounds.Server.sb_w) !Server.tick_limit (memory / mib);
+    (match Olart.Sandbox_budget.prepare ~intern:Lexer.intern ~prog:p.Elab.prog ~props:p.Elab.props
+             ~state_keys:(List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ Server.state_keys p)
+             ~caps:(Server.caps_of p)
+             { Olart.Sandbox_budget.in_facts = (limits ()).in_facts; st_facts = (limits ()).st_facts;
+               vsize = (limits ()).vsize; int_max = (limits ()).int_max } with
+     | Ok plan ->
+         Printf.printf "admission wasm bounds (GirWasmBound): peak linear memory %s (%s x 64 KiB pages); instruction budget %s / tick\n%!"
+           (Server.fmt_bytes plan.Olart.Sandbox_budget.wasm_peak_bytes)
+           (Big_int_Z.string_of_big_int plan.Olart.Sandbox_budget.wasm_pages)
+           (Big_int_Z.string_of_big_int plan.Olart.Sandbox_budget.wasm_instrs)
+     | Error _ -> ());
     show_budget budget contract;
     (bounds, memory, contract)
   with Failure e | Invalid_argument e -> Printf.eprintf "%s: sandbox admission refused: %s\n%!" file e; exit 1

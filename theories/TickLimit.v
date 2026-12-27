@@ -118,6 +118,17 @@ Proof.
   rewrite nat_N_Z, Z.abs_eq, zlog2_of_nat by lia. do 4 f_equal. lia.
 Qed.
 
+Definition show_costN (x : N) : N :=
+  if N.leb x 1 then N.of_nat k_show1 else N.of_nat k_show * x * x.
+
+Lemma show_costN_eq : forall k, show_costN (N.of_nat k) = N.of_nat (show_cost k).
+Proof.
+  intros k. unfold show_costN, show_cost.
+  destruct (Nat.leb_spec k 1) as [H | H].
+  - replace (N.leb (N.of_nat k) 1) with true by (symmetry; apply N.leb_le; lia). reflexivity.
+  - replace (N.leb (N.of_nat k) 1) with false by (symmetry; apply N.leb_gt; lia). lia.
+Qed.
+
 Fixpoint bevalN (sg : nat -> N) (p : bexp) : N :=
   match p with
   | BC k => N.of_nat k
@@ -126,13 +137,19 @@ Fixpoint bevalN (sg : nat -> N) (p : bexp) : N :=
   | BMul p q => bevalN sg p * bevalN sg q
   | BMax p q => N.max (bevalN sg p) (bevalN sg q)
   | BW p => wdsN (bevalN sg p)
+  | BDiv16 p => N.div (bevalN sg p) 16
+  | BShowC p => show_costN (bevalN sg p)
   end.
 
 Lemma bevalN_eq : forall p sgN sg, (forall i, sgN i = N.of_nat (sg i)) ->
   bevalN sgN p = N.of_nat (beval sg p).
 Proof.
-  induction p; intros sgN sg H; simpl; auto; try (rewrite (IHp sgN sg H); apply wdsN_eq);
-    rewrite (IHp1 sgN sg H), (IHp2 sgN sg H);
-    [rewrite Nat2N.inj_add | rewrite Nat2N.inj_mul | rewrite Nat2N.inj_max]; reflexivity.
+  induction p; intros sgN sg H; cbn [bevalN beval]; auto.
+  - rewrite (IHp1 sgN sg H), (IHp2 sgN sg H), Nat2N.inj_add. reflexivity.
+  - rewrite (IHp1 sgN sg H), (IHp2 sgN sg H), Nat2N.inj_mul. reflexivity.
+  - rewrite (IHp1 sgN sg H), (IHp2 sgN sg H), Nat2N.inj_max. reflexivity.
+  - rewrite (IHp sgN sg H). apply wdsN_eq.
+  - rewrite (IHp sgN sg H). change 16 with (N.of_nat 16). rewrite <- Nat2N.inj_div. reflexivity.
+  - rewrite (IHp sgN sg H). apply show_costN_eq.
 Qed.
 

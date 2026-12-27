@@ -41,7 +41,7 @@ let check_length (r : C.rule) =
     if !n > max_terms then raise Too_long;
     match b with
     | C.BC _ | C.BV _ -> ()
-    | C.BW a -> go a
+    | C.BW a | C.BDiv16 a | C.BShowC a -> go a
     | C.BAdd (a, b) | C.BMul (a, b) | C.BMax (a, b) -> go a; go b
   in
   Option.iter go (C.rule_bound r)

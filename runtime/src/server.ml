@@ -1124,6 +1124,13 @@ let sandbox_limits : limits option ref = ref (Some { in_facts = 256; st_facts = 
 (* [--tick-limit]: the largest tick bound a sandbox accepts *)
 let tick_limit = ref 1_000_000_000_000
 
+(* [--strict-bounds]: require explicit state caps, state string bounds,
+   keyed joins, guarded string parses, and proved Wasm RAM/instruction budgets *)
+let strict_bounds = ref false
+
+(* [--wasm-instr-limit]: optional cap on proved Wasm instructions / tick *)
+let wasm_instr_limit : Big_int_Z.big_int option ref = ref None
+
 (* Pure, operator-owned admission data. Serialize values rather than closures.
    The artifact loader binds this plan to the exact compiler/program/limits.
    Runtime input, stored-state and commit checks still use this same plan. *)
@@ -1149,6 +1156,11 @@ let prepare_sandbox p l tick_limit =
   | Error message -> refuse message
   | Ok b ->
       if Big_int_Z.gt_big_int b.B.w (Big_int_Z.big_int_of_int tick_limit) then refuse "tick cost exceeds admission budget";
+      (match !wasm_instr_limit with
+       | Some lim when Big_int_Z.gt_big_int b.B.wasm_instrs lim ->
+           refuse (Printf.sprintf "Wasm instruction budget %s exceeds --wasm-instr-limit %s"
+             (Big_int_Z.string_of_big_int b.B.wasm_instrs) (Big_int_Z.string_of_big_int lim))
+       | _ -> ());
       { sb_cp=b.B.cp; sb_keys=b.B.keys; sb_lims=b.B.lims; sb_caps=b.B.caps; sb_sg=b.B.sg; sb_w=b.B.w }
 
 let save_sandbox b =
@@ -1164,31 +1176,228 @@ let restore_sandbox p b =
    sb_sg=(fun i -> if i >= 0 && i < Array.length b.sd_symbols then b.sd_symbols.(i) else Big_int_Z.zero_big_int);
    sb_w=b.sd_w}
 
-(* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
-   (each stratum's bound, each state relation's next step), and what the
-   program could change to lower it. The pieces are terms of the proved
-   bound ([CostAnalysis.an_W]); what they do not cover is the work around
-   them (the inputs, the state's checks, the outputs). *)
-let tick_report (p : Elab.program) (l : limits) =
-  let cp = cplan_of p.Elab.prog in
-  let keys = List.sort_uniq compare (List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p) @ input_keys in
+let fmt_bytes (z : Big_int_Z.big_int) : string =
+  let b = Big_int_Z.float_of_big_int z in
+  if b < 1024. then Printf.sprintf "%s B" (Big_int_Z.string_of_big_int z)
+  else if b < 1048576. then Printf.sprintf "%.1f KiB (%s B)" (b /. 1024.) (Big_int_Z.string_of_big_int z)
+  else Printf.sprintf "%.2f MiB (%s B)" (b /. 1048576.) (Big_int_Z.string_of_big_int z)
+
+(* Static rule discipline diagnostics run on the post-reordered program
+   ([GirOrder.ord_prog]): catches unkeyed Cartesian products between
+   multi-fact relations and unguarded wide-string [int(s)] / [s == show(..)]
+   coercions, returning actionable diagnostics with exact source lines. *)
+let rule_bound_diagnostics (p : Elab.program) (cp : cplan) (lims : ((rel * int) * int) list)
+    (sg : int -> Big_int_Z.big_int) (l : limits) : string list * string list =
+  let ev b = bevalN sg b in
+  let e x = Printf.sprintf "%.2g" (Big_int_Z.float_of_big_int x) in
+  let one = Big_int_Z.unit_big_int in
+  let line_of (r : rule) =
+    match List.find_opt (fun ((r0 : rule), _) ->
+      r0.head = r.head && r0.rwhen = r.rwhen && r0.head_args = r.head_args && List.length r0.body = List.length r.body)
+      p.Elab.rules_at with
+    | Some (_, pos) -> Printf.sprintf "line %d (rule %s)" pos.Ast.line r.head
+    | None -> Printf.sprintf "rule %s" r.head
+  in
+  let is_short_str_guard = function
+    | EBin ((OLe | OEq), EUn (OStrLen, EVar v), EConst (VInt z, _))
+    | EBin (OEq, EConst (VInt z, _), EUn (OStrLen, EVar v))
+      when Big_int_Z.is_int_big_int z && Big_int_Z.int_of_big_int z <= 64 -> Some v
+    | EBin (OLt, EUn (OStrLen, EVar v), EConst (VInt z, _))
+      when Big_int_Z.is_int_big_int z && Big_int_Z.int_of_big_int z <= 65 -> Some v
+    | _ -> None
+  in
+  let rec guard_vars = function
+    | EBin (OAnd, a, b) -> guard_vars a @ guard_vars b
+    | e -> Option.to_list (is_short_str_guard e)
+  in
+  let ordered = ord_prog p.Elab.prog in
+  let all_rules = List.concat ordered.strata @ ordered.next_rules in
+  let cartesian = ref [] and coercions = ref [] in
+  let add rref msg = if not (List.mem msg !rref) then rref := msg :: !rref in
+  List.iter
+    (fun (r : rule) ->
+      let loc = line_of r in
+      let bound = ref [] and short_str = ref [] and seen_multi = ref [] in
+      let mark_bound v = if not (List.mem v !bound) then bound := v :: !bound in
+      let mark_short v = if not (List.mem v !short_str) then short_str := v :: !short_str in
+      let rec scan_expr = function
+        | EUn (OParseInt, EVar v) when l.vsize > 64 && not (List.mem v !short_str) ->
+            add coercions (Printf.sprintf
+              "%s: unguarded `int(%s)` on wide string (up to %d bytes); add guard `len(%s) <= 20` before `int(%s)` to cut parse cost"
+              loc v l.vsize v v)
+        | EBin (OEq, EVar v, EUn (OShow, _)) | EBin (OEq, EUn (OShow, _), EVar v)
+          when l.vsize > 64 && not (List.mem v !short_str) ->
+            add coercions (Printf.sprintf
+              "%s: comparing wide string `%s` (up to %d bytes) against `show(...)`; guard `len(%s) <= 20` or join on an integer key instead"
+              loc v l.vsize v)
+        | EUn (_, a) | EFst a | ESnd a | EInl (_, a) | EInr (_, a) -> scan_expr a
+        | EBin (_, a, b) | EPair (a, b) | ECons (a, b) -> scan_expr a; scan_expr b
+        | EIf (c, a, b) -> scan_expr c; scan_expr a; scan_expr b
+        | ELet (_, a, b) -> scan_expr a; scan_expr b
+        | ECase (a, _, l0, _, r0) -> scan_expr a; scan_expr l0; scan_expr r0
+        | EFold (xs, init, _, _, body) -> scan_expr xs; scan_expr init; scan_expr body
+        | EVar _ | EConst _ | ENil _ -> ()
+      in
+      List.iter
+        (function
+          | LPos (rel_name, ps) ->
+              let pvars = List.filter_map (function PVar v -> Some v | _ -> None) ps in
+              let c = ev (an_ct cp rel_name) in
+              let shares_bound = List.exists (fun v -> List.mem v !bound) pvars in
+              if Big_int_Z.gt_big_int c one then begin
+                (match !seen_multi with
+                 | (prev_r, prev_c) :: _ when not shares_bound ->
+                     add cartesian (Printf.sprintf
+                       "%s: unkeyed Cartesian join between `%s` (<= %s facts) and `%s` (<= %s facts); share a key variable or add `limit`"
+                       loc prev_r (e prev_c) rel_name (e c))
+                 | _ -> ());
+                seen_multi := (rel_name, c) :: !seen_multi
+              end;
+              List.iteri
+                (fun k pat ->
+                  match pat with
+                  | PVar v ->
+                      mark_bound v;
+                      (match List.assoc_opt (rel_name, k) lims with
+                       | Some sz when sz <= 65 -> mark_short v
+                       | _ -> ())
+                  | _ -> ())
+                ps
+          | LNeg (_, _) -> ()
+          | LBind (v, ex) -> scan_expr ex; mark_bound v
+          | LIn (v, ex) -> scan_expr ex; mark_bound v
+          | LGuard ex ->
+              List.iter mark_short (guard_vars ex);
+              scan_expr ex)
+        r.body;
+      List.iter scan_expr r.head_args;
+      Option.iter scan_expr r.ragg)
+    all_rules;
+  (List.rev !cartesian, List.rev !coercions)
+
+(* [--strict-bounds]: enforce programmer discipline so every state relation
+   and state string column has an explicit proved bound, rules avoid unkeyed
+   Cartesian joins and unguarded wide string parses, and proved Wasm RAM and
+   instruction budgets fit within the requested limits. *)
+let strict_bounds_check (p : Elab.program) (l : limits) ?wasm_instr_limit ?memory_limit ()
+    : (Olart.Sandbox_budget.plan, string list) result =
+  let errs = ref [] in
+  let fail msg = errs := msg :: !errs in
   let lims = column_limits p in
-  if not (an_ok cp keys lims) then
-    print_string "tick bound: none; the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)\n"
-  else begin
+  (* 1. Every state relation must declare an explicit `limit r N.` *)
+  List.iter
+    (fun (r, (ri : Elab.rel_info)) ->
+      if ri.Elab.role = Ast.RState then begin
+        if not (List.mem_assoc r p.Elab.caps) then
+          fail (Printf.sprintf
+            "uncapped state relation `%s`: add `limit %s N.` (e.g. `limit %s 256.`) so bounds do not fall back to --state-facts (%d)"
+            r r r l.st_facts);
+        (* 2. Every string column of a state relation must have a proved length bound *)
+        List.iteri
+          (fun k (col_name, ty) ->
+            if ty = Ast.TyStr && not (List.mem_assoc (Lexer.intern r, k) lims) then
+              fail (Printf.sprintf
+                "unbounded state string `%s.%s`: add a proved `always %s(...) => len(%s) <= N.` (otherwise bounded by --value-size %d)"
+                r col_name r col_name l.vsize))
+          ri.Elab.cols
+      end)
+    p.Elab.rels;
+  let module B = Olart.Sandbox_budget in
+  match B.prepare ~intern:Lexer.intern ~prog:p.Elab.prog ~props:p.Elab.props
+          ~state_keys:(List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p)
+          ~caps:(caps_of p)
+          { B.in_facts = l.in_facts; st_facts = l.st_facts; vsize = l.vsize; int_max = l.int_max } with
+  | Error msg ->
+      fail ("no proved static bound: " ^ msg);
+      Error (List.rev !errs)
+  | Ok plan ->
+      let cart, coer = rule_bound_diagnostics p plan.B.cp plan.B.lims plan.B.sg l in
+      List.iter fail cart;
+      List.iter fail coer;
+      if Big_int_Z.gt_big_int plan.B.w (Big_int_Z.big_int_of_int !tick_limit) then
+        fail (Printf.sprintf "proved tick bound %s exceeds --tick-limit %d"
+          (Big_int_Z.string_of_big_int plan.B.w) !tick_limit);
+      (match wasm_instr_limit with
+       | Some lim when Big_int_Z.gt_big_int plan.B.wasm_instrs lim ->
+           fail (Printf.sprintf "proved Wasm instruction budget %s exceeds --wasm-instr-limit %s"
+             (Big_int_Z.string_of_big_int plan.B.wasm_instrs) (Big_int_Z.string_of_big_int lim))
+       | _ -> ());
+      (match memory_limit with
+       | Some mem when Big_int_Z.gt_big_int plan.B.wasm_peak_bytes (Big_int_Z.big_int_of_int mem) ->
+           fail (Printf.sprintf
+             "proved Wasm peak linear memory %s (%s x 64 KiB pages) exceeds memory ceiling %s; tighten `limit` / `always len(...) <= N` or raise --memory-mib"
+             (fmt_bytes plan.B.wasm_peak_bytes) (Big_int_Z.string_of_big_int plan.B.wasm_pages)
+             (fmt_bytes (Big_int_Z.big_int_of_int mem)))
+       | _ -> ());
+      if !errs <> [] then Error (List.rev !errs) else Ok plan
+
+(* [ol check --tick-bound]: the sandbox's tick bound for [l], where it goes
+   (per-route specialization via [CostRoute.routed_sandbox_tick], proved Wasm
+   peak linear memory & instruction budget via [GirWasmBound], each stratum's
+   bound, each state relation's next step), and what the program could change
+   to lower it. *)
+let tick_report (p : Elab.program) (l : limits) =
+  let module B = Olart.Sandbox_budget in
+  let s_keys = List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ state_keys p in
+  let caps = caps_of p in
+  match B.prepare ~intern:Lexer.intern ~prog:p.Elab.prog ~props:p.Elab.props
+          ~state_keys:s_keys ~caps
+          { B.in_facts = l.in_facts; st_facts = l.st_facts; vsize = l.vsize; int_max = l.int_max } with
+  | Error _ ->
+      print_string "tick bound: none; the program is outside what the proved bound covers (a recursive rule, or a relation it cannot bound)\n"
+  | Ok plan ->
+    let cp = plan.B.cp and keys = plan.B.keys and lims = plan.B.lims and sg = plan.B.sg in
     let n = Big_int_Z.big_int_of_int and f = Big_int_Z.float_of_big_int in
-    let caps = caps_of p in
-    let l = { l with st_facts = state_quota p l.st_facts } in
-    let sg = sandbox_symbols cp keys lims caps (n l.vsize) (n l.in_facts) (n l.st_facts) (n l.int_max) in
+    let l = { l with st_facts = plan.B.state_facts } in
     let ev b = bevalN sg b in
-    let w = sandbox_W cp keys lims sg in
+    let w = plan.B.w and w_base = plan.B.w_base in
     let fw = f w in
     let e x = Printf.sprintf "%.2g" (f x) in
-    let pct x = 100. *. f x /. fw in
+    let pct_of tot x = if tot <= 0. then 0. else 100. *. f x /. tot in
     let secs a = let t = fw *. a *. 1e-9 in if t < 1. then Printf.sprintf "%.0f ms" (t *. 1000.) else Printf.sprintf "%.1f s" t in
-    Printf.printf "tick bound (CostCheck.sandbox_tick): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n" (e w) (secs 0.3) (secs 0.6);
+    (match plan.B.routed_w with
+     | Some _ when plan.B.route_cases <> [] ->
+         Printf.printf "tick bound (CostRoute.routed_sandbox_tick): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n"
+           (e w) (secs 0.3) (secs 0.6);
+         let ratio = if fw > 0. then f w_base /. fw else 1. in
+         Printf.printf "  unrouted sum (CostCheck.sandbox_tick): %s steps (%.2fx tighter across %d mutually-exclusive routes + GirOrder)\n"
+           (e w_base) ratio (List.length plan.B.route_cases)
+     | Some _ when Big_int_Z.lt_big_int w w_base ->
+         Printf.printf "tick bound (CostRoute.routed_sandbox_tick, GirOrder): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n"
+           (e w) (secs 0.3) (secs 0.6);
+         Printf.printf "  pre-reorder bound (CostCheck.sandbox_tick): %s steps (%.2fx tighter)\n"
+           (e w_base) (if fw > 0. then f w_base /. fw else 1.)
+     | _ ->
+         Printf.printf "tick bound (CostCheck.sandbox_tick): %s steps, about %s to %s a tick (0.3 to 0.6 ns a step),\n"
+           (e w) (secs 0.3) (secs 0.6));
     Printf.printf "  for %d input facts, %d state facts, values of size %d (--input-facts, --state-facts, --value-size)\n"
       l.in_facts l.st_facts l.vsize;
+    Printf.printf "wasm peak linear memory (GirWasmBound): %s (%s x 64 KiB pages; static <= 64 KiB, state <= %s, inputs <= %s, derived <= %s)\n"
+      (fmt_bytes plan.B.wasm_peak_bytes) (Big_int_Z.string_of_big_int plan.B.wasm_pages)
+      (fmt_bytes plan.B.wasm_state_bytes) (fmt_bytes plan.B.wasm_input_bytes) (fmt_bytes plan.B.wasm_derived_bytes);
+    Printf.printf "wasm instruction budget (GirWasmBound): %s instructions / tick\n" (e plan.B.wasm_instrs);
+    if plan.B.route_cases <> [] && plan.B.routed_w <> None then begin
+      let s_n = n l.vsize and nin_n = n l.in_facts and nst_n = n l.st_facts and zl_n = n l.int_max in
+      let routes =
+        List.map
+          (fun c ->
+            let cw = case_W p.Elab.prog keys lims caps s_n nin_n nst_n zl_n c in
+            let ci = case_wasm_instrs p.Elab.prog keys lims caps s_n nin_n nst_n zl_n c in
+            let cm = case_wasm_peak B.default_static_top p.Elab.prog keys lims caps s_n nin_n nst_n zl_n c in
+            (cw, ci, cm, B.show_rcase c))
+          (full_cases plan.B.route_cases)
+        |> List.sort (fun (a, _, _, _) (b, _, _, _) -> Big_int_Z.compare_big_int b a)
+      in
+      print_string "by route (worst-case route sets the tick bound):\n";
+      List.iteri
+        (fun i (cw, ci, cm, label) ->
+          if i < 10 then
+            Printf.printf "  %-28s  %8s steps  %8s wasm instrs  %s peak RAM\n"
+              label (e cw) (e ci) (fmt_bytes cm))
+        routes
+    end;
+    let fw_base = f w_base in
+    let pct x = pct_of fw_base x in
     let strata =
       List.mapi
         (fun j ((sp, _), b) -> (ev b, Printf.sprintf "stratum %d (%s)" j (String.concat ", " sp.sp_heads), Some sp))
@@ -1242,9 +1451,11 @@ let tick_report (p : Elab.program) (l : limits) =
         end)
       pieces;
     Printf.printf "  %5.1f%%  %s  the rest (the inputs, the state's checks, the outputs)\n"
-      (pct (Big_int_Z.sub_big_int w covered)) (e (Big_int_Z.sub_big_int w covered));
+      (pct (Big_int_Z.sub_big_int w_base covered)) (e (Big_int_Z.sub_big_int w_base covered));
     (* what the program could change *)
-
+    let cart, coer = rule_bound_diagnostics p cp lims sg l in
+    List.iter hint cart;
+    List.iter hint coer;
     List.iter
       (fun (r, (ri : Elab.rel_info)) ->
         let rr = Lexer.intern r in
@@ -1268,7 +1479,6 @@ let tick_report (p : Elab.program) (l : limits) =
       print_string "what would lower it:\n";
       List.iter (fun h -> Printf.printf "  %s\n" h) (List.rev !hints)
     end
-  end
 
 let vint n = VInt (Zint.z_of_int n)
 

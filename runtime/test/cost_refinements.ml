@@ -11,12 +11,16 @@ let rec single i q = function
   | BMul(a,b) -> BMul(single i q a,single i q b)
   | BMax(a,b) -> BMax(single i q a,single i q b)
   | BW a -> BW(single i q a)
+  | BDiv16 a -> BDiv16(single i q a)
+  | BShowC a -> BShowC(single i q a)
 let rec multiple n f = function
   | BC k -> BC k | BV i -> if n <= i && i-n < List.length f then List.nth f (i-n) else BV i
   | BAdd(a,b) -> BAdd(multiple n f a,multiple n f b)
   | BMul(a,b) -> BMul(multiple n f a,multiple n f b)
   | BMax(a,b) -> BMax(multiple n f a,multiple n f b)
   | BW a -> BW(multiple n f a)
+  | BDiv16 a -> BDiv16(multiple n f a)
+  | BShowC a -> BShowC(multiple n f a)
 let rec original_max_has a b = a=b || match a,b with
   | BC 0,_ -> true | BC x,BC y -> x<=y
   | _,BMax(l,r) -> original_max_has a l || original_max_has a r
@@ -39,7 +43,7 @@ let () =
   Random.init 6102;
   let rec tree depth = if depth = 0 then if Random.bool () then BC(Random.int 50) else BV(Random.int 8)
     else let a = tree (depth-1) in let b = if Random.bool () then a else tree (depth-1) in
-    match Random.int 4 with 0 -> BAdd(a,b) | 1 -> BMul(a,b) | 2 -> BMax(a,b) | _ -> BW a in
+    match Random.int 6 with 0 -> BAdd(a,b) | 1 -> BMul(a,b) | 2 -> BMax(a,b) | 3 -> BW a | 4 -> BDiv16 a | _ -> BShowC a in
   for j = 0 to 499 do
     let p = tree 6 and q = tree 2 in
     let f = [q;BC j;BV 1] in

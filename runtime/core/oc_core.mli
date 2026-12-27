@@ -346,6 +346,8 @@ module N :
 
   val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val min : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
+
   val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val div2 : Big_int_Z.big_int -> Big_int_Z.big_int
@@ -4453,6 +4455,8 @@ type bexp =
 | BMul of bexp * bexp
 | BMax of bexp * bexp
 | BW of bexp
+| BDiv16 of bexp
+| BShowC of bexp
 
 val wds : int -> int
 
@@ -4461,6 +4465,8 @@ val bment : int -> bexp -> bool
 val bfresh : int -> bexp -> bool
 
 val bsubst : int -> bexp -> bexp -> bexp
+
+val bpred : bexp -> bexp
 
 val lin : int -> bexp -> bexp option
 
@@ -4543,6 +4549,10 @@ val bmax_has : bexp -> bexp -> bool
 val bmax_s : bexp -> bexp -> bexp
 
 val bword_s : bexp -> bexp
+
+val bdiv16_s : bexp -> bexp
+
+val bshowc_s : bexp -> bexp
 
 val bsimpl : bexp -> bexp
 
@@ -4669,6 +4679,8 @@ val within : db -> int -> int -> int -> int -> bool
 val db_fits : db -> int -> int -> int -> bool
 
 val wdsN : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val show_costN : Big_int_Z.big_int -> Big_int_Z.big_int
 
 val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int
 
@@ -14078,3 +14090,160 @@ val reuse_outside : rel list -> db -> db
 
 val reuse_outs :
   (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int -> db -> db
+
+type rcase0 =
+| RCNone
+| RCPath of string * string
+| RCSeg0 of string * string option
+| RCOther of rcase0 list
+
+val opt_str_eqb : string option -> string option -> bool
+
+val find_request : db -> ((value * string) * string) option
+
+val find_seg0 : value -> db -> string option
+
+val input_route_tag : db -> ((string * string) * string option) option
+
+val matches_case : rcase0 -> db -> bool
+
+val full_cases : rcase0 list -> rcase0 list
+
+val pick_case : rcase0 list -> db -> rcase0
+
+val binds_var : string -> literal list -> bool
+
+val req_method_const : literal list -> string option
+
+val req_path_const : literal list -> string option
+
+val req_rid_var : literal list -> string option
+
+val seg0_const_for : string -> literal list -> string option
+
+val seg0_neg_for : string -> literal list -> bool
+
+val rcase_eqb : rcase0 -> rcase0 -> bool
+
+val dedup_rcases : rcase0 list -> rcase0 list
+
+val rule_rcase : rule -> rcase0 option
+
+val infer_route_cases : prog -> rcase0 list
+
+val has_pos_rel : rel -> literal list -> bool
+
+val body_requires_case : rcase0 -> literal list -> bool
+
+val body_dead_case : rcase0 -> literal list -> bool
+
+val rule_dead : rel list -> rcase0 -> rule -> bool
+
+val rel_defined_in : rel -> rule list list -> bool
+
+val base_rels : reldecl list -> rel list
+
+val req_seg_input_decls : reldecl list -> bool
+
+val prune_strata :
+  rel list -> rel list -> rcase0 -> rule list list -> rule list list * rel
+  list
+
+val prune_prog : rcase0 -> prog -> prog
+
+val case_prog : rcase0 -> prog -> prog
+
+val use_ord_for :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 -> bool
+
+val case_prog_for :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 -> prog
+
+val case_W :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 -> Big_int_Z.big_int
+
+val routed_ok :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 list -> bool
+
+val routed_W :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 list -> Big_int_Z.big_int
+
+val list_sum_N : Big_int_Z.big_int list -> Big_int_Z.big_int
+
+val val_wasm_bytes : value -> Big_int_Z.big_int
+
+val row_wasm_bytes : ty list -> value list -> Big_int_Z.big_int
+
+val db_wasm_bytes : reldecl list -> db -> Big_int_Z.big_int
+
+val col_wasm_bytes :
+  cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel -> int -> ty
+  -> Big_int_Z.big_int
+
+val cols_wasm_bytes :
+  cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel -> int -> ty
+  list -> Big_int_Z.big_int
+
+val rel_row_wasm_bytes :
+  cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel ->
+  Big_int_Z.big_int
+
+val cap_of : (rel * int) list -> rel -> Big_int_Z.big_int option
+
+val state_rels_of : cplan -> rel list
+
+val input_rels_of : cplan -> rel list
+
+val derived_rels_of : cplan -> rel list
+
+val wasm_state_bytes :
+  cplan -> ((rel * int) * int) list -> (rel * int) list -> (int ->
+  Big_int_Z.big_int) -> Big_int_Z.big_int
+
+val wasm_input_bytes :
+  cplan -> ((rel * int) * int) list -> (int -> Big_int_Z.big_int) ->
+  Big_int_Z.big_int
+
+val wasm_derived_bytes :
+  cplan -> ((rel * int) * int) list -> (int -> Big_int_Z.big_int) ->
+  Big_int_Z.big_int
+
+val wasm_peak_bytes :
+  Big_int_Z.big_int -> cplan -> ((rel * int) * int) list -> (rel * int) list
+  -> (int -> Big_int_Z.big_int) -> Big_int_Z.big_int
+
+val wasm_pages_needed : Big_int_Z.big_int -> Big_int_Z.big_int
+
+val wasm_instr_budget :
+  cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> (int -> Big_int_Z.big_int) -> Big_int_Z.big_int
+
+val case_wasm_peak :
+  Big_int_Z.big_int -> prog -> (rel * int list) list -> ((rel * int) * int)
+  list -> (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> rcase0 -> Big_int_Z.big_int
+
+val case_wasm_instrs :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 -> Big_int_Z.big_int
+
+val routed_wasm_peak_bytes :
+  Big_int_Z.big_int -> prog -> (rel * int list) list -> ((rel * int) * int)
+  list -> (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> rcase0 list -> Big_int_Z.big_int
+
+val routed_wasm_instrs :
+  prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+  list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> rcase0 list -> Big_int_Z.big_int

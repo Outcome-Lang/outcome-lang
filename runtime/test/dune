@@ -509,3 +509,8 @@
  (name implied_rules_checks)
  (modules implied_rules_checks)
  (libraries oc_core ollang zarith unix))
+
+(test
+ (name strict_bounds_checks)
+ (modules strict_bounds_checks)
+ (libraries oc_core ollang olc olart gir_hook wasmrt girwasm zarith unix))

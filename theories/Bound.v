@@ -39,7 +39,9 @@ Inductive bexp : Type :=
 | BAdd (p q : bexp)
 | BMul (p q : bexp)
 | BMax (p q : bexp)
-| BW (p : bexp).        (* the machine words of an integer of at most [p] *)
+| BW (p : bexp)         (* the machine words of an integer of at most [p] *)
+| BDiv16 (p : bexp)     (* integer division by 16 (digits -> 64-bit words, parse_cost) *)
+| BShowC (p : bexp).    (* exact show_cost of an integer of at most [p] words *)
 
 (** The machine words of an integer of magnitude at most [k] ([zwords_def]). *)
 Definition wds (k : nat) : nat := S ((Nat.log2 k + 1) / 64).
@@ -54,6 +56,14 @@ Proof.
   pose proof (Nat.log2_lt_lin (S k) ltac:(lia)). lia.
 Qed.
 
+Lemma show_cost_mono : forall a b, a <= b -> show_cost a <= show_cost b.
+Proof.
+  intros a b H. unfold show_cost, k_show1, k_show.
+  destruct (Nat.leb a 1) eqn:Ea, (Nat.leb b 1) eqn:Eb;
+    try apply Nat.leb_le in Ea; try apply Nat.leb_gt in Ea;
+    try apply Nat.leb_le in Eb; try apply Nat.leb_gt in Eb; nia.
+Qed.
+
 Fixpoint beval (s : nat -> nat) (p : bexp) : nat :=
   match p with
   | BC k => k
@@ -62,6 +72,8 @@ Fixpoint beval (s : nat -> nat) (p : bexp) : nat :=
   | BMul p q => beval s p * beval s q
   | BMax p q => Nat.max (beval s p) (beval s q)
   | BW p => wds (beval s p)
+  | BDiv16 p => beval s p / 16
+  | BShowC p => show_cost (beval s p)
   end.
 
 Definition upd (s : nat -> nat) (i k : nat) : nat -> nat :=
@@ -73,7 +85,7 @@ Fixpoint bment (i : nat) (p : bexp) : bool :=
   | BC _ => false
   | BV j => Nat.eqb i j
   | BAdd p q | BMul p q | BMax p q => bment i p || bment i q
-  | BW p => bment i p
+  | BW p | BDiv16 p | BShowC p => bment i p
   end.
 
 Fixpoint bfresh (n : nat) (p : bexp) : bool :=
@@ -81,7 +93,7 @@ Fixpoint bfresh (n : nat) (p : bexp) : bool :=
   | BC _ => true
   | BV j => Nat.ltb j n
   | BAdd p q | BMul p q | BMax p q => bfresh n p && bfresh n q
-  | BW p => bfresh n p
+  | BW p | BDiv16 p | BShowC p => bfresh n p
   end.
 
 Fixpoint bsubst (i : nat) (q p : bexp) : bexp :=
@@ -92,20 +104,24 @@ Fixpoint bsubst (i : nat) (q p : bexp) : bexp :=
   | BMul a b => BMul (bsubst i q a) (bsubst i q b)
   | BMax a b => BMax (bsubst i q a) (bsubst i q b)
   | BW a => BW (bsubst i q a)
+  | BDiv16 a => BDiv16 (bsubst i q a)
+  | BShowC a => BShowC (bsubst i q a)
   end.
 
 Lemma beval_mono : forall p s s', (forall i, s i <= s' i) -> beval s p <= beval s' p.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros s s' H; simpl; auto.
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros s s' H; cbn [beval]; auto.
   - specialize (IHp1 s s' H). specialize (IHp2 s s' H). lia.
   - apply Nat.mul_le_mono; auto.
   - specialize (IHp1 s s' H). specialize (IHp2 s s' H). lia.
   - apply wds_mono; auto.
+  - apply Nat.div_le_mono; [lia | auto].
+  - apply show_cost_mono; auto.
 Qed.
 
 Lemma beval_upd_noment : forall p i k s, bment i p = false -> beval (upd s i k) p = beval s p.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i m s H; simpl in *; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i m s H; simpl in *; auto;
     try (rewrite IHp1 by assumption; reflexivity);
     try (apply orb_false_iff in H as [H1 H2]; rewrite IHp1, IHp2 by auto; reflexivity).
   unfold upd. rewrite Nat.eqb_sym, H. reflexivity.
@@ -113,14 +129,14 @@ Qed.
 
 Lemma bfresh_noment : forall p n, bfresh n p = true -> bment n p = false.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros n H; simpl in *; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros n H; simpl in *; auto;
     try (apply andb_true_iff in H as [H1 H2]; rewrite IHp1, IHp2 by auto; reflexivity).
   apply Nat.ltb_lt in H. apply Nat.eqb_neq. lia.
 Qed.
 
 Lemma bfresh_le : forall p n m, n <= m -> bfresh n p = true -> bfresh m p = true.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros n m Hle H; simpl in *; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros n m Hle H; simpl in *; auto;
     try (eapply IHp1; eauto; fail);
     try (apply andb_true_iff in H as [H1 H2]; rewrite (IHp1 n m), (IHp2 n m) by auto; reflexivity).
   apply Nat.ltb_lt in H. apply Nat.ltb_lt. lia.
@@ -131,7 +147,7 @@ Proof. intros. apply beval_upd_noment. apply bfresh_noment. auto. Qed.
 
 Lemma beval_subst : forall p i q s, beval s (bsubst i q p) = beval (upd s i (beval s q)) p.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i q s; simpl; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i q s; simpl; auto;
     try (rewrite IHp1; reflexivity).
   unfold upd. rewrite Nat.eqb_sym. destruct (Nat.eqb j i); reflexivity.
 Qed.
@@ -139,7 +155,7 @@ Qed.
 Lemma bfresh_subst : forall p n q, bfresh (S n) p = true -> bfresh n q = true ->
   bfresh n (bsubst n q p) = true.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros n q Hp Hq; simpl in *; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros n q Hp Hq; simpl in *; auto;
     try (apply andb_true_iff in Hp as [H1 H2]; rewrite IHp1, IHp2 by auto; reflexivity).
   destruct (Nat.eqb n j) eqn:E; auto.
   apply Nat.eqb_neq in E. apply Nat.ltb_lt in Hp. apply Nat.ltb_lt. lia.
@@ -147,10 +163,36 @@ Qed.
 
 Lemma bfresh_drop : forall p n, bfresh (S n) p = true -> bment n p = false -> bfresh n p = true.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros n H1 H2; simpl in *; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros n H1 H2; simpl in *; auto;
     try (apply andb_true_iff in H1 as [A B]; apply orb_false_iff in H2 as [C D];
          rewrite IHp1, IHp2 by auto; reflexivity).
   apply Nat.ltb_lt in H1. apply Nat.eqb_neq in H2. apply Nat.ltb_lt. lia.
+Qed.
+
+(** Syntactic predecessor: strips a leading/trailing 1-unit tag without
+    simplifying the whole expression. *)
+Definition bpred (b : bexp) : bexp :=
+  match b with
+  | BC k => BC (Nat.pred k)
+  | BAdd (BC 1) p | BAdd p (BC 1) => p
+  | BAdd (BC (S k)) p => BAdd (BC k) p
+  | BAdd p (BC (S k)) => BAdd p (BC k)
+  | _ => b
+  end.
+
+Lemma bpred_le : forall b sg, beval sg b <= S (beval sg (bpred b)).
+Proof.
+  intros b sg. destruct b as [k|j|a c|a c|a c|a|a|a]; cbn [bpred beval]; try lia.
+  destruct a as [[|[|ka]]| | | | | | |]; cbn [beval]; try lia;
+    destruct c as [[|[|kc]]| | | | | | |]; cbn [beval]; lia.
+Qed.
+
+Lemma bpred_fresh : forall b n, bfresh n b = true -> bfresh n (bpred b) = true.
+Proof.
+  intros b n H. destruct b as [k|j|a c|a c|a c|a|a|a]; cbn [bpred bfresh] in *; auto.
+  apply andb_true_iff in H as [Ha Hc].
+  destruct a as [[|[|ka]]| | | | | | |]; cbn [bfresh] in *; rewrite ?Ha, ?Hc; auto;
+    destruct c as [[|[|kc]]| | | | | | |]; cbn [bfresh] in *; rewrite ?Ha, ?Hc; auto.
 Qed.
 
 (** ** The accumulator check
@@ -178,7 +220,7 @@ Fixpoint lin (i : nat) (p : bexp) : option bexp :=
 Lemma lin_spec : forall p i r, lin i p = Some r ->
   bment i r = false /\ forall s, beval s p <= s i + beval s r.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i r H; simpl in H.
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i r H; simpl in H.
   - inversion H; subst. split; [reflexivity | intros; simpl; lia].
   - destruct (Nat.eqb i j) eqn:E; simpl in H; inversion H; subst.
     + apply Nat.eqb_eq in E. subst. split; [reflexivity | intros; simpl; lia].
@@ -203,11 +245,15 @@ Proof.
     + inversion H; subst. simpl. rewrite E. split; [reflexivity | intros; lia].
   - destruct (bment i p1) eqn:E; simpl in H; [discriminate |].
     inversion H; subst. simpl. rewrite E. split; [reflexivity | intros; lia].
+  - destruct (bment i p1) eqn:E; simpl in H; [discriminate |].
+    inversion H; subst. simpl. rewrite E. split; [reflexivity | intros; lia].
+  - destruct (bment i p1) eqn:E; simpl in H; [discriminate |].
+    inversion H; subst. simpl. rewrite E. split; [reflexivity | intros; lia].
 Qed.
 
 Lemma lin_fresh : forall p i n r, lin i p = Some r -> bfresh n p = true -> bfresh n r = true.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i n r H F; simpl in H.
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i n r H F; simpl in H.
   - inversion H; subst; auto.
   - destruct (Nat.eqb i j); simpl in H; inversion H; subst; auto.
   - simpl in F. apply andb_true_iff in F as [F1 F2].
@@ -226,6 +272,8 @@ Proof.
       destruct (lin i p2) eqn:L2; [| discriminate]. inversion H; subst.
       simpl. rewrite (IHp1 _ _ _ L1 F1), (IHp2 _ _ _ L2 F2). reflexivity.
     + inversion H; subst. simpl. rewrite F1, F2. reflexivity.
+  - destruct (bment i p1); simpl in H; [discriminate |]. inversion H; subst; auto.
+  - destruct (bment i p1); simpl in H; [discriminate |]. inversion H; subst; auto.
   - destruct (bment i p1); simpl in H; [discriminate |]. inversion H; subst; auto.
 Qed.
 
@@ -250,13 +298,13 @@ Fixpoint ldec (i : nat) (p : bexp) : option (bexp * bexp) :=
         if bment i b then None
         else match ldec i a with Some (a1, b1) => Some (BMul a1 b, BMul b1 b) | None => None end
       else match ldec i b with Some (a2, b2) => Some (BMul a a2, BMul a b2) | None => None end
-  | BW _ => None
+  | BW _ | BDiv16 _ | BShowC _ => None
   end.
 
 Lemma ldec_spec : forall p i a b, ldec i p = Some (a, b) ->
   bment i a = false /\ bment i b = false /\ forall s, beval s p <= beval s a + beval s b * s i.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i a b H; cbn [ldec] in H.
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i a b H; cbn [ldec] in H.
   - cbn [bment negb] in H. injection H as <- <-. cbn. split; [reflexivity | split; [reflexivity | intros; lia]].
   - cbn [bment] in H. destruct (Nat.eqb i j) eqn:E; cbn [negb] in H; injection H as <- <-.
     + apply Nat.eqb_eq in E. subst j. cbn. split; [reflexivity | split; [reflexivity | intros; lia]].
@@ -292,11 +340,15 @@ Proof.
     + injection H as <- <-. cbn [bment]. rewrite E. split; [reflexivity | split; [reflexivity | intros; cbn; lia]].
   - cbn [bment] in H. destruct (bment i p1) eqn:E; cbn [negb] in H; [discriminate |]. injection H as <- <-.
     cbn [bment]. rewrite E. split; [reflexivity | split; [reflexivity | intros; cbn [beval]; lia]].
+  - cbn [bment] in H. destruct (bment i p1) eqn:E; cbn [negb] in H; [discriminate |]. injection H as <- <-.
+    cbn [bment]. rewrite E. split; [reflexivity | split; [reflexivity | intros; cbn [beval]; lia]].
+  - cbn [bment] in H. destruct (bment i p1) eqn:E; cbn [negb] in H; [discriminate |]. injection H as <- <-.
+    cbn [bment]. rewrite E. split; [reflexivity | split; [reflexivity | intros; cbn [beval]; lia]].
 Qed.
 
 Lemma ldec_fresh : forall p i n a b, ldec i p = Some (a, b) -> bfresh n p = true -> bfresh n a = true /\ bfresh n b = true.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i n a b H F; cbn [ldec] in H.
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i n a b H F; cbn [ldec] in H.
   - cbn [bment negb] in H. injection H as <- <-. auto.
   - cbn [bment] in H. destruct (Nat.eqb i j); cbn [negb] in H; injection H as <- <-; auto.
   - cbn [bment bfresh] in *. apply andb_true_iff in F as [F1 F2].
@@ -321,11 +373,13 @@ Proof.
       destruct (IHp1 _ _ _ _ E1 F1), (IHp2 _ _ _ _ E2 F2). cbn [bfresh]. rewrite !andb_true_iff. auto.
     + injection H as <- <-. cbn [bfresh]. rewrite F1, F2. auto.
   - cbn [bment bfresh] in *. destruct (bment i p1); cbn [negb] in H; [discriminate |]. injection H as <- <-. auto.
+  - cbn [bment bfresh] in *. destruct (bment i p1); cbn [negb] in H; [discriminate |]. injection H as <- <-. auto.
+  - cbn [bment bfresh] in *. destruct (bment i p1); cbn [negb] in H; [discriminate |]. injection H as <- <-. auto.
 Qed.
 
 Lemma bsubst_noment : forall p i q, bment i q = false -> bment i (bsubst i q p) = false.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; intros i q H; cbn [bsubst bment]; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; intros i q H; cbn [bsubst bment]; auto;
     try (rewrite IHp1, IHp2 by exact H; reflexivity).
   destruct (Nat.eqb i j) eqn:E; [exact H | cbn [bment]; exact E].
 Qed.
@@ -386,7 +440,7 @@ Proof. intros i a b Ha Hb. cbn [gok]. rewrite Ha, Hb. cbn [negb andb]. rewrite o
 Lemma gok_sadd : forall g i s a b, gok i g = true ->
   beval (upd s i a) g + beval (upd s i b) g <= beval (upd s i (a + b)) g.
 Proof.
-  induction g as [c|j|g1 IH1 g2 IH2|g1 IH1 g2 IH2|g1 IH1 g2 IH2|g1 IH1]; intros i s a b H; cbn [gok] in H; try discriminate.
+  induction g as [c|j|g1 IH1 g2 IH2|g1 IH1 g2 IH2|g1 IH1 g2 IH2|g1 IH1|g1 IH1|g1 IH1]; intros i s a b H; cbn [gok] in H; try discriminate.
   - apply Nat.eqb_eq in H. subst. cbn. lia.
   - apply Nat.eqb_eq in H. subst. cbn [beval]. unfold upd. rewrite Nat.eqb_refl. lia.
   - apply andb_true_iff in H as [H1 H2]. cbn [beval]. pose proof (IH1 i s a b H1). pose proof (IH2 i s a b H2). lia.
@@ -417,12 +471,16 @@ Fixpoint sdec (i : nat) (p : bexp) : bexp * bexp :=
                 (BMul a1 a2, BAdd (BAdd (BMul a1 g2) (BMul g1 a2)) (BMul g1 g2))
   | BMax a b => let (a1, g1) := sdec i a in let (a2, g2) := sdec i b in (BMax a1 a2, BAdd g1 g2)
   | BW a => let (a1, g1) := sdec i a in (BAdd (BC 1) a1, g1)
+  | BDiv16 a => let (a1, g1) := sdec i a in (a1, g1)
+  | BShowC a => let (a1, g1) := sdec i a in
+                (BAdd (BC k_show1) (BMul (BC k_show) (BMul a1 a1)),
+                 BMul (BC k_show) (BAdd (BAdd (BMul a1 g1) (BMul g1 a1)) (BMul g1 g1)))
   end.
 
 Lemma sdec_spec : forall p i, bment i (fst (sdec i p)) = false /\ gok i (snd (sdec i p)) = true /\
   forall s, beval s p <= beval s (fst (sdec i p)) + beval s (snd (sdec i p)).
 Proof.
-  induction p as [c|j|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1]; intros i; cbn [sdec].
+  induction p as [c|j|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1|p1 IH1|p1 IH1]; intros i; cbn [sdec].
   - cbn [bment negb fst snd gok]. split; [reflexivity | split; [reflexivity | intros s; cbn [beval]; lia]].
   - cbn [bment]. destruct (Nat.eqb i j) eqn:E; cbn [negb fst snd].
     + apply Nat.eqb_eq in E. subst j. cbn [bment gok]. rewrite Nat.eqb_refl.
@@ -457,11 +515,28 @@ Proof.
     + specialize (IH1 i). destruct (sdec i p1) as [a1 g1]. cbn [fst snd] in *. destruct IH1 as [N1 [G1 B1]].
       split; [cbn [bment orb]; exact N1 |]. split; [exact G1 |].
       intros s. specialize (B1 s). cbn [beval]. pose proof (wds_le (beval s p1)). lia.
+  - destruct (negb (bment i (BDiv16 p1))) eqn:Em.
+    + apply negb_true_iff in Em. cbn [fst snd gok]. split; [exact Em | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + specialize (IH1 i). destruct (sdec i p1) as [a1 g1]. cbn [fst snd] in *. destruct IH1 as [N1 [G1 B1]].
+      split; [exact N1 |]. split; [exact G1 |].
+      intros s. specialize (B1 s). cbn [beval].
+      pose proof (Nat.div_le_upper_bound (beval s p1) 16 (beval s p1) ltac:(lia) ltac:(lia)). lia.
+  - destruct (negb (bment i (BShowC p1))) eqn:Em.
+    + apply negb_true_iff in Em. cbn [fst snd gok]. split; [exact Em | split; [reflexivity | intros s; cbn [beval]; lia]].
+    + specialize (IH1 i). destruct (sdec i p1) as [a1 g1]. cbn [fst snd] in *. destruct IH1 as [N1 [G1 B1]].
+      split; [cbn [bment orb]; rewrite N1; reflexivity |].
+      split; [apply gok_mul_l; [reflexivity | apply gok_add; [apply gok_add; [apply gok_mul_l | apply gok_mul_r] | apply gok_mul]; assumption] |].
+      intros s. specialize (B1 s). cbn [beval].
+      assert (Hsc : show_cost (beval s p1) <= k_show1 + k_show * (beval s p1 * beval s p1))
+        by (unfold show_cost; destruct (Nat.leb (beval s p1) 1); nia).
+      assert (Hsq : beval s p1 * beval s p1 <= (beval s a1 + beval s g1) * (beval s a1 + beval s g1))
+        by (apply Nat.mul_le_mono; assumption).
+      nia.
 Qed.
 
 Lemma sdec_fresh : forall p i n, bfresh n p = true -> bfresh n (fst (sdec i p)) = true /\ bfresh n (snd (sdec i p)) = true.
 Proof.
-  induction p as [c|j|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1]; intros i n F; cbn [sdec].
+  induction p as [c|j|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1 p2 IH2|p1 IH1|p1 IH1|p1 IH1]; intros i n F; cbn [sdec].
   - cbn [bment negb fst snd]. auto.
   - cbn [bment]. destruct (Nat.eqb i j); cbn [negb fst snd]; auto.
   - cbn [bfresh] in F. apply andb_true_iff in F as [F1 F2].
@@ -478,6 +553,14 @@ Proof.
     cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1], IH2 as [A2 B2]. rewrite A1, A2, B1, B2. auto.
   - cbn [bfresh] in F.
     destruct (negb (bment i (BW p1))); [cbn [fst snd bfresh]; rewrite F; auto |].
+    specialize (IH1 i n F). destruct (sdec i p1) as [a1 g1]. cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1].
+    rewrite A1, B1. auto.
+  - cbn [bfresh] in F.
+    destruct (negb (bment i (BDiv16 p1))); [cbn [fst snd bfresh]; rewrite F; auto |].
+    specialize (IH1 i n F). destruct (sdec i p1) as [a1 g1]. cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1].
+    rewrite A1, B1. auto.
+  - cbn [bfresh] in F.
+    destruct (negb (bment i (BShowC p1))); [cbn [fst snd bfresh]; rewrite F; auto |].
     specialize (IH1 i n F). destruct (sdec i p1) as [a1 g1]. cbn [fst snd bfresh] in *. destruct IH1 as [A1 B1].
     rewrite A1, B1. auto.
 Qed.
@@ -714,8 +797,8 @@ Proof.
     pose proof (div64_le (Z.to_nat (Z.log2 (Z.of_nat (S n)) + 1))). lia.
 Qed.
 
-(** An integer below [10^n] has at most [n + 1] words. *)
-Lemma zwords_pow10 : forall z n, (Z.abs z < 10 ^ Z.of_nat n)%Z -> zwords z <= S n.
+(** An integer below [10^n] has at most [1 + n / 16] 64-bit words. *)
+Lemma zwords_pow10 : forall z n, (Z.abs z < 10 ^ Z.of_nat n)%Z -> zwords z <= S (n / 16).
 Proof.
   intros z n H. rewrite zwords_eq. unfold zwords_def. apply le_n_S.
   destruct (Z.eq_dec (Z.abs z) 0) as [E|E].
@@ -725,11 +808,14 @@ Proof.
     assert (L : (Z.log2 (Z.abs z) < 4 * Z.of_nat n)%Z).
     { apply Z.log2_lt_pow2; [pose proof (Z.abs_nonneg z); lia | lia]. }
     pose proof (Z.log2_nonneg (Z.abs z)).
-    assert (Z.to_nat (Z.log2 (Z.abs z) + 1) <= 4 * n).
+    assert (Hb : Z.to_nat (Z.log2 (Z.abs z) + 1) <= 4 * n).
     { replace (4 * n) with (Z.to_nat (4 * Z.of_nat n)) by lia.
       apply Z2Nat.inj_le; lia. }
-    assert (Z.to_nat (Z.log2 (Z.abs z) + 1) / 64 <= n); [| lia].
-    apply Nat.div_le_upper_bound; lia.
+    assert (H64 : Z.to_nat (Z.log2 (Z.abs z) + 1) / 64 <= (4 * n) / 64)
+      by (apply Nat.div_le_mono; [lia | exact Hb]).
+    assert (H16 : (4 * n) / 64 = n / 16).
+    { replace 64 with (4 * 16) by lia. rewrite Nat.mul_comm, (Nat.mul_comm 4 16), Nat.div_mul_cancel_r by lia. reflexivity. }
+    lia.
 Qed.
 
 (** ** Sizes of strings *)
@@ -832,20 +918,43 @@ Proof.
   rewrite G. simpl. lia.
 Qed.
 
-Lemma show_len : forall z, String.length (show_int z) <= 1 + 64 * zwords z.
+Lemma lval_pow10 : forall l, canon_d l -> (10 ^ Z.of_nat (Nat.pred (List.length l)) <= lval l)%Z.
+Proof.
+  intros l H. induction H as [d Hd | d r Hd Hr IH]; cbn [List.length Nat.pred lval].
+  - cbn. lia.
+  - destruct r as [|d' r']; [inversion Hr |].
+    cbn [List.length Nat.pred] in IH |- *.
+    rewrite Nat2Z.inj_succ, Z.pow_succ_r by lia. lia.
+Qed.
+
+Lemma show_len : forall z, String.length (show_int z) <= 1 + 20 * zwords z.
 Proof.
   intro z. rewrite show_int_eq, zwords_eq. unfold show_int_ref, zwords_def.
-  set (L := fun p => Z.to_nat (Z.log2 (Z.abs (Zpos p)) + 1)).
-  assert (D : forall p, List.length (pos_digits p) <= 64 * S (L p / 64)).
-  { intro p. pose proof (pos_digits_len p).
-    assert (Pos.size_nat p = L p).
-    { unfold L. simpl Z.abs. rewrite <- size_nat_log2. rewrite Nat2Z.id. reflexivity. }
-    pose proof (Nat.div_mod (L p) 64 ltac:(lia)).
-    pose proof (Nat.mod_upper_bound (L p) 64 ltac:(lia)). lia. }
+  assert (D : forall p, List.length (pos_digits p) <= 20 * S (Z.to_nat (Z.log2 (Zpos p) + 1) / 64)).
+  { intro p.
+    destruct (pos_digits_ok p) as [Cp Lp].
+    pose proof (lval_pow10 _ Cp) as H10. rewrite length_map, Lp in H10.
+    set (w := S (Z.to_nat (Z.log2 (Zpos p) + 1) / 64)).
+    pose proof (Z.log2_nonneg (Zpos p)) as Hln.
+    pose proof (Nat.div_mod (Z.to_nat (Z.log2 (Zpos p) + 1)) 64 ltac:(lia)) as Hdm.
+    pose proof (Nat.mod_upper_bound (Z.to_nat (Z.log2 (Zpos p) + 1)) 64 ltac:(lia)) as Hmu.
+    assert (Hbits : (Z.log2 (Zpos p) + 1 <= 64 * Z.of_nat w)%Z).
+    { unfold w. assert (Z.to_nat (Z.log2 (Zpos p) + 1) < 64 * S (Z.to_nat (Z.log2 (Zpos p) + 1) / 64)) by lia.
+      lia. }
+    assert (Hp2 : (Zpos p < 2 ^ (64 * Z.of_nat w))%Z).
+    { eapply Z.lt_le_trans; [apply (proj2 (Z.log2_spec (Zpos p) ltac:(lia))) |].
+      apply Z.pow_le_mono_r; lia. }
+    assert (H210 : (2 ^ (64 * Z.of_nat w) <= 10 ^ (20 * Z.of_nat w))%Z).
+    { rewrite !Z.pow_mul_r by lia. apply Z.pow_le_mono_l.
+      assert (2 ^ 64 <= 10 ^ 20)%Z by (apply Z.leb_le; vm_compute; reflexivity). lia. }
+    assert (Hlt : (10 ^ Z.of_nat (Nat.pred (List.length (pos_digits p))) < 10 ^ Z.of_nat (20 * w))%Z).
+    { replace (Z.of_nat (20 * w)) with (20 * Z.of_nat w)%Z by lia. lia. }
+    apply Z.pow_lt_mono_r_iff in Hlt; [| lia | lia].
+    lia. }
   destruct z as [|p|p]; simpl String.length.
   - lia.
-  - rewrite digits_str_len. specialize (D p). unfold L in D. lia.
-  - rewrite digits_str_len. specialize (D p). unfold L in D. simpl Z.abs in *. lia.
+  - rewrite digits_str_len. specialize (D p). simpl Z.abs in *. lia.
+  - rewrite digits_str_len. specialize (D p). simpl Z.abs in *. lia.
 Qed.
 
 (** Decimal parsing: [n] digits make a number below [10^n]. *)
@@ -977,8 +1086,9 @@ Definition usize (o : unop) (s : bexp) : bexp :=
   | OFromByte => BC 2
   | ONot => BC 1
   | ONeg | OJoin | OLower | OUpper => s
-  | OStrLen | OCharLen | OParseInt => BAdd s (BC 1)
-  | OShow => BAdd (BC 2) (BMul (BC 64) s)
+  | OStrLen | OCharLen => BAdd s (BC 1)
+  | OParseInt => BAdd (BC 2) (BDiv16 (bpred s))
+  | OShow => BAdd (BC 2) (BMul (BC 20) (bpred s))
   | OEscape => BMul (BC 6) s
   | OChars => BMul (BC 3) s
   end.
@@ -989,9 +1099,9 @@ Definition ucost (o : unop) (s : bexp) : bexp :=
   | OFromByte => BAdd s (BC 2)
   | ONot | OStrLen => BC 0
   | ONeg | OJoin | OCharLen => s
-  | OShow => BAdd (BC k_show1) (BMul (BC k_show) (BMul s s))
+  | OShow => BShowC (bpred s)
   | OEscape | OLower | OUpper => BMul (BC 2) s
-  | OParseInt => BAdd (BMul (BC 4) s) (BMul s s)
+  | OParseInt => let n := bpred s in BAdd (BMul (BC 3) n) (BMul n (BAdd (BDiv16 n) (BC 1)))
   | OChars => BMul (BC 10) s
   end.
 
@@ -1086,16 +1196,21 @@ Proof.
         pose proof (zwords_of_nat (char_count t)); pose proof (char_count_le t); lia end
     | match goal with |- context [zwords (Z.of_nat ?n)] => pose proof (zwords_of_nat n); lia end
     | match goal with |- context [show_cost (zwords ?z)] =>
-        pose proof (show_cost_le (zwords z));
-        assert (zwords z * zwords z <= beval sg s * beval sg s) by (apply Nat.mul_le_mono; lia);
-        pose proof (Nat.mul_le_mono_l _ _ k_show ltac:(eassumption)); lia end
-    | match goal with |- context [show_int ?z] => pose proof (show_len z); lia end
+        pose proof (bpred_le s sg); pose proof (show_cost_mono (zwords z) (beval sg (bpred s)) ltac:(lia)); lia end
+    | match goal with |- context [show_int ?z] =>
+        pose proof (show_len z); pose proof (bpred_le s sg); lia end
     | match goal with |- context [escape ?t] => pose proof (escape_len t); lia end
     | match goal with |- context [parse_cost (String.length ?t)] =>
-        pose proof (parse_cost_le (String.length t));
-        assert (String.length t * String.length t <= beval sg s * beval sg s) by (apply Nat.mul_le_mono; lia);
+        unfold parse_cost, k16; change (4 * 4) with 16;
+        pose proof (bpred_le s sg);
+        assert (Hlen : String.length t <= beval sg (bpred s)) by lia;
+        assert (Hdiv : String.length t / 16 <= beval sg (bpred s) / 16) by (apply Nat.div_le_mono; lia);
+        assert (Hmul : String.length t * (String.length t / 16 + 1) <= beval sg (bpred s) * (beval sg (bpred s) / 16 + 1))
+          by (apply Nat.mul_le_mono; lia);
         lia end
-    | match goal with |- context [parse_int ?t] => pose proof (zwords_pow10 _ _ (parse_int_bound t)); lia end
+    | match goal with |- context [parse_int ?t] =>
+        pose proof (zwords_pow10 _ _ (parse_int_bound t)); pose proof (bpred_le s sg);
+        assert (String.length t / 16 <= beval sg (bpred s) / 16) by (apply Nat.div_le_mono; lia); lia end
     | rewrite chars_val_size, length_list_ascii; lia
     | match goal with |- context [lower ?t] => pose proof (lower_len t); lia end
     | match goal with |- context [upper ?t] => pose proof (upper_len t); lia end ].
@@ -1216,7 +1331,7 @@ Qed.
 Lemma beval_agree : forall p n sg sg', bfresh n p = true -> (forall i, i < n -> sg i = sg' i) ->
   beval sg p = beval sg' p.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; simpl; intros n sg sg' F H; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; cbn [beval bfresh]; intros n sg sg' F H; auto;
     try (rewrite (IHp1 n sg sg') by auto; reflexivity);
     try (apply andb_true_iff in F as [F1 F2]; rewrite (IHp1 n sg sg'), (IHp2 n sg sg') by auto; reflexivity).
   apply H. apply Nat.ltb_lt. exact F.
@@ -1631,6 +1746,8 @@ Fixpoint msubst (n : nat) (F : list bexp) (p : bexp) : bexp :=
   | BMul a b => BMul (msubst n F a) (msubst n F b)
   | BMax a b => BMax (msubst n F a) (msubst n F b)
   | BW a => BW (msubst n F a)
+  | BDiv16 a => BDiv16 (msubst n F a)
+  | BShowC a => BShowC (msubst n F a)
   end.
 
 Definition aset (sg : nat -> nat) (n : nat) (ns : list nat) : nat -> nat :=
@@ -1638,7 +1755,8 @@ Definition aset (sg : nat -> nat) (n : nat) (ns : list nat) : nat -> nat :=
 
 Lemma msubst_eval : forall p n F sg, beval sg (msubst n F p) = beval (aset sg n (map (beval sg) F)) p.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; simpl; intros n F sg; auto.
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; cbn [msubst beval]; intros n F sg;
+    try (rewrite IHp1; reflexivity); try (rewrite IHp1, IHp2; reflexivity); auto.
   unfold aset. rewrite length_map.
   destruct (Nat.leb n j && Nat.ltb j (n + List.length F))%bool; [| reflexivity].
   change 0 with (beval sg (BC 0)). rewrite map_nth. reflexivity.
@@ -1647,7 +1765,7 @@ Qed.
 Lemma msubst_fresh : forall p n F, bfresh (n + List.length F) p = true ->
   (forall j, bfresh n (nth j F (BC 0)) = true) -> bfresh n (msubst n F p) = true.
 Proof.
-  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1]; simpl; intros n F Hp HF; auto;
+  induction p as [c|j|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1 p2 IHp2|p1 IHp1|p1 IHp1|p1 IHp1]; simpl; intros n F Hp HF; auto;
     try (apply andb_true_iff in Hp as [H1 H2]; rewrite IHp1, IHp2 by auto; reflexivity).
   apply Nat.ltb_lt in Hp.
   destruct (Nat.leb n j) eqn:E1; destruct (Nat.ltb j (n + List.length F)) eqn:E2; simpl; auto;
@@ -1733,7 +1851,7 @@ Lemma bmax_has_le : forall b a sg, bmax_has a b = true -> beval sg a <= beval sg
 Proof.
   induction b; intros a sg H; cbn [bmax_has] in H;
     (destruct (bexp_eq_dec a _) as [->|]; [lia|]).
-  all: destruct a as [[|ka]|ia|a1 a2|a1 a2|a1 a2|a]; cbn [beval] in *; try discriminate; try lia.
+  all: destruct a as [[|ka]|ia|a1 a2|a1 a2|a1 a2|a|a|a]; cbn [beval] in *; try discriminate; try lia.
   all: try (apply Nat.leb_le in H; lia).
   all: apply orb_true_iff in H as [H|H]; [specialize (IHb1 _ sg H)|specialize (IHb2 _ sg H)]; cbn [beval] in *; lia.
 Qed.
@@ -1744,6 +1862,17 @@ Lemma bword_s_eval : forall a sg, beval sg (bword_s a) = wds (beval sg a).
 Proof. intros a sg. destruct a; reflexivity. Qed.
 Lemma bword_s_fresh : forall a n, bfresh n a = true -> bfresh n (bword_s a) = true.
 Proof. intros a n H. destruct a; cbn [bword_s bfresh] in *; auto. Qed.
+Definition bdiv16_s (a : bexp) : bexp := match a with BC k => BC (k / 16) | _ => BDiv16 a end.
+Lemma bdiv16_s_eval : forall a sg, beval sg (bdiv16_s a) = beval sg a / 16.
+Proof. intros a sg. destruct a; reflexivity. Qed.
+Lemma bdiv16_s_fresh : forall a n, bfresh n a = true -> bfresh n (bdiv16_s a) = true.
+Proof. intros a n H. destruct a; cbn [bdiv16_s bfresh] in *; auto. Qed.
+Definition bshowc_s (a : bexp) : bexp :=
+  match a with BC k => if Nat.leb k simpl_limit then BC (show_cost k) else BShowC a | _ => BShowC a end.
+Lemma bshowc_s_eval : forall a sg, beval sg (bshowc_s a) = show_cost (beval sg a).
+Proof. intros a sg. destruct a; cbn [bshowc_s]; [destruct (Nat.leb k simpl_limit) | ..]; reflexivity. Qed.
+Lemma bshowc_s_fresh : forall a n, bfresh n a = true -> bfresh n (bshowc_s a) = true.
+Proof. intros a n H. destruct a; cbn [bshowc_s bfresh] in *; [destruct (Nat.leb k simpl_limit) | ..]; auto. Qed.
 
 Lemma badd_s_eval : forall a b sg, beval sg (badd_s a b) = beval sg a + beval sg b.
 Proof.
@@ -1789,15 +1918,17 @@ Fixpoint bsimpl (b : bexp) : bexp :=
   | BMul a c => bmul_s (bsimpl a) (bsimpl c)
   | BMax a c => bmax_s (bsimpl a) (bsimpl c)
   | BW a => bword_s (bsimpl a)
+  | BDiv16 a => bdiv16_s (bsimpl a)
+  | BShowC a => bshowc_s (bsimpl a)
   end.
 Lemma bsimpl_eval : forall b sg, beval sg (bsimpl b) = beval sg b.
 Proof.
-  induction b; intro sg; cbn [bsimpl]; rewrite ?badd_s_eval, ?bmul_s_eval, ?bmax_s_eval, ?bword_s_eval;
+  induction b; intro sg; cbn [bsimpl]; rewrite ?badd_s_eval, ?bmul_s_eval, ?bmax_s_eval, ?bword_s_eval, ?bdiv16_s_eval, ?bshowc_s_eval;
     cbn [beval]; rewrite ?IHb, ?IHb1, ?IHb2; reflexivity.
 Qed.
 Lemma bsimpl_fresh : forall b n, bfresh n b = true -> bfresh n (bsimpl b) = true.
 Proof.
-  induction b; intros n H; cbn [bsimpl bfresh] in *; auto using bword_s_fresh;
+  induction b; intros n H; cbn [bsimpl bfresh] in *; auto using bword_s_fresh, bdiv16_s_fresh, bshowc_s_fresh;
     apply andb_true_iff in H as [A B]; auto using badd_s_fresh, bmul_s_fresh, bmax_s_fresh.
 Qed.
 
@@ -1849,15 +1980,13 @@ Qed.
 (** The shapes of an operation's result: integers keep a magnitude where they can. *)
 (** A successful string operation excludes the value's one-unit tag. Only
     subtract from a known constant; symbolic bounds keep a safe fallback. *)
-Definition payload_bound (b : bexp) : bexp :=
-  match bsimpl b with BC k => BC (Nat.pred k) | _ => b end.
+Definition payload_bound (b : bexp) : bexp := bpred (bsimpl b).
 Lemma payload_bound_le : forall b sg, beval sg b <= S (beval sg (payload_bound b)).
 Proof.
-  intros b sg. unfold payload_bound. pose proof (bsimpl_eval b sg) as E.
-  destruct (bsimpl b); cbn [beval] in E |- *; lia.
+  intros b sg. unfold payload_bound. rewrite <- bsimpl_eval. apply bpred_le.
 Qed.
 Lemma payload_bound_fresh : forall b n, bfresh n b = true -> bfresh n (payload_bound b) = true.
-Proof. intros b n H. unfold payload_bound. destruct (bsimpl b); cbn [bfresh]; auto. Qed.
+Proof. intros b n H. unfold payload_bound. apply bpred_fresh, bsimpl_fresh, H. Qed.
 
 Lemma chars_value_list : forall l,
   vlist (chars_val l) = Some (map (fun c => VStr (String c EmptyString)) l).
@@ -2341,10 +2470,10 @@ Lemma nth_map_beval : forall sg F j, nth j (map (beval sg) F) 0 = beval sg (nth 
 Proof. intros. change 0 with (beval sg (BC 0)). apply map_nth. Qed.
 
 Lemma usize_fresh : forall o n s, bfresh n s = true -> bfresh n (usize o s) = true.
-Proof. intros o n s H. destruct o; simpl; rewrite ?H; reflexivity. Qed.
+Proof. intros o n s H. destruct o; simpl; rewrite ?H, ?(bpred_fresh _ _ H); reflexivity. Qed.
 
 Lemma ucost_fresh : forall o n s, bfresh n s = true -> bfresh n (ucost o s) = true.
-Proof. intros o n s H. destruct o; simpl; rewrite ?H; reflexivity. Qed.
+Proof. intros o n s H. destruct o; simpl; rewrite ?H, ?(bpred_fresh _ _ H); reflexivity. Qed.
 
 Lemma bsize_fresh : forall o n s1 s2, bfresh n s1 = true -> bfresh n s2 = true -> bfresh n (bsize o s1 s2) = true.
 Proof. intros o n s1 s2 H1 H2. destruct o; simpl; rewrite ?H1, ?H2; reflexivity. Qed.
@@ -3764,11 +3893,13 @@ Fixpoint bpoly (b : bexp) : poly :=
   | BAdd p q | BMax p q => pnorm (bpoly p ++ bpoly q)
   | BMul p q => pnorm (pmul (bpoly p) (bpoly q))
   | BW p => pnorm (([], 1) :: bpoly p)
+  | BDiv16 p => bpoly p
+  | BShowC p => pnorm (([], k_show1) :: pmul [([], k_show)] (pmul (bpoly p) (bpoly p)))
   end.
 
 Lemma bpoly_le : forall b sg, beval sg b <= peval sg (bpoly b).
 Proof.
-  induction b as [c|j|p IHp q IHq|p IHp q IHq|p IHp q IHq|p IHp]; intros sg; simpl;
+  induction b as [c|j|p IHp q IHq|p IHp q IHq|p IHp q IHq|p IHp|p IHp|p IHp]; intros sg; cbn [beval bpoly];
     try rewrite pnorm_eval.
   - destruct c; unfold peval; simpl; lia.
   - unfold peval. simpl. lia.
@@ -3776,6 +3907,15 @@ Proof.
   - rewrite peval_mul. apply Nat.mul_le_mono; auto.
   - rewrite peval_app. specialize (IHp sg). specialize (IHq sg). lia.
   - specialize (IHp sg). pose proof (wds_le (beval sg p)). unfold peval in *. simpl. lia.
+  - specialize (IHp sg). pose proof (Nat.div_le_upper_bound (beval sg p) 16 (beval sg p) ltac:(lia) ltac:(lia)). lia.
+  - specialize (IHp sg).
+    change (peval sg (([], k_show1) :: pmul [([], k_show)] (pmul (bpoly p) (bpoly p))))
+      with (k_show1 * 1 + peval sg (pmul [([], k_show)] (pmul (bpoly p) (bpoly p)))).
+    rewrite !peval_mul.
+    change (peval sg [([], k_show)]) with (k_show * 1 + 0).
+    pose proof (show_cost_le (beval sg p)).
+    assert (beval sg p * beval sg p <= peval sg (bpoly p) * peval sg (bpoly p)) by (apply Nat.mul_le_mono; exact IHp).
+    nia.
 Qed.
 
 Definition rule_poly (r : rule) : option poly :=

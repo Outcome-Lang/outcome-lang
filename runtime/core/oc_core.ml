@@ -1472,6 +1472,11 @@ module N =
     | Lt -> true
     | _ -> false
 
+  (** val min :
+      Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let min = Big_int_Z.min_big_int
+
   (** val max :
       Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
@@ -14998,6 +15003,8 @@ type bexp =
 | BMul of bexp * bexp
 | BMax of bexp * bexp
 | BW of bexp
+| BDiv16 of bexp
+| BShowC of bexp
 
 (** val wds : int -> int **)
 
@@ -15013,6 +15020,8 @@ let rec bment i = function
 | BMul (p0, q) -> (||) (bment i p0) (bment i q)
 | BMax (p0, q) -> (||) (bment i p0) (bment i q)
 | BW p0 -> bment i p0
+| BDiv16 p0 -> bment i p0
+| BShowC p0 -> bment i p0
 
 (** val bfresh : int -> bexp -> bool **)
 
@@ -15023,6 +15032,8 @@ let rec bfresh n0 = function
 | BMul (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
 | BMax (p0, q) -> (&&) (bfresh n0 p0) (bfresh n0 q)
 | BW p0 -> bfresh n0 p0
+| BDiv16 p0 -> bfresh n0 p0
+| BShowC p0 -> bfresh n0 p0
 
 (** val bsubst : int -> bexp -> bexp -> bexp **)
 
@@ -15035,8 +15046,61 @@ let rec bsubst = (fun i q ->
          | BAdd(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BAdd(x,y)
          | BMul(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMul(x,y)
          | BMax(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMax(x,y)
-         | BW a -> let x = go a in if x == a then p else BW x in
+         | BW a -> let x = go a in if x == a then p else BW x
+         | BDiv16 a -> let x = go a in if x == a then p else BDiv16 x
+         | BShowC a -> let x = go a in if x == a then p else BShowC x in
        H.add memo p v; v in go)
+
+(** val bpred : bexp -> bexp **)
+
+let bpred b0 = match b0 with
+| BC k0 -> BC (Nat.pred k0)
+| BAdd (p, p0) ->
+  (match p with
+   | BC k0 ->
+     ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ ->
+        match p0 with
+        | BC k1 ->
+          ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+             (fun _ -> b0)
+             (fun k2 ->
+             (fun fO fS n -> if n=0 then fO () else fS (n-1))
+               (fun _ -> p)
+               (fun _ -> BAdd (p, (BC k2)))
+               k2)
+             k1)
+        | _ -> b0)
+        (fun k1 ->
+        (fun fO fS n -> if n=0 then fO () else fS (n-1))
+          (fun _ -> p0)
+          (fun _ ->
+          match p0 with
+          | BC k2 ->
+            ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+               (fun _ -> BAdd ((BC k1), p0))
+               (fun k3 ->
+               (fun fO fS n -> if n=0 then fO () else fS (n-1))
+                 (fun _ -> p)
+                 (fun _ -> BAdd ((BC k1), p0))
+                 k3)
+               k2)
+          | _ -> BAdd ((BC k1), p0))
+          k1)
+        k0)
+   | _ ->
+     (match p0 with
+      | BC k0 ->
+        ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+           (fun _ -> b0)
+           (fun k1 ->
+           (fun fO fS n -> if n=0 then fO () else fS (n-1))
+             (fun _ -> p)
+             (fun _ -> BAdd (p, (BC k1)))
+             k1)
+           k0)
+      | _ -> b0))
+| _ -> b0
 
 (** val lin : int -> bexp -> bexp option **)
 
@@ -15103,7 +15167,7 @@ let rec ldec i p =
                 let (a2, b2) = p1 in Some ((BMax (a1, a2)), (BMax (b1, b2)))
               | None -> None)
            | None -> None)
-        | BW _ -> None)
+        | _ -> None)
 
 (** val ldsplit : int -> bexp -> bexp -> bexp * bexp **)
 
@@ -15133,7 +15197,13 @@ let rec sdec i p =
           let (a2, g2) = sdec i b0 in ((BMax (a1, a2)), (BAdd (g1, g2)))
         | BW a ->
           let (a1, g1) = sdec i a in
-          ((BAdd ((BC (Stdlib.Int.succ 0)), a1)), g1))
+          ((BAdd ((BC (Stdlib.Int.succ 0)), a1)), g1)
+        | BDiv16 a -> sdec i a
+        | BShowC a ->
+          let (a1, g1) = sdec i a in
+          ((BAdd ((BC k_show1), (BMul ((BC k_show), (BMul (a1, a1)))))),
+          (BMul ((BC k_show), (BAdd ((BAdd ((BMul (a1, g1)), (BMul (g1,
+          a1)))), (BMul (g1, g1))))))))
 
 (** val uok : unop -> bool **)
 
@@ -15166,22 +15236,12 @@ let usize o s =
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))), s)))
+      0))))))))))))))))))))), (bpred s))))
   | OEscape ->
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))), s)
-  | OParseInt -> BAdd (s, (BC (Stdlib.Int.succ 0)))
+  | OParseInt ->
+    BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BDiv16 (bpred s)))
   | OChars ->
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), s)
   | OSha256 -> BC 0
@@ -15195,12 +15255,13 @@ let usize o s =
 let ucost o s =
   match o with
   | ONeg -> s
-  | OShow -> BAdd ((BC k_show1), (BMul ((BC k_show), (BMul (s, s)))))
+  | OShow -> BShowC (bpred s)
   | OEscape -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
   | OJoin -> s
   | OParseInt ->
+    let n0 = bpred s in
     BAdd ((BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-      (Stdlib.Int.succ 0))))), s)), (BMul (s, s)))
+    0)))), n0)), (BMul (n0, (BAdd ((BDiv16 n0), (BC (Stdlib.Int.succ 0)))))))
   | OChars ->
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
@@ -15444,7 +15505,9 @@ let rec msubst = (fun n f ->
          | BAdd(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BAdd(x,y)
          | BMul(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMul(x,y)
          | BMax(a,b) -> let x = go a and y = go b in if x == a && y == b then p else BMax(x,y)
-         | BW a -> let x = go a in if x == a then p else BW x in
+         | BW a -> let x = go a in if x == a then p else BW x
+         | BDiv16 a -> let x = go a in if x == a then p else BDiv16 x
+         | BShowC a -> let x = go a in if x == a then p else BShowC x in
        H.add memo p v; v in go)
 
 (** val lins : int -> int -> bexp list -> bexp list option **)
@@ -15484,7 +15547,7 @@ let rec bexp_eq_dec = (fun a b ->
        let v = match a,b with
          | BC x,BC y | BV x,BV y -> x = y
          | BAdd(a,b),BAdd(c,d) | BMul(a,b),BMul(c,d) | BMax(a,b),BMax(c,d) -> eq a c && eq b d
-         | BW a,BW b -> eq a b | _ -> false in
+         | BW a,BW b | BDiv16 a,BDiv16 b | BShowC a,BShowC b -> eq a b | _ -> false in
        H.add memo (a,b) v; v in eq a b)
 
 (** val simpl_limit : int **)
@@ -15588,6 +15651,24 @@ let bword_s a = match a with
 | BC k0 -> BC (wds k0)
 | _ -> BW a
 
+(** val bdiv16_s : bexp -> bexp **)
+
+let bdiv16_s a = match a with
+| BC k0 ->
+  BC
+    (Nat.div k0 (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))))))))))))))))
+| _ -> BDiv16 a
+
+(** val bshowc_s : bexp -> bexp **)
+
+let bshowc_s a = match a with
+| BC k0 -> if (<=) k0 simpl_limit then BC (show_cost k0) else BShowC a
+| _ -> BShowC a
+
 (** val bsimpl : bexp -> bexp **)
 
 let rec bsimpl = (fun root ->
@@ -15598,7 +15679,9 @@ let rec bsimpl = (fun root ->
          | BAdd(a,b) -> badd_s (go a) (go b)
          | BMul(a,b) -> bmul_s (go a) (go b)
          | BMax(a,b) -> bmax_s (go a) (go b)
-         | BW a -> bword_s (go a) in
+         | BW a -> bword_s (go a)
+         | BDiv16 a -> bdiv16_s (go a)
+         | BShowC a -> bshowc_s (go a) in
        H.add memo p v; v in go root)
 
 (** val ssimpl : shape -> shape **)
@@ -15623,9 +15706,7 @@ let fcheck n0 bl i r f =
 (** val payload_bound : bexp -> bexp **)
 
 let payload_bound b0 =
-  match bsimpl b0 with
-  | BC k0 -> BC (Nat.pred k0)
-  | _ -> b0
+  bpred (bsimpl b0)
 
 (** val ushape : unop -> shape -> shape **)
 
@@ -16504,6 +16585,10 @@ let rec bpoly = function
 | BMul (p, q) -> pnorm (pmul (bpoly p) (bpoly q))
 | BMax (p, q) -> pnorm (List.append (bpoly p) (bpoly q))
 | BW p -> pnorm (([], (Stdlib.Int.succ 0)) :: (bpoly p))
+| BDiv16 p -> bpoly p
+| BShowC p ->
+  pnorm (([],
+    k_show1) :: (pmul (([], k_show) :: []) (pmul (bpoly p) (bpoly p))))
 
 (** val rule_poly : rule -> poly option **)
 
@@ -16552,6 +16637,13 @@ let db_fits d a s l0 =
 let wdsN x =
   N.of_nat (zwords (Z.of_N x))
 
+(** val show_costN : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let show_costN x =
+  if N.leb x Big_int_Z.unit_big_int
+  then N.of_nat k_show1
+  else N.mul (N.mul (N.of_nat k_show) x) x
+
 (** val bevalN : (int -> Big_int_Z.big_int) -> bexp -> Big_int_Z.big_int **)
 
 let rec bevalN = (fun sg ->
@@ -16564,7 +16656,9 @@ let rec bevalN = (fun sg ->
            | BAdd (p,q) -> N.add (eval p) (eval q)
            | BMul (p,q) -> N.mul (eval p) (eval q)
            | BMax (p,q) -> N.max (eval p) (eval q)
-           | BW p -> wdsN (eval p) in H.add cache b v; v in eval)
+           | BW p -> wdsN (eval p)
+           | BDiv16 p -> N.div (eval p) (N.of_nat 16)
+           | BShowC p -> show_costN (eval p) in H.add cache b v; v in eval)
 
 (** val project : int list -> value list -> value option list **)
 
@@ -41770,7 +41864,15 @@ let limitsN cp s nin nst zl one0 j =
                               (Stdlib.Int.succ (Stdlib.Int.succ
                               (Stdlib.Int.succ 0)))) with
                     | Some r ->
-                      if mem0 r one0 then Big_int_Z.unit_big_int else nin
+                      (match find_decl (an_D cp) r with
+                       | Some d ->
+                         (match d.rrole with
+                          | Input ->
+                            if mem0 r one0
+                            then Big_int_Z.unit_big_int
+                            else nin
+                          | _ -> Big_int_Z.zero_big_int)
+                       | None -> Big_int_Z.zero_big_int)
                     | None -> Big_int_Z.zero_big_int)
               else Big_int_Z.zero_big_int)
               n1)
@@ -82993,3 +83095,1159 @@ let reuse_outside u i =
 
 let reuse_outs rC a b0 o =
   norm (List.map (reuse_ren rC a b0) o)
+
+type rcase0 =
+| RCNone
+| RCPath of string * string
+| RCSeg0 of string * string option
+| RCOther of rcase0 list
+
+(** val opt_str_eqb : string option -> string option -> bool **)
+
+let opt_str_eqb a b0 =
+  match a with
+  | Some x ->
+    (match b0 with
+     | Some y -> (fun (a : string) b -> a == b || String.equal a b) x y
+     | None -> false)
+  | None -> (match b0 with
+             | Some _ -> false
+             | None -> true)
+
+(** val find_request : db -> ((value * string) * string) option **)
+
+let rec find_request = function
+| [] -> None
+| f :: rest ->
+  let (r, l0) = f in
+  (match l0 with
+   | [] -> find_request rest
+   | rid :: l1 ->
+     (match l1 with
+      | [] -> find_request rest
+      | v :: l2 ->
+        (match v with
+         | VStr m ->
+           (match l2 with
+            | [] -> find_request rest
+            | v0 :: l3 ->
+              (match v0 with
+               | VStr p ->
+                 (match l3 with
+                  | [] ->
+                    if (fun (a : string) b -> a == b || String.equal a b) r
+                         "request"
+                    then Some ((rid, m), p)
+                    else find_request rest
+                  | _ :: _ -> find_request rest)
+               | _ -> find_request rest))
+         | _ -> find_request rest)))
+
+(** val find_seg0 : value -> db -> string option **)
+
+let rec find_seg0 rid = function
+| [] -> None
+| f :: rest ->
+  let (r, l0) = f in
+  (match l0 with
+   | [] -> find_seg0 rid rest
+   | rid' :: l1 ->
+     (match l1 with
+      | [] -> find_seg0 rid rest
+      | v :: l2 ->
+        (match v with
+         | VInt z1 ->
+           (match l2 with
+            | [] -> find_seg0 rid rest
+            | v0 :: l3 ->
+              (match v0 with
+               | VStr s ->
+                 (match l3 with
+                  | [] ->
+                    if (&&)
+                         ((&&)
+                           ((fun (a : string) b -> a == b || String.equal a b)
+                             r "segment")
+                           (value_eqb rid' rid))
+                         (Z.eqb z1 Big_int_Z.zero_big_int)
+                    then Some s
+                    else find_seg0 rid rest
+                  | _ :: _ -> find_seg0 rid rest)
+               | _ -> find_seg0 rid rest))
+         | _ -> find_seg0 rid rest)))
+
+(** val input_route_tag : db -> ((string * string) * string option) option **)
+
+let input_route_tag inputs =
+  match find_request inputs with
+  | Some p0 ->
+    let (p1, p) = p0 in
+    let (rid, m) = p1 in Some ((m, p), (find_seg0 rid inputs))
+  | None -> None
+
+(** val matches_case : rcase0 -> db -> bool **)
+
+let rec matches_case c inputs =
+  match c with
+  | RCNone ->
+    (match input_route_tag inputs with
+     | Some _ -> false
+     | None -> true)
+  | RCPath (m, p) ->
+    (match input_route_tag inputs with
+     | Some p0 ->
+       let (p1, _) = p0 in
+       let (m', p') = p1 in
+       (&&) ((fun (a : string) b -> a == b || String.equal a b) m m')
+         ((fun (a : string) b -> a == b || String.equal a b) p p')
+     | None -> false)
+  | RCSeg0 (m, s) ->
+    (match input_route_tag inputs with
+     | Some p ->
+       let (p0, s') = p in
+       let (m', _) = p0 in
+       (&&) ((fun (a : string) b -> a == b || String.equal a b) m m')
+         (opt_str_eqb s s')
+     | None -> false)
+  | RCOther cs ->
+    (match input_route_tag inputs with
+     | Some _ -> forallb (fun c' -> negb (matches_case c' inputs)) cs
+     | None -> false)
+
+(** val full_cases : rcase0 list -> rcase0 list **)
+
+let full_cases cs =
+  RCNone :: (List.append cs ((RCOther cs) :: []))
+
+(** val pick_case : rcase0 list -> db -> rcase0 **)
+
+let rec pick_case cs inputs =
+  match cs with
+  | [] -> RCOther []
+  | c :: rest ->
+    (match rest with
+     | [] -> c
+     | _ :: _ -> if matches_case c inputs then c else pick_case rest inputs)
+
+(** val binds_var : string -> literal list -> bool **)
+
+let rec binds_var x = function
+| [] -> false
+| l0 :: rest ->
+  (match l0 with
+   | LBind (y, _) ->
+     (||) ((fun (a : string) b -> a == b || String.equal a b) x y)
+       (binds_var x rest)
+   | LIn (y, _) ->
+     (||) ((fun (a : string) b -> a == b || String.equal a b) x y)
+       (binds_var x rest)
+   | _ -> binds_var x rest)
+
+(** val req_method_const : literal list -> string option **)
+
+let rec req_method_const = function
+| [] -> None
+| l0 :: rest ->
+  (match l0 with
+   | LPos (r, ps) ->
+     (match ps with
+      | [] -> req_method_const rest
+      | _ :: l1 ->
+        (match l1 with
+         | [] -> req_method_const rest
+         | p0 :: l2 ->
+           (match p0 with
+            | PConst v ->
+              (match v with
+               | VStr m ->
+                 (match l2 with
+                  | [] -> req_method_const rest
+                  | _ :: l3 ->
+                    (match l3 with
+                     | [] ->
+                       if (fun (a : string) b -> a == b || String.equal a b)
+                            r "request"
+                       then Some m
+                       else req_method_const rest
+                     | _ :: _ -> req_method_const rest))
+               | _ -> req_method_const rest)
+            | _ -> req_method_const rest)))
+   | _ -> req_method_const rest)
+
+(** val req_path_const : literal list -> string option **)
+
+let rec req_path_const = function
+| [] -> None
+| l0 :: rest ->
+  (match l0 with
+   | LPos (r, ps) ->
+     (match ps with
+      | [] -> req_path_const rest
+      | _ :: l1 ->
+        (match l1 with
+         | [] -> req_path_const rest
+         | _ :: l2 ->
+           (match l2 with
+            | [] -> req_path_const rest
+            | p2 :: l3 ->
+              (match p2 with
+               | PConst v ->
+                 (match v with
+                  | VStr p ->
+                    (match l3 with
+                     | [] ->
+                       if (fun (a : string) b -> a == b || String.equal a b)
+                            r "request"
+                       then Some p
+                       else req_path_const rest
+                     | _ :: _ -> req_path_const rest)
+                  | _ -> req_path_const rest)
+               | _ -> req_path_const rest))))
+   | _ -> req_path_const rest)
+
+(** val req_rid_var : literal list -> string option **)
+
+let rec req_rid_var = function
+| [] -> None
+| l0 :: rest ->
+  (match l0 with
+   | LPos (r, ps) ->
+     (match ps with
+      | [] -> req_rid_var rest
+      | p :: l1 ->
+        (match p with
+         | PVar rid ->
+           (match l1 with
+            | [] -> req_rid_var rest
+            | _ :: l2 ->
+              (match l2 with
+               | [] -> req_rid_var rest
+               | _ :: l3 ->
+                 (match l3 with
+                  | [] ->
+                    if (fun (a : string) b -> a == b || String.equal a b) r
+                         "request"
+                    then Some rid
+                    else req_rid_var rest
+                  | _ :: _ -> req_rid_var rest)))
+         | _ -> req_rid_var rest))
+   | _ -> req_rid_var rest)
+
+(** val seg0_const_for : string -> literal list -> string option **)
+
+let rec seg0_const_for rid = function
+| [] -> None
+| l0 :: rest ->
+  (match l0 with
+   | LPos (r, ps) ->
+     (match ps with
+      | [] -> seg0_const_for rid rest
+      | p :: l1 ->
+        (match p with
+         | PVar rid' ->
+           (match l1 with
+            | [] -> seg0_const_for rid rest
+            | p0 :: l2 ->
+              (match p0 with
+               | PConst v ->
+                 (match v with
+                  | VInt z1 ->
+                    (match l2 with
+                     | [] -> seg0_const_for rid rest
+                     | p1 :: l3 ->
+                       (match p1 with
+                        | PConst v0 ->
+                          (match v0 with
+                           | VStr s ->
+                             (match l3 with
+                              | [] ->
+                                if (&&)
+                                     ((&&)
+                                       ((fun (a : string) b -> a == b || String.equal a b)
+                                         r "segment")
+                                       ((fun (a : string) b -> a == b || String.equal a b)
+                                         rid' rid))
+                                     (Z.eqb z1 Big_int_Z.zero_big_int)
+                                then Some s
+                                else seg0_const_for rid rest
+                              | _ :: _ -> seg0_const_for rid rest)
+                           | _ -> seg0_const_for rid rest)
+                        | _ -> seg0_const_for rid rest))
+                  | _ -> seg0_const_for rid rest)
+               | _ -> seg0_const_for rid rest))
+         | _ -> seg0_const_for rid rest))
+   | _ -> seg0_const_for rid rest)
+
+(** val seg0_neg_for : string -> literal list -> bool **)
+
+let rec seg0_neg_for rid = function
+| [] -> false
+| l0 :: rest ->
+  (match l0 with
+   | LNeg (r, ps) ->
+     (match ps with
+      | [] -> seg0_neg_for rid rest
+      | p :: l1 ->
+        (match p with
+         | PVar rid' ->
+           (match l1 with
+            | [] -> seg0_neg_for rid rest
+            | p0 :: l2 ->
+              (match p0 with
+               | PConst v ->
+                 (match v with
+                  | VInt z1 ->
+                    (match l2 with
+                     | [] -> seg0_neg_for rid rest
+                     | p1 :: l3 ->
+                       (match p1 with
+                        | PWild ->
+                          (match l3 with
+                           | [] ->
+                             if (&&)
+                                  ((&&)
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      r "segment")
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      rid' rid))
+                                  (Z.eqb z1 Big_int_Z.zero_big_int)
+                             then true
+                             else seg0_neg_for rid rest
+                           | _ :: _ -> seg0_neg_for rid rest)
+                        | _ -> seg0_neg_for rid rest))
+                  | _ -> seg0_neg_for rid rest)
+               | _ -> seg0_neg_for rid rest))
+         | _ -> seg0_neg_for rid rest))
+   | _ -> seg0_neg_for rid rest)
+
+(** val rcase_eqb : rcase0 -> rcase0 -> bool **)
+
+let rcase_eqb a b0 =
+  match a with
+  | RCNone -> (match b0 with
+               | RCNone -> true
+               | _ -> false)
+  | RCPath (m1, p1) ->
+    (match b0 with
+     | RCPath (m2, p2) ->
+       (&&) ((fun (a : string) b -> a == b || String.equal a b) m1 m2)
+         ((fun (a : string) b -> a == b || String.equal a b) p1 p2)
+     | _ -> false)
+  | RCSeg0 (m1, s1) ->
+    (match b0 with
+     | RCSeg0 (m2, s2) ->
+       (&&) ((fun (a : string) b -> a == b || String.equal a b) m1 m2)
+         (opt_str_eqb s1 s2)
+     | _ -> false)
+  | RCOther _ -> false
+
+(** val dedup_rcases : rcase0 list -> rcase0 list **)
+
+let rec dedup_rcases = function
+| [] -> []
+| c :: rest ->
+  if existsb (rcase_eqb c) rest
+  then dedup_rcases rest
+  else c :: (dedup_rcases rest)
+
+(** val rule_rcase : rule -> rcase0 option **)
+
+let rule_rcase r =
+  match req_method_const r.body with
+  | Some m ->
+    (match req_path_const r.body with
+     | Some p -> Some (RCPath (m, p))
+     | None ->
+       (match req_rid_var r.body with
+        | Some rid ->
+          (match seg0_const_for rid r.body with
+           | Some s -> Some (RCSeg0 (m, (Some s)))
+           | None ->
+             if seg0_neg_for rid r.body then Some (RCSeg0 (m, None)) else None)
+        | None -> None))
+  | None -> None
+
+(** val infer_route_cases : prog -> rcase0 list **)
+
+let infer_route_cases p =
+  let all_rules0 =
+    List.append (List.concat_map (fun rs -> rs) p.strata) p.next_rules
+  in
+  dedup_rcases
+    (List.concat_map (fun r ->
+      match rule_rcase r with
+      | Some c -> c :: []
+      | None -> []) all_rules0)
+
+(** val has_pos_rel : rel -> literal list -> bool **)
+
+let has_pos_rel x ls0 =
+  existsb (fun l0 ->
+    match l0 with
+    | LPos (r, _) -> (fun (a : string) b -> a == b || String.equal a b) r x
+    | _ -> false) ls0
+
+(** val body_requires_case : rcase0 -> literal list -> bool **)
+
+let body_requires_case c ls0 =
+  match c with
+  | RCPath (m, p) ->
+    existsb (fun l0 ->
+      match l0 with
+      | LPos (r, ps) ->
+        (match ps with
+         | [] -> false
+         | _ :: l1 ->
+           (match l1 with
+            | [] -> false
+            | p1 :: l2 ->
+              (match p1 with
+               | PConst v ->
+                 (match v with
+                  | VStr m' ->
+                    (match l2 with
+                     | [] -> false
+                     | p2 :: l3 ->
+                       (match p2 with
+                        | PConst v0 ->
+                          (match v0 with
+                           | VStr p' ->
+                             (match l3 with
+                              | [] ->
+                                (&&)
+                                  ((&&)
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      r "request")
+                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                      m m'))
+                                  ((fun (a : string) b -> a == b || String.equal a b)
+                                    p p')
+                              | _ :: _ -> false)
+                           | _ -> false)
+                        | _ -> false))
+                  | _ -> false)
+               | _ -> false)))
+      | _ -> false) ls0
+  | RCSeg0 (m, seg0) ->
+    (match seg0 with
+     | Some s ->
+       (match req_rid_var ls0 with
+        | Some rid ->
+          (&&)
+            ((&&) (negb (binds_var rid ls0))
+              (existsb (fun l0 ->
+                match l0 with
+                | LPos (r, ps) ->
+                  (match ps with
+                   | [] -> false
+                   | p :: l1 ->
+                     (match p with
+                      | PVar rid' ->
+                        (match l1 with
+                         | [] -> false
+                         | p0 :: l2 ->
+                           (match p0 with
+                            | PConst v ->
+                              (match v with
+                               | VStr m' ->
+                                 (match l2 with
+                                  | [] -> false
+                                  | _ :: l3 ->
+                                    (match l3 with
+                                     | [] ->
+                                       (&&)
+                                         ((&&)
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             r "request")
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             rid' rid))
+                                         ((fun (a : string) b -> a == b || String.equal a b)
+                                           m m')
+                                     | _ :: _ -> false))
+                               | _ -> false)
+                            | _ -> false))
+                      | _ -> false))
+                | _ -> false) ls0))
+            (match seg0_const_for rid ls0 with
+             | Some s' ->
+               (fun (a : string) b -> a == b || String.equal a b) s s'
+             | None -> false)
+        | None -> false)
+     | None ->
+       (match req_rid_var ls0 with
+        | Some rid ->
+          (&&)
+            ((&&) (negb (binds_var rid ls0))
+              (existsb (fun l0 ->
+                match l0 with
+                | LPos (r, ps) ->
+                  (match ps with
+                   | [] -> false
+                   | p :: l1 ->
+                     (match p with
+                      | PVar rid' ->
+                        (match l1 with
+                         | [] -> false
+                         | p0 :: l2 ->
+                           (match p0 with
+                            | PConst v ->
+                              (match v with
+                               | VStr m' ->
+                                 (match l2 with
+                                  | [] -> false
+                                  | _ :: l3 ->
+                                    (match l3 with
+                                     | [] ->
+                                       (&&)
+                                         ((&&)
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             r "request")
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             rid' rid))
+                                         ((fun (a : string) b -> a == b || String.equal a b)
+                                           m m')
+                                     | _ :: _ -> false))
+                               | _ -> false)
+                            | _ -> false))
+                      | _ -> false))
+                | _ -> false) ls0))
+            (seg0_neg_for rid ls0)
+        | None -> false))
+  | _ -> false
+
+(** val body_dead_case : rcase0 -> literal list -> bool **)
+
+let body_dead_case c ls0 =
+  match c with
+  | RCNone -> has_pos_rel "request" ls0
+  | RCPath (m, p) ->
+    (||)
+      (existsb (fun l0 ->
+        match l0 with
+        | LPos (r, ps) ->
+          (match ps with
+           | [] -> false
+           | _ :: l1 ->
+             (match l1 with
+              | [] -> false
+              | p1 :: l2 ->
+                (match p1 with
+                 | PConst v ->
+                   (match v with
+                    | VStr m' ->
+                      (match l2 with
+                       | [] -> false
+                       | _ :: l3 ->
+                         (match l3 with
+                          | [] ->
+                            (&&)
+                              ((fun (a : string) b -> a == b || String.equal a b)
+                                r "request")
+                              (negb
+                                ((fun (a : string) b -> a == b || String.equal a b)
+                                  m m'))
+                          | _ :: _ -> false))
+                    | _ -> false)
+                 | _ -> false)))
+        | _ -> false) ls0)
+      (existsb (fun l0 ->
+        match l0 with
+        | LPos (r, ps) ->
+          (match ps with
+           | [] -> false
+           | _ :: l1 ->
+             (match l1 with
+              | [] -> false
+              | _ :: l2 ->
+                (match l2 with
+                 | [] -> false
+                 | p2 :: l3 ->
+                   (match p2 with
+                    | PConst v ->
+                      (match v with
+                       | VStr p' ->
+                         (match l3 with
+                          | [] ->
+                            (&&)
+                              ((fun (a : string) b -> a == b || String.equal a b)
+                                r "request")
+                              (negb
+                                ((fun (a : string) b -> a == b || String.equal a b)
+                                  p p'))
+                          | _ :: _ -> false)
+                       | _ -> false)
+                    | _ -> false))))
+        | _ -> false) ls0)
+  | RCSeg0 (m, seg0) ->
+    (match seg0 with
+     | Some s ->
+       (||)
+         (existsb (fun l0 ->
+           match l0 with
+           | LPos (r, ps) ->
+             (match ps with
+              | [] -> false
+              | _ :: l1 ->
+                (match l1 with
+                 | [] -> false
+                 | p0 :: l2 ->
+                   (match p0 with
+                    | PConst v ->
+                      (match v with
+                       | VStr m' ->
+                         (match l2 with
+                          | [] -> false
+                          | _ :: l3 ->
+                            (match l3 with
+                             | [] ->
+                               (&&)
+                                 ((fun (a : string) b -> a == b || String.equal a b)
+                                   r "request")
+                                 (negb
+                                   ((fun (a : string) b -> a == b || String.equal a b)
+                                     m m'))
+                             | _ :: _ -> false))
+                       | _ -> false)
+                    | _ -> false)))
+           | _ -> false) ls0)
+         (match req_rid_var ls0 with
+          | Some rid ->
+            (&&) (negb (binds_var rid ls0))
+              ((||)
+                (existsb (fun l0 ->
+                  match l0 with
+                  | LPos (r, ps) ->
+                    (match ps with
+                     | [] -> false
+                     | p :: l1 ->
+                       (match p with
+                        | PVar rid' ->
+                          (match l1 with
+                           | [] -> false
+                           | p0 :: l2 ->
+                             (match p0 with
+                              | PConst v ->
+                                (match v with
+                                 | VInt z1 ->
+                                   (match l2 with
+                                    | [] -> false
+                                    | p1 :: l3 ->
+                                      (match p1 with
+                                       | PConst v0 ->
+                                         (match v0 with
+                                          | VStr s' ->
+                                            (match l3 with
+                                             | [] ->
+                                               (&&)
+                                                 ((&&)
+                                                   ((&&)
+                                                     ((fun (a : string) b -> a == b || String.equal a b)
+                                                       r "segment")
+                                                     ((fun (a : string) b -> a == b || String.equal a b)
+                                                       rid' rid))
+                                                   (Z.eqb z1
+                                                     Big_int_Z.zero_big_int))
+                                                 (negb
+                                                   ((fun (a : string) b -> a == b || String.equal a b)
+                                                     s s'))
+                                             | _ :: _ -> false)
+                                          | _ -> false)
+                                       | _ -> false))
+                                 | _ -> false)
+                              | _ -> false))
+                        | _ -> false))
+                  | _ -> false) ls0)
+                (seg0_neg_for rid ls0))
+          | None -> false)
+     | None ->
+       (||)
+         (existsb (fun l0 ->
+           match l0 with
+           | LPos (r, ps) ->
+             (match ps with
+              | [] -> false
+              | _ :: l1 ->
+                (match l1 with
+                 | [] -> false
+                 | p0 :: l2 ->
+                   (match p0 with
+                    | PConst v ->
+                      (match v with
+                       | VStr m' ->
+                         (match l2 with
+                          | [] -> false
+                          | _ :: l3 ->
+                            (match l3 with
+                             | [] ->
+                               (&&)
+                                 ((fun (a : string) b -> a == b || String.equal a b)
+                                   r "request")
+                                 (negb
+                                   ((fun (a : string) b -> a == b || String.equal a b)
+                                     m m'))
+                             | _ :: _ -> false))
+                       | _ -> false)
+                    | _ -> false)))
+           | _ -> false) ls0)
+         (match req_rid_var ls0 with
+          | Some rid ->
+            (&&) (negb (binds_var rid ls0))
+              (existsb (fun l0 ->
+                match l0 with
+                | LPos (r, ps) ->
+                  (match ps with
+                   | [] -> false
+                   | p :: l1 ->
+                     (match p with
+                      | PVar rid' ->
+                        (match l1 with
+                         | [] -> false
+                         | p0 :: l2 ->
+                           (match p0 with
+                            | PConst v ->
+                              (match v with
+                               | VInt z1 ->
+                                 (match l2 with
+                                  | [] -> false
+                                  | _ :: l3 ->
+                                    (match l3 with
+                                     | [] ->
+                                       (&&)
+                                         ((&&)
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             r "segment")
+                                           ((fun (a : string) b -> a == b || String.equal a b)
+                                             rid' rid))
+                                         (Z.eqb z1 Big_int_Z.zero_big_int)
+                                     | _ :: _ -> false))
+                               | _ -> false)
+                            | _ -> false))
+                      | _ -> false))
+                | _ -> false) ls0)
+          | None -> false))
+  | RCOther cs -> existsb (fun c' -> body_requires_case c' ls0) cs
+
+(** val rule_dead : rel list -> rcase0 -> rule -> bool **)
+
+let rule_dead dead c r =
+  (||) (existsb (fun x -> has_pos_rel x r.body) dead)
+    (body_dead_case c r.body)
+
+(** val rel_defined_in : rel -> rule list list -> bool **)
+
+let rel_defined_in h ss =
+  existsb (fun rs ->
+    existsb (fun r ->
+      (fun (a : string) b -> a == b || String.equal a b) r.head h) rs)
+    ss
+
+(** val base_rels : reldecl list -> rel list **)
+
+let base_rels d =
+  List.filter (fun r ->
+    match find_decl d r with
+    | Some d0 ->
+      (match d0.rrole with
+       | Input -> true
+       | State -> true
+       | _ -> false)
+    | None -> false) (List.map (fun r -> r.rname) d)
+
+(** val req_seg_input_decls : reldecl list -> bool **)
+
+let req_seg_input_decls d =
+  (&&)
+    (match find_decl d "request" with
+     | Some d0 -> (match d0.rrole with
+                   | Input -> true
+                   | _ -> false)
+     | None -> true)
+    (match find_decl d "segment" with
+     | Some d0 -> (match d0.rrole with
+                   | Input -> true
+                   | _ -> false)
+     | None -> true)
+
+(** val prune_strata :
+    rel list -> rel list -> rcase0 -> rule list list -> rule list list * rel
+    list **)
+
+let rec prune_strata live1 dead c = function
+| [] -> ([], dead)
+| rs :: rest ->
+  let rs' = List.filter (fun r -> negb (rule_dead dead c r)) rs in
+  let live' = List.append (List.map (fun r -> r.head) rs') live1 in
+  let hs = uniq (List.map (fun r -> r.head) rs) in
+  let newly_dead =
+    List.filter (fun h ->
+      (&&) (negb (mem0 h live')) (negb (rel_defined_in h rest))) hs
+  in
+  let (rest', dead') = prune_strata live' (List.append newly_dead dead) c rest
+  in
+  ((rs' :: rest'), dead')
+
+(** val prune_prog : rcase0 -> prog -> prog **)
+
+let prune_prog c p =
+  if req_seg_input_decls p.decls
+  then let (ss', dead) = prune_strata (base_rels p.decls) [] c p.strata in
+       { decls = p.decls; strata = ss'; next_rules =
+       (List.filter (fun r -> negb (rule_dead dead c r)) p.next_rules) }
+  else p
+
+(** val case_prog : rcase0 -> prog -> prog **)
+
+let case_prog c p =
+  ord_prog (prune_prog c p)
+
+(** val use_ord_for :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 -> bool **)
+
+let use_ord_for p keys0 lims caps s nin nst zl c =
+  let p0 = prune_prog c p in
+  let p1 = ord_prog p0 in
+  let cp0 = cplan_of p0 in
+  let sg0 = sandbox_symbols cp0 keys0 lims caps s nin nst zl in
+  let cp1 = cplan_of p1 in
+  let sg1 = sandbox_symbols cp1 keys0 lims caps s nin nst zl in
+  (&&) (sandbox_ok cp1 keys0 lims caps sg1)
+    ((||) (negb (sandbox_ok cp0 keys0 lims caps sg0))
+      (N.ltb (sandbox_W cp1 keys0 lims sg1) (sandbox_W cp0 keys0 lims sg0)))
+
+(** val case_prog_for :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 -> prog **)
+
+let case_prog_for p keys0 lims caps s nin nst zl c =
+  if use_ord_for p keys0 lims caps s nin nst zl c
+  then ord_prog (prune_prog c p)
+  else prune_prog c p
+
+(** val case_W :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 -> Big_int_Z.big_int **)
+
+let case_W p keys0 lims caps s nin nst zl c =
+  let cp = cplan_of (case_prog_for p keys0 lims caps s nin nst zl c) in
+  let sg = sandbox_symbols cp keys0 lims caps s nin nst zl in
+  sandbox_W cp keys0 lims sg
+
+(** val routed_ok :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 list -> bool **)
+
+let routed_ok p keys0 lims caps s nin nst zl cs =
+  forallb (fun c ->
+    let cp = cplan_of (case_prog_for p keys0 lims caps s nin nst zl c) in
+    let sg = sandbox_symbols cp keys0 lims caps s nin nst zl in
+    sandbox_ok cp keys0 lims caps sg) (full_cases cs)
+
+(** val routed_W :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 list -> Big_int_Z.big_int **)
+
+let routed_W p keys0 lims caps s nin nst zl cs =
+  fold_left N.max
+    (List.map (fun c ->
+      let cp = cplan_of (case_prog_for p keys0 lims caps s nin nst zl c) in
+      let sg = sandbox_symbols cp keys0 lims caps s nin nst zl in
+      sandbox_W cp keys0 lims sg) (full_cases cs))
+    Big_int_Z.zero_big_int
+
+(** val list_sum_N : Big_int_Z.big_int list -> Big_int_Z.big_int **)
+
+let rec list_sum_N = function
+| [] -> Big_int_Z.zero_big_int
+| x :: r -> N.add x (list_sum_N r)
+
+(** val val_wasm_bytes : value -> Big_int_Z.big_int **)
+
+let rec val_wasm_bytes = function
+| VStr s -> N.of_nat (String.length s)
+| VPair (a, b0) ->
+  N.add
+    (N.add (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int)))) (val_wasm_bytes a))
+    (val_wasm_bytes b0)
+| VInl a ->
+  N.add (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))) (val_wasm_bytes a)
+| VInr a ->
+  N.add (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)))) (val_wasm_bytes a)
+| VCons (a, b0) ->
+  N.add
+    (N.add (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int)))) (val_wasm_bytes a))
+    (val_wasm_bytes b0)
+| _ -> Big_int_Z.zero_big_int
+
+(** val row_wasm_bytes : ty list -> value list -> Big_int_Z.big_int **)
+
+let row_wasm_bytes ts vs =
+  N.add (msize (YT (List.map ty_gty ts)))
+    (list_sum_N (List.map val_wasm_bytes vs))
+
+(** val db_wasm_bytes : reldecl list -> db -> Big_int_Z.big_int **)
+
+let db_wasm_bytes d d0 =
+  list_sum_N
+    (List.map (fun f ->
+      match cols d (fst f) with
+      | Some ts -> row_wasm_bytes ts (snd f)
+      | None -> Big_int_Z.zero_big_int) d0)
+
+(** val col_wasm_bytes :
+    cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel -> int ->
+    ty -> Big_int_Z.big_int **)
+
+let col_wasm_bytes cp lims sv r k0 t0 =
+  let b0 =
+    match col_lim cp lims r k0 with
+    | Some m -> N.min sv (N.of_nat m)
+    | None -> sv
+  in
+  (match t0 with
+   | TUnit -> Big_int_Z.zero_big_int
+   | TBool -> Big_int_Z.zero_big_int
+   | TInt -> Big_int_Z.zero_big_int
+   | TStr -> N.sub b0 Big_int_Z.unit_big_int
+   | _ ->
+     N.mul (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+       Big_int_Z.unit_big_int)))) b0)
+
+(** val cols_wasm_bytes :
+    cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel -> int ->
+    ty list -> Big_int_Z.big_int **)
+
+let rec cols_wasm_bytes cp lims sv r k0 = function
+| [] -> Big_int_Z.zero_big_int
+| t0 :: rest ->
+  N.add (col_wasm_bytes cp lims sv r k0 t0)
+    (cols_wasm_bytes cp lims sv r (Stdlib.Int.succ k0) rest)
+
+(** val rel_row_wasm_bytes :
+    cplan -> ((rel * int) * int) list -> Big_int_Z.big_int -> rel ->
+    Big_int_Z.big_int **)
+
+let rel_row_wasm_bytes cp lims sv r =
+  match cols (an_D cp) r with
+  | Some ts ->
+    N.add (msize (YT (List.map ty_gty ts)))
+      (cols_wasm_bytes cp lims sv r 0 ts)
+  | None -> Big_int_Z.zero_big_int
+
+(** val cap_of : (rel * int) list -> rel -> Big_int_Z.big_int option **)
+
+let cap_of caps r =
+  match find (fun c ->
+          (fun (a : string) b -> a == b || String.equal a b) (fst c) r) caps with
+  | Some p -> let (_, n0) = p in Some (N.of_nat n0)
+  | None -> None
+
+(** val state_rels_of : cplan -> rel list **)
+
+let state_rels_of cp =
+  uniq
+    (List.map (fun r -> r.rname)
+      (List.filter (fun rd -> match rd.rrole with
+                              | State -> true
+                              | _ -> false)
+        (an_D cp)))
+
+(** val input_rels_of : cplan -> rel list **)
+
+let input_rels_of cp =
+  uniq
+    (List.map (fun r -> r.rname)
+      (List.filter (fun rd -> match rd.rrole with
+                              | Input -> true
+                              | _ -> false)
+        (an_D cp)))
+
+(** val derived_rels_of : cplan -> rel list **)
+
+let derived_rels_of cp =
+  uniq
+    (List.map (fun r -> r.rname)
+      (List.filter (fun rd ->
+        match rd.rrole with
+        | Input -> false
+        | State -> false
+        | _ -> true) (an_D cp)))
+
+(** val wasm_state_bytes :
+    cplan -> ((rel * int) * int) list -> (rel * int) list -> (int ->
+    Big_int_Z.big_int) -> Big_int_Z.big_int **)
+
+let wasm_state_bytes cp lims caps sg =
+  let srs = state_rels_of cp in
+  let by_cap =
+    list_sum_N
+      (List.map (fun r ->
+        let cnt =
+          match cap_of caps r with
+          | Some c -> N.min (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))) c
+          | None -> sg (Stdlib.Int.succ (Stdlib.Int.succ 0))
+        in
+        N.mul cnt (rel_row_wasm_bytes cp lims (sg 0) r)) srs)
+  in
+  let max_row =
+    fold_left N.max (List.map (rel_row_wasm_bytes cp lims (sg 0)) srs)
+      Big_int_Z.zero_big_int
+  in
+  N.min by_cap (N.mul (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))) max_row)
+
+(** val wasm_input_bytes :
+    cplan -> ((rel * int) * int) list -> (int -> Big_int_Z.big_int) ->
+    Big_int_Z.big_int **)
+
+let wasm_input_bytes cp lims sg =
+  let irs = input_rels_of cp in
+  let by_rel =
+    list_sum_N
+      (List.map (fun r ->
+        N.mul (N.min (sg (Stdlib.Int.succ 0)) (bevalN sg (ilb (an_R cp) r)))
+          (rel_row_wasm_bytes cp lims (sg 0) r))
+        irs)
+  in
+  let max_row =
+    fold_left N.max (List.map (rel_row_wasm_bytes cp lims (sg 0)) irs)
+      Big_int_Z.zero_big_int
+  in
+  N.min by_rel (N.mul (sg (Stdlib.Int.succ 0)) max_row)
+
+(** val wasm_derived_bytes :
+    cplan -> ((rel * int) * int) list -> (int -> Big_int_Z.big_int) ->
+    Big_int_Z.big_int **)
+
+let wasm_derived_bytes cp lims sg =
+  list_sum_N
+    (List.map (fun r ->
+      N.mul (bevalN sg (ctb (an_R cp) r))
+        (rel_row_wasm_bytes cp lims (bevalN sg (szb (an_R cp) r)) r))
+      (derived_rels_of cp))
+
+(** val wasm_peak_bytes :
+    Big_int_Z.big_int -> cplan -> ((rel * int) * int) list -> (rel * int)
+    list -> (int -> Big_int_Z.big_int) -> Big_int_Z.big_int **)
+
+let wasm_peak_bytes static_top cp lims caps sg =
+  let st_b = wasm_state_bytes cp lims caps sg in
+  let in_b = wasm_input_bytes cp lims sg in
+  let dv_b = wasm_derived_bytes cp lims sg in
+  let tot_facts =
+    N.add
+      (N.add (sg (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+        (sg (Stdlib.Int.succ 0)))
+      (list_sum_N
+        (List.map (fun r -> bevalN sg (ctb (an_R cp) r)) (derived_rels_of cp)))
+  in
+  N.add
+    (N.add
+      (N.add
+        (N.add (round8 static_top)
+          (N.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) st_b))
+        in_b)
+      (N.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) dv_b))
+    (N.mul (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      Big_int_Z.unit_big_int)))) tot_facts)
+
+(** val wasm_pages_needed : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let wasm_pages_needed bytes =
+  if N.eqb bytes Big_int_Z.zero_big_int
+  then Big_int_Z.unit_big_int
+  else N.div (N.sub (N.add bytes page_size) Big_int_Z.unit_big_int) page_size
+
+(** val wasm_instr_budget :
+    cplan -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> (int -> Big_int_Z.big_int) -> Big_int_Z.big_int **)
+
+let wasm_instr_budget cp keys0 lims caps sg =
+  let w_ref = sandbox_W cp keys0 lims sg in
+  let keep_work =
+    N.add
+      (N.mul (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))
+        (sg (Stdlib.Int.succ (Stdlib.Int.succ 0))))
+      (N.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+        (wasm_state_bytes cp lims caps sg))
+  in
+  let epi_work =
+    N.mul (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+      (Big_int_Z.mult_int_big_int 2
+      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+      (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)))))
+      (N.add (sg (Stdlib.Int.succ 0))
+        (list_sum_N
+          (List.map (fun r -> bevalN sg (ctb (an_R cp) r))
+            (derived_rels_of cp))))
+  in
+  N.add
+    (N.add
+      (N.add (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+        Big_int_Z.unit_big_int))))))
+        (N.mul (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+          (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) w_ref))
+      keep_work)
+    epi_work
+
+(** val case_wasm_peak :
+    Big_int_Z.big_int -> prog -> (rel * int list) list -> ((rel * int) * int)
+    list -> (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> Big_int_Z.big_int -> rcase0 -> Big_int_Z.big_int **)
+
+let case_wasm_peak static_top p keys0 lims caps s nin nst zl c =
+  let cp = cplan_of (case_prog_for p keys0 lims caps s nin nst zl c) in
+  let sg = sandbox_symbols cp keys0 lims caps s nin nst zl in
+  wasm_peak_bytes static_top cp lims caps sg
+
+(** val case_wasm_instrs :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 -> Big_int_Z.big_int **)
+
+let case_wasm_instrs p keys0 lims caps s nin nst zl c =
+  let cp = cplan_of (case_prog_for p keys0 lims caps s nin nst zl c) in
+  let sg = sandbox_symbols cp keys0 lims caps s nin nst zl in
+  wasm_instr_budget cp keys0 lims caps sg
+
+(** val routed_wasm_peak_bytes :
+    Big_int_Z.big_int -> prog -> (rel * int list) list -> ((rel * int) * int)
+    list -> (rel * int) list -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> Big_int_Z.big_int -> rcase0 list -> Big_int_Z.big_int **)
+
+let routed_wasm_peak_bytes static_top p keys0 lims caps s nin nst zl cs =
+  fold_left N.max
+    (List.map (fun c ->
+      let cp = cplan_of (case_prog_for p keys0 lims caps s nin nst zl c) in
+      let sg = sandbox_symbols cp keys0 lims caps s nin nst zl in
+      wasm_peak_bytes static_top cp lims caps sg) (full_cases cs))
+    Big_int_Z.zero_big_int
+
+(** val routed_wasm_instrs :
+    prog -> (rel * int list) list -> ((rel * int) * int) list -> (rel * int)
+    list -> Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> rcase0 list -> Big_int_Z.big_int **)
+
+let routed_wasm_instrs p keys0 lims caps s nin nst zl cs =
+  fold_left N.max
+    (List.map (case_wasm_instrs p keys0 lims caps s nin nst zl)
+      (full_cases cs))
+    Big_int_Z.zero_big_int
