@@ -407,7 +407,51 @@ upsert job(id) :- go(_, id).
     "could both apply to one key";
   print_endline "implied_rules: state lifetimes (clear on, ttl 1-col/2-col/custom clock, errors) OK";
 
-  (* 4d. Formatter idempotence on all new syntax *)
+  (* 4d. Zero-hop `first` + `clear on` + stated `always` + `own` through multi-rule sibling & min/max *)
+  let src_advanced =
+    {|input boot(rid: int) { checked key (). }
+input ev(rid: int, x: int) { checked key (). }
+state project(id: int) { key id. keep. always id > 0. }
+add project(x) :- ev(_, x), x > 0.
+delete project(0 - x) :- ev(_, x), x < 0.
+state repo(id: int, project: int) { key id. keep. always id > 0. own (project) by project(id). }
+add repo(rid, x) :- ev(rid, x), rid > 0, project(x).
+view group(g: int, project: int) { key g. }
+group(0 - p, p) :- project(p).
+group(r, p) :- repo(r, p).
+view open_pt(project: int, tag: str) {
+  key ().
+  always tag == "a" || tag == "b".
+}
+first open_pt {
+  open_pt(p, "a") :- ev(_, g), group(g, p), not boot(_).
+  open_pt(p, "b") :- ev(_, p), project(p), not boot(_).
+}
+state ptab(id: int, project: int, tag: str) {
+  key id.
+  keep.
+  clear on boot(_).
+  own (project) by project(id).
+}
+upsert ptab(rid, p, t) :- open_pt(p, t), ev(rid, _).
+
+state auto(id: int) { key id. keep. }
+add auto(x) :- ev(_, x), x > 0.
+delete auto(x) :- ev(_, x), x < 0.
+view first_auto(id: int)
+first_auto(min(a)) :- auto(a).
+state auto_log(id: int, tick_id: int) { key id. keep. own by auto(id). }
+upsert auto_log(a, rid) :- first_auto(a), ev(rid, _).
+|}
+  in
+  let pa = compile "advanced_composition" src_advanced in
+  let a1, _ = tick pa [ ("project", [ z 1 ]); ("auto", [ z 5 ]) ] [ ("ev", [ z 10; z (-1) ]) ] in
+  (* project 1 was deleted in same tick -> ptab not added; auto 5 stayed -> auto_log(5, 10) added! *)
+  if List.exists (fun (r, _) -> r = "ptab") a1 then fail "advanced: ptab should not survive project delete";
+  if not (List.mem ("auto_log", [ z 5; z 10 ]) a1) then fail "advanced: expected auto_log(5, 10)";
+  print_endline "implied_rules: zero-hop first + clear + inductive own (sibling views & min/max) OK";
+
+  (* 4e. Formatter idempotence on all new syntax *)
   let f1 = Fmt.format_source src_desk in
   let f2 = Fmt.format_source f1 in
   if f1 <> f2 then fail "ol fmt not idempotent on lifetimes_desktop";
