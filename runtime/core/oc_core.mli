@@ -2446,8 +2446,6 @@ val vsorted_b : value list -> bool
 
 val cle : ('a1 -> 'a1 -> comparison) -> 'a1 -> 'a1 -> bool
 
-val dedup : ('a1 -> 'a1 -> comparison) -> 'a1 list -> 'a1 list
-
 module ValueOrder :
  sig
   type t = value
@@ -4785,11 +4783,15 @@ type aenv = atom -> ty option
 
 val is_int : aenv -> tm -> bool
 
+val is_str : aenv -> tm -> bool
+
 val expand : aenv -> lit -> hf option
 
 val lit_of : bool -> tm -> lit
 
 val if_split : bool -> (tm -> tm) -> tm -> tm -> tm -> hf
+
+val find_if : tm -> ((((tm -> tm) * tm) * tm) * tm) option
 
 val expand_if : lit -> hf option
 
@@ -4824,6 +4826,10 @@ val cshape_compat : cshape0 -> cshape0 -> bool
 val cshapes : tm list -> cshape0 list
 
 val cshape_list_clash : cshape0 list -> bool
+
+val is_show_tm : tm -> bool
+
+val is_empty_str_tm : tm -> bool
 
 val cls_clash : tm list -> bool
 
@@ -4907,9 +4913,19 @@ val lit_cons : lit -> poly0 list
 
 val cls_cons : aenv -> tm list -> poly0 list
 
-val dedup0 : tm list -> tm list
+val dedup : tm list -> tm list
 
 val length_cons : tm -> poly0 list
+
+val concat_len_cons : tm -> tm -> tm -> poly0 list
+
+val show_len_cons : tm -> poly0 list
+
+val def_tm_cons : tm -> poly0 list
+
+val cls_str_cons : tm list -> poly0 list
+
+val lit_str_cons : aenv -> lit -> poly0 list
 
 val with_lengths : poly0 list -> poly0 list
 
@@ -5137,6 +5153,20 @@ val pf_hyp : tmap -> pf -> hf
 val props_of : props -> rel -> prop list
 
 val inst_hyps : props -> int -> rel -> pat list -> hf list
+
+val const_list : int -> expr -> value list option
+
+val hor_hf : lit list -> hf -> hf
+
+val in_const_hyps : (string -> atom) -> string -> expr -> hf list
+
+val var_in_expr : string -> expr -> bool
+
+val enum_pairs_step : string -> string -> expr
+
+val enum_nonneg_shape : expr -> bool
+
+val enum_pos_hyps : (string -> atom) -> string -> literal list -> hf list
 
 val body_hyps : props -> int -> literal list -> hf list
 
@@ -5736,6 +5766,26 @@ val head_const : rule -> int -> value option
 val const_clash : int list -> rule -> rule -> bool
 
 val tri_ok : (rule -> rule -> bool) -> rule list -> bool
+
+val vle_sorted : (value * rule) list -> bool
+
+val rmerge :
+  int -> (value * rule) list -> (value * rule) list -> (value * rule) list
+
+val rmerge_pairs : (value * rule) list list -> (value * rule) list list
+
+val rsort_runs : int -> (value * rule) list list -> (value * rule) list
+
+val rsort : (value * rule) list -> (value * rule) list
+
+val group_sorted_acc :
+  value -> rule list -> (value * rule) list -> rule list list
+
+val group_sorted : (value * rule) list -> rule list list
+
+val partition_col : int -> rule list -> rule list * (value * rule) list
+
+val bucket_pairs_ok : int list -> (rule -> rule -> bool) -> rule list -> bool
 
 val key_pair_ok :
   reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
@@ -10265,7 +10315,7 @@ val cg_strata : int -> gstate -> rule list list -> gstate option
 
 val rins : rel -> rel list -> rel list
 
-val rsort : rel list -> rel list
+val rsort0 : rel list -> rel list
 
 val rstrict : rel list -> bool
 

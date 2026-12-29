@@ -891,6 +891,35 @@ Proof.
   - discriminate.
 Qed.
 
+Definition is_str (G : aenv) (t : tm) : bool :=
+  match t with
+  | TA a => match G a with Some TStr => true | _ => false end
+  | TC (VStr _) => true
+  | TBin (OConcat | OHmac | OPwHash | OSlice | ORepeat | OSliceChars) _ _ => true
+  | TUn (OShow | OEscape | OJoin | OLower | OUpper | OSha256 | OFromByte) _ => true
+  | _ => false
+  end.
+
+Lemma is_str_ok : forall G V t v,
+  vtyped G V -> is_str G t = true -> tsem V t = Some v -> exists s, v = VStr s.
+Proof.
+  intros G V t v HV Hs Ht. destruct t as [a | c | o a | o a b | c a b | pa pb | px pe pa]; simpl in Hs.
+  - destruct (G a) as [[]|] eqn:Ha; try discriminate.
+    simpl in Ht. inversion Ht; subst. apply canon_str. apply HV. exact Ha.
+  - destruct c; try discriminate. simpl in Ht. inversion Ht; eauto.
+  - apply tsem_un in Ht as [va [_ Hv]].
+    destruct o; try discriminate; destruct va; simpl in Hv;
+      repeat match goal with H : match ?x with _ => _ end = Some _ |- _ => destruct x; simpl in H; try discriminate H end;
+      inversion Hv; eauto.
+  - apply tsem_bin in Ht as [va [vb [_ [_ Hv]]]].
+    destruct o; try discriminate; destruct va, vb; simpl in Hv;
+      repeat match goal with H : match ?x with _ => _ end = Some _ |- _ => destruct x; simpl in H; try discriminate H end;
+      inversion Hv; eauto.
+  - discriminate.
+  - discriminate.
+  - discriminate.
+Qed.
+
 (** One step of breaking a fact apart: [&&], [||], [!], [if], and an integer
     [!=] (which becomes [<] or [>]). *)
 Definition expand (G : aenv) (l : lit) : option hf :=
@@ -968,14 +997,71 @@ Definition lit_of (pos : bool) (t : tm) : lit := if pos then LTrue t else LFalse
 Definition if_split (pos : bool) (mk : tm -> tm) (c a b : tm) : hf :=
   HO (HA (HL (LTrue c)) (HL (lit_of pos (mk a)))) (HA (HL (LFalse c)) (HL (lit_of pos (mk b)))).
 
+(** Locate the leftmost [TIf] inside a strict [TUn]/[TBin] context, so sums
+    and nested combinations of [if] expressions split completely. *)
+Fixpoint find_if (t : tm) : option ((tm -> tm) * tm * tm * tm) :=
+  match t with
+  | TIf c a b => Some (fun z => z, c, a, b)
+  | TUn o x =>
+      match find_if x with
+      | Some (mk, c, a, b) => Some (fun z => TUn o (mk z), c, a, b)
+      | None => None
+      end
+  | TBin o x y =>
+      match find_if x with
+      | Some (mk, c, a, b) => Some (fun z => TBin o (mk z) y, c, a, b)
+      | None =>
+          match find_if y with
+          | Some (mk, c, a, b) => Some (fun z => TBin o x (mk z), c, a, b)
+          | None => None
+          end
+      end
+  | _ => None
+  end.
+
 Definition expand_if (l : lit) : option hf :=
   let '(pos, t) := match l with LTrue t => (true, t) | LFalse t => (false, t) end in
   match t with
-  | TBin o (TIf c a b) y => Some (if_split pos (fun z => TBin o z y) c a b)
-  | TBin o x (TIf c a b) => Some (if_split pos (fun z => TBin o x z) c a b)
-  | TUn o (TIf c a b) => Some (if_split pos (fun z => TUn o z) c a b)
+  | TUn _ _ | TBin _ _ _ =>
+      match find_if t with
+      | Some (mk, c, a, b) => Some (if_split pos mk c a b)
+      | None => None
+      end
   | _ => None
   end.
+
+Lemma find_if_sound : forall V t mk c a b,
+  find_if t = Some (mk, c, a, b) ->
+  mk (TIf c a b) = t /\
+  (forall z1 z2, tsem V z1 = tsem V z2 -> tsem V (mk z1) = tsem V (mk z2)) /\
+  (forall z w, tsem V (mk z) = Some w -> exists u, tsem V z = Some u).
+Proof.
+  intros V t. induction t as [x | v | o x IHx | o x IHx y IHy | c' _ a' _ b' _ | pa _ pb _ | px pe pa _];
+    intros mk c a b H; cbn [find_if] in H; try discriminate.
+  - destruct (find_if x) as [[[[mk' c'] a'] b']|] eqn:E; [| discriminate].
+    injection H as <- <- <- <-.
+    destruct (IHx mk' c' a' b' eq_refl) as [Heq [Hcong Hstrict]].
+    repeat split.
+    + rewrite Heq. reflexivity.
+    + intros z1 z2 Ez. cbn [tsem]. rewrite (Hcong z1 z2 Ez). reflexivity.
+    + intros z w Hw. apply tsem_un in Hw as [vu [Hu _]]. exact (Hstrict z vu Hu).
+  - destruct (find_if x) as [[[[mk' c'] a'] b']|] eqn:Ex.
+    + injection H as <- <- <- <-.
+      destruct (IHx mk' c' a' b' eq_refl) as [Heq [Hcong Hstrict]].
+      repeat split.
+      * rewrite Heq. reflexivity.
+      * intros z1 z2 Ez. cbn [tsem]. rewrite (Hcong z1 z2 Ez). reflexivity.
+      * intros z w Hw. apply tsem_bin in Hw as [vu [_ [Hu _]]]. exact (Hstrict z vu Hu).
+    + destruct (find_if y) as [[[[mk' c'] a'] b']|] eqn:Ey; [| discriminate].
+      injection H as <- <- <- <-.
+      destruct (IHy mk' c' a' b' eq_refl) as [Heq [Hcong Hstrict]].
+      repeat split.
+      * rewrite Heq. reflexivity.
+      * intros z1 z2 Ez. cbn [tsem]. rewrite (Hcong z1 z2 Ez). reflexivity.
+      * intros z w Hw. apply tsem_bin in Hw as [_ [vu [_ [Hu _]]]]. exact (Hstrict z vu Hu).
+  - injection H as <- <- <- <-.
+    repeat split; [intros z1 z2 E; exact E | intros z w Hw; eauto].
+Qed.
 
 Lemma if_split_sound : forall V pos mk c a b,
   (forall z1 z2, tsem V z1 = tsem V z2 -> tsem V (mk z1) = tsem V (mk z2)) ->
@@ -1002,26 +1088,19 @@ Proof.
   destruct Hpos as [pos [t ->]].
   assert (Ht : expand_if (lit_of pos t) =
     match t with
-    | TBin o (TIf c a b) y => Some (if_split pos (fun z => TBin o z y) c a b)
-    | TBin o x (TIf c a b) => Some (if_split pos (fun z => TBin o x z) c a b)
-    | TUn o (TIf c a b) => Some (if_split pos (fun z => TUn o z) c a b)
+    | TUn _ _ | TBin _ _ _ =>
+        match find_if t with
+        | Some (mk, c, a, b) => Some (if_split pos mk c a b)
+        | None => None
+        end
     | _ => None
     end) by (destruct pos; reflexivity).
   rewrite Ht in He. clear Ht.
-  destruct t as [ | | o x | o x y | | | ]; try discriminate.
-  - destruct x as [ | | | | c a b | | ]; try discriminate. injection He as <-.
-    apply (if_split_sound V pos (fun z => TUn o z) c a b); [| | exact Hl].
-    + intros z1 z2 E. simpl. rewrite E. reflexivity.
-    + intros z w Hz. simpl in Hz. destruct (tsem V z); [eauto | discriminate].
-  - destruct x as [ | | | | c a b | | ].
-    1-4, 6-7: destruct y as [ | | | | c' a' b' | | ]; try discriminate; injection He as <-;
-      apply (if_split_sound V pos (fun z => TBin o _ z) c' a' b'); [| | exact Hl];
-      [ intros z1 z2 E; simpl; rewrite E; reflexivity
-      | intros z w Hz; apply tsem_bin in Hz as [va [vb [_ [Hb _]]]]; eauto ].
-    injection He as <-.
-    apply (if_split_sound V pos (fun z => TBin o z y) c a b); [| | exact Hl].
-    + intros z1 z2 E. simpl. rewrite E. reflexivity.
-    + intros z w Hz. apply tsem_bin in Hz as [va [vb [Ha _]]]. eauto.
+  destruct t as [ | | o x | o x y | | | ]; try discriminate;
+  destruct (find_if _) as [[[[mk c] a] b]|] eqn:Hf; try discriminate;
+  injection He as <-;
+  destruct (find_if_sound V _ mk c a b Hf) as [Heq [Hcong Hstrict]];
+  apply (if_split_sound V pos mk c a b Hcong Hstrict); rewrite Heq; exact Hl.
 Qed.
 
 Definition expand_any (G : aenv) (l : lit) : option hf :=
@@ -1238,34 +1317,91 @@ Definition cshapes (c : list tm) : list cshape :=
 Definition cshape_list_clash (ss : list cshape) : bool :=
   existsb (fun s1 => existsb (fun s2 => negb (cshape_compat s1 s2)) ss) ss.
 
-(** Two different constants, or two incompatible constructor shapes, in one class. *)
+Lemma char_count_le_len : forall s, (char_count s <= String.length s)%nat.
+Proof.
+  induction s as [|c r IH]; unfold char_count in *; simpl; [lia |].
+  destruct (cont c); simpl; lia.
+Qed.
+
+Lemma digits_str_len : forall ds acc,
+  String.length (fold_left (fun a d => String (digit_char d) a) ds acc) = (length ds + String.length acc)%nat.
+Proof.
+  induction ds as [|d ds IH]; intros acc; simpl; [reflexivity |].
+  rewrite IH. simpl. lia.
+Qed.
+
+Lemma digits_str_char_count : forall ds acc,
+  char_count (fold_left (fun a d => String (digit_char d) a) ds acc) = (length ds + char_count acc)%nat.
+Proof.
+  induction ds as [|d ds IH]; intros acc; simpl; [reflexivity |].
+  rewrite IH. unfold char_count. cbn [list_ascii_of_string char_count_l].
+  assert (Hc : cont (digit_char d) = false).
+  { unfold digit_char. do 10 (destruct d as [|d]; [reflexivity |]). reflexivity. }
+  rewrite Hc. lia.
+Qed.
+
+Lemma pos_digits_nonnil : forall p, pos_digits p <> [].
+Proof.
+  intros p H. destruct (pos_digits_ok p) as [C _]. rewrite H in C. inversion C.
+Qed.
+
+Lemma show_int_nonempty : forall z,
+  (1 <= String.length (show_int z))%nat /\ (1 <= char_count (show_int z))%nat.
+Proof.
+  intro z. rewrite show_int_eq. destruct z as [|p|p]; cbn [show_int_ref].
+  - unfold char_count; simpl; lia.
+  - unfold digits_str. rewrite digits_str_len, digits_str_char_count.
+    pose proof (pos_digits_nonnil p). destruct (pos_digits p); [contradiction | simpl; lia].
+  - unfold digits_str. cbn [String.length]. unfold char_count.
+    cbn [list_ascii_of_string char_count_l]. simpl. lia.
+Qed.
+
+Lemma string_append_len : forall a b, String.length (a ++ b)%string = (String.length a + String.length b)%nat.
+Proof. induction a as [|c a IH]; intro b; simpl; [reflexivity | rewrite IH; reflexivity]. Qed.
+
+Definition is_show_tm (t : tm) : bool := match t with TUn OShow _ => true | _ => false end.
+Definition is_empty_str_tm (t : tm) : bool := match t with TC (VStr EmptyString) => true | _ => false end.
+
+(** Two different constants, two incompatible constructor shapes, or [show(n) == ""] in one class. *)
 Definition cls_clash (c : list tm) : bool :=
   (match consts c with
    | [] => false
    | v :: vs => existsb (fun w => negb (value_eqb v w)) vs
-   end) || cshape_list_clash (cshapes c).
+   end) || cshape_list_clash (cshapes c)
+   || (existsb is_show_tm c && existsb is_empty_str_tm c).
 
 Lemma cls_clash_sound : forall V c, cls_ok V c -> cls_clash c = true -> False.
 Proof.
   intros V c [v Hv] Hc. unfold cls_clash in Hc.
   apply orb_true_iff in Hc as [Hc | Hc].
-  - assert (Hk : forall w, In w (consts c) -> w = v).
-    { intros w Hw. unfold consts in Hw. apply in_flat_map in Hw as [t [Ht Hw]].
-      destruct t; try contradiction. destruct Hw as [<- | []].
-      specialize (Hv _ Ht). simpl in Hv. inversion Hv; auto. }
-    destruct (consts c) as [|w ws] eqn:Hcs; try discriminate.
-    apply existsb_exists in Hc as [u [Hu Hne]].
-    rewrite (Hk w (or_introl eq_refl)), (Hk u (or_intror Hu)) in Hne.
-    rewrite value_eqb_refl in Hne. discriminate.
-  - assert (Hs : forall s, In s (cshapes c) -> cshape_compat s (val_cshape v) = true).
-    { intros s Hin. unfold cshapes in Hin. apply in_flat_map in Hin as [t [Ht Hs']].
-      pose proof (tm_cshape_ok V t v (Hv t Ht)) as Hok.
-      destruct (tm_cshape t); try contradiction; destruct Hs' as [<- | []]; exact Hok. }
-    unfold cshape_list_clash in Hc.
-    apply existsb_exists in Hc as [s1 [H1 Hc]].
-    apply existsb_exists in Hc as [s2 [H2 Hne]].
-    pose proof (cshape_compat_val v s1 s2 (Hs s1 H1) (Hs s2 H2)) as Hcomp.
-    rewrite Hcomp in Hne. discriminate.
+  - apply orb_true_iff in Hc as [Hc | Hc].
+    + assert (Hk : forall w, In w (consts c) -> w = v).
+      { intros w Hw. unfold consts in Hw. apply in_flat_map in Hw as [t [Ht Hw]].
+        destruct t; try contradiction. destruct Hw as [<- | []].
+        specialize (Hv _ Ht). simpl in Hv. inversion Hv; auto. }
+      destruct (consts c) as [|w ws] eqn:Hcs; try discriminate.
+      apply existsb_exists in Hc as [u [Hu Hne]].
+      rewrite (Hk w (or_introl eq_refl)), (Hk u (or_intror Hu)) in Hne.
+      rewrite value_eqb_refl in Hne. discriminate.
+    + assert (Hs : forall s, In s (cshapes c) -> cshape_compat s (val_cshape v) = true).
+      { intros s Hin. unfold cshapes in Hin. apply in_flat_map in Hin as [t [Ht Hs']].
+        pose proof (tm_cshape_ok V t v (Hv t Ht)) as Hok.
+        destruct (tm_cshape t); try contradiction; destruct Hs' as [<- | []]; exact Hok. }
+      unfold cshape_list_clash in Hc.
+      apply existsb_exists in Hc as [s1 [H1 Hc]].
+      apply existsb_exists in Hc as [s2 [H2 Hne]].
+      pose proof (cshape_compat_val v s1 s2 (Hs s1 H1) (Hs s2 H2)) as Hcomp.
+      rewrite Hcomp in Hne. discriminate.
+  - apply andb_true_iff in Hc as [Hsh Hemp].
+    apply existsb_exists in Hsh as [t1 [Ht1 Hsh]].
+    apply existsb_exists in Hemp as [t2 [Ht2 Hemp]].
+    destruct t1 as [| | o a | | | |]; try discriminate; destruct o; try discriminate.
+    destruct t2 as [| w | | | | |]; try discriminate; destruct w; try discriminate; destruct s; try discriminate.
+    pose proof (Hv _ Ht1) as H1. pose proof (Hv _ Ht2) as H2.
+    simpl in H2. injection H2 as <-.
+    apply tsem_un in H1 as [va [_ H1]]. destruct va; simpl in H1; try discriminate.
+    injection H1 as H1. pose proof (show_int_nonempty z) as [Hl _].
+    rewrite H1 in Hl. simpl in Hl. lia.
 Qed.
 
 Definition same_cls (cls : list (list tm)) (a b : tm) : bool :=
@@ -1816,12 +1952,13 @@ Fixpoint dedup (l : list tm) : list tm :=
   | t :: l' => let r := dedup l' in if existsb (tm_eqb t) r then r else t :: r
   end.
 
-(** Both byte length and character length are natural numbers. This holds
-    even for [wz]'s default on an undefined term, so adding these constraints
-    requires no assumption about the type or evaluation of the argument. *)
+(** Both byte length and character length are natural numbers, and
+    [length(s) <= len(s)]. This holds even for [wz]'s default on an undefined
+    term, so adding these constraints requires no definedness assumption. *)
 Definition length_cons (t : tm) : list poly :=
   match t with
-  | TUn (OStrLen | OCharLen) _ => [pvar t]
+  | TUn OStrLen _ => [pvar t]
+  | TUn OCharLen s => [pvar t; sub_p t (TUn OStrLen s) 0]
   | _ => []
   end.
 
@@ -1829,11 +1966,148 @@ Lemma length_cons_ok : forall V t, Forall (pholds V) (length_cons t).
 Proof.
   intros V t. destruct t; cbn [length_cons]; try apply Forall_nil.
   destruct o; cbn [length_cons]; try apply Forall_nil.
-  all: apply Forall_cons; [|apply Forall_nil].
-  all: unfold pholds, peval, pvar; cbn [fst snd psum];
-    unfold wz; cbn [tsem];
-    destruct (tsem V t) as [v|]; try destruct v;
-    cbn [eval_unop zof]; lia.
+  - apply Forall_cons; [| apply Forall_nil].
+    unfold pholds, peval, pvar; cbn [fst snd psum]; unfold wz; cbn [tsem];
+      destruct (tsem V t) as [v|]; try destruct v; cbn [eval_unop zof]; lia.
+  - apply Forall_cons; [| apply Forall_cons; [| apply Forall_nil]].
+    + unfold pholds, peval, pvar; cbn [fst snd psum]; unfold wz; cbn [tsem];
+        destruct (tsem V t) as [v|]; try destruct v; cbn [eval_unop zof]; lia.
+    + unfold pholds, sub_p. rewrite !peval_add, peval_scale.
+      unfold peval, lin, pvar; cbn [fst snd psum]; unfold wz; cbn [tsem];
+        destruct (tsem V t) as [v|]; try destruct v; cbn [eval_unop zof]; try lia.
+      pose proof (char_count_le_len s). lia.
+Qed.
+
+(** String-length constraints from defined subterms of satisfied literals and
+    classes: [len(a ++ b) == len(a) + len(b)], [len(show(n)) >= 1],
+    [length(show(n)) >= 1], and [s != "" => len(s) >= 1]. *)
+Definition concat_len_cons (s a b : tm) : list poly :=
+  let ls := TUn OStrLen s in
+  let la := TUn OStrLen a in
+  let lb := TUn OStrLen b in
+  [ padd (pvar ls) (padd (pscale (-1) (pvar la)) (pscale (-1) (pvar lb)));
+    padd (pvar la) (padd (pvar lb) (pscale (-1) (pvar ls))) ].
+
+Definition show_len_cons (s : tm) : list poly :=
+  [ ([(TUn OStrLen s, 1%Z)], (-1)%Z);
+    ([(TUn OCharLen s, 1%Z)], (-1)%Z) ].
+
+Definition def_tm_cons (u : tm) : list poly :=
+  match u with
+  | TBin OConcat a b => concat_len_cons u a b
+  | TUn OShow _ => show_len_cons u
+  | _ => []
+  end.
+
+Lemma concat_len_cons_ok : forall V s a b sa sb,
+  tsem V s = Some (VStr (sa ++ sb)%string) ->
+  tsem V a = Some (VStr sa) ->
+  tsem V b = Some (VStr sb) ->
+  Forall (pholds V) (concat_len_cons s a b).
+Proof.
+  intros V s a b sa sb Hs Ha Hb. unfold concat_len_cons.
+  assert (Hls : wz V (TUn OStrLen s) = Z.of_nat (String.length (sa ++ sb)%string))
+    by (unfold wz; cbn [tsem]; rewrite Hs; reflexivity).
+  assert (Hla : wz V (TUn OStrLen a) = Z.of_nat (String.length sa))
+    by (unfold wz; cbn [tsem]; rewrite Ha; reflexivity).
+  assert (Hlb : wz V (TUn OStrLen b) = Z.of_nat (String.length sb))
+    by (unfold wz; cbn [tsem]; rewrite Hb; reflexivity).
+  pose proof (string_append_len sa sb) as Happ.
+  constructor; [| constructor; [| constructor]];
+    unfold pholds; rewrite !peval_add, !peval_scale;
+    unfold peval, pvar; cbn [fst snd psum]; rewrite Hls, Hla, Hlb; lia.
+Qed.
+
+Lemma show_len_cons_ok : forall V s z,
+  tsem V s = Some (VStr (show_int z)) ->
+  Forall (pholds V) (show_len_cons s).
+Proof.
+  intros V s z Hs. unfold show_len_cons.
+  pose proof (show_int_nonempty z) as [Hl Hc].
+  constructor; [| constructor; [| constructor]];
+    unfold pholds, peval; cbn [fst snd psum]; unfold wz; cbn [tsem]; rewrite Hs; cbn [eval_unop zof]; lia.
+Qed.
+
+Lemma def_tm_cons_ok : forall V u w, tsem V u = Some w -> Forall (pholds V) (def_tm_cons u).
+Proof.
+  intros V u w Hu. destruct u as [| | o a | o a b | | |]; cbn [def_tm_cons]; try apply Forall_nil.
+  - destruct o; try apply Forall_nil.
+    apply tsem_un in Hu as [va [Ha Hv]]. destruct va; cbn [eval_unop] in Hv; try discriminate.
+    injection Hv as <-.
+    apply (show_len_cons_ok V (TUn OShow a) z). cbn [tsem]. rewrite Ha. reflexivity.
+  - destruct o; try apply Forall_nil.
+    apply tsem_bin in Hu as [va [vb [Ha [Hb Hv]]]].
+    destruct va; destruct vb; cbn [eval_binop] in Hv; try discriminate.
+    injection Hv as <-.
+    apply (concat_len_cons_ok V (TBin OConcat a b) a b s s0); [| exact Ha | exact Hb].
+    cbn [tsem]. rewrite Ha, Hb. reflexivity.
+Qed.
+
+Definition cls_str_cons (c : list tm) : list poly :=
+  flat_map (fun u =>
+    match u with
+    | TBin OConcat a b => flat_map (fun t => concat_len_cons t a b) c
+    | TUn OShow _ => flat_map show_len_cons c
+    | _ => []
+    end) c.
+
+Lemma cls_str_cons_ok : forall V c, cls_ok V c -> Forall (pholds V) (cls_str_cons c).
+Proof.
+  intros V c [v Hv]. unfold cls_str_cons.
+  apply Forall_forall. intros p Hp.
+  apply in_flat_map in Hp as [u [Hu Hp]].
+  destruct u as [| | o a | o a b | | |]; try contradiction.
+  - destruct o; try contradiction.
+    apply in_flat_map in Hp as [t [Ht Hp]].
+    pose proof (Hv (TUn OShow a) Hu) as Hu'. apply tsem_un in Hu' as [va [_ Hsh]].
+    destruct va; cbn [eval_unop] in Hsh; try discriminate. injection Hsh as <-.
+    pose proof (show_len_cons_ok V t z (Hv t Ht)) as Hk.
+    rewrite Forall_forall in Hk. exact (Hk p Hp).
+  - destruct o; try contradiction.
+    apply in_flat_map in Hp as [t [Ht Hp]].
+    pose proof (Hv (TBin OConcat a b) Hu) as Hu'. apply tsem_bin in Hu' as [va [vb [Ha [Hb Hcat]]]].
+    destruct va; destruct vb; cbn [eval_binop] in Hcat; try discriminate. injection Hcat as <-.
+    pose proof (concat_len_cons_ok V t a b s s0 (Hv t Ht) Ha Hb) as Hk.
+    rewrite Forall_forall in Hk. exact (Hk p Hp).
+Qed.
+
+Definition lit_str_cons (G : aenv) (l : lit) : list poly :=
+  match l with
+  | LFalse (TBin OEq a b) =>
+      if tm_eq_dec b (TC (VStr EmptyString)) then
+        if is_str G a then [([(TUn OStrLen a, 1%Z)], (-1)%Z)] else []
+      else if tm_eq_dec a (TC (VStr EmptyString)) then
+        if is_str G b then [([(TUn OStrLen b, 1%Z)], (-1)%Z)] else []
+      else []
+  | _ => []
+  end.
+
+Lemma nonempty_str_len_ok : forall G V a va,
+  vtyped G V -> is_str G a = true -> tsem V a = Some va -> va <> VStr EmptyString ->
+  Forall (pholds V) [([(TUn OStrLen a, 1%Z)], (-1)%Z)].
+Proof.
+  intros G V a va HV Hsa Ha Hne.
+  destruct (is_str_ok G V a va HV Hsa Ha) as [sa ->].
+  apply Forall_cons; [| apply Forall_nil].
+  unfold pholds, peval. cbn [fst snd psum]. unfold wz. cbn [tsem]. rewrite Ha. cbn [eval_unop zof].
+  destruct sa; [congruence | cbn [String.length]; lia].
+Qed.
+
+Lemma lit_str_cons_ok : forall G V l, vtyped G V -> lit_holds V l -> Forall (pholds V) (lit_str_cons G l).
+Proof.
+  intros G V l HV Hl.
+  destruct l as [t|t]; cbn [lit_str_cons]; try apply Forall_nil.
+  destruct t as [| | | o a b | | |]; cbn [lit_str_cons]; try apply Forall_nil.
+  destruct o; cbn [lit_str_cons]; try apply Forall_nil.
+  cbn [lit_holds] in Hl. apply tsem_bin in Hl as [va [vb [Ha [Hb Hv]]]].
+  simpl in Hv. injection Hv as Hne.
+  assert (Hneq : va <> vb) by (intro E; subst; rewrite value_eqb_refl in Hne; discriminate).
+  destruct (tm_eq_dec b (TC (VStr EmptyString))) as [-> | _].
+  - destruct (is_str G a) eqn:Hsa; [| apply Forall_nil].
+    simpl in Hb. injection Hb as <-. eapply nonempty_str_len_ok; eauto.
+  - destruct (tm_eq_dec a (TC (VStr EmptyString))) as [-> | _]; [| apply Forall_nil].
+    destruct (is_str G b) eqn:Hsb; [| apply Forall_nil].
+    simpl in Ha. injection Ha as <-. eapply nonempty_str_len_ok; eauto.
 Qed.
 
 Definition with_lengths (cs : list poly) : list poly :=
@@ -2010,7 +2284,11 @@ Inductive lia_oracle_result : Type :=
 Definition lia_oracle (_ : list tm) (_ : list poly) : lia_oracle_result := LiaUnknown.
 
 Definition lia_polys (G : aenv) (cls : list (list tm)) (lits : list lit) : list poly :=
-  with_lengths (map pnorm (flat_map lit_cons lits ++ flat_map (cls_cons G) cls)).
+  with_lengths (map pnorm (flat_map lit_cons lits
+                           ++ flat_map (lit_str_cons G) lits
+                           ++ flat_map (fun l => flat_map def_tm_cons (subterms (lit_tm l))) lits
+                           ++ flat_map (cls_cons G) cls
+                           ++ flat_map cls_str_cons cls)).
 
 Lemma lia_polys_ok : forall G V lits, vtyped G V ->
   Forall (lit_holds V) lits -> Forall (pholds V) (lia_polys G (classes lits) lits).
@@ -2018,11 +2296,22 @@ Proof.
   intros G V lits HV H. unfold lia_polys.
   apply with_lengths_ok.
   apply Forall_forall. intros p Hp. apply in_map_iff in Hp as [q [<- Hq]].
-  unfold pholds. rewrite peval_norm. apply in_app_or in Hq as [Hq | Hq].
+  unfold pholds. rewrite peval_norm.
+  repeat (apply in_app_or in Hq as [Hq | Hq]).
   - apply in_flat_map in Hq as [l [Hl Hq]]. rewrite Forall_forall in H.
     pose proof (lit_cons_ok V l (H l Hl)) as Hk. rewrite Forall_forall in Hk. apply Hk, Hq.
+  - apply in_flat_map in Hq as [l [Hl Hq]]. rewrite Forall_forall in H.
+    pose proof (lit_str_cons_ok G V l HV (H l Hl)) as Hk. rewrite Forall_forall in Hk. apply Hk, Hq.
+  - apply in_flat_map in Hq as [l [Hl Hq]]. apply in_flat_map in Hq as [u [Hu Hq]].
+    rewrite Forall_forall in H. specialize (H l Hl).
+    assert (Hdef : exists w, tsem V u = Some w) by (destruct l as [t|t]; eapply subterms_def; eauto).
+    destruct Hdef as [w Hw]. pose proof (def_tm_cons_ok V u w Hw) as Hk.
+    rewrite Forall_forall in Hk. apply Hk, Hq.
   - apply in_flat_map in Hq as [c [Hc' Hq]]. pose proof (classes_ok V lits H) as Hcls.
     rewrite Forall_forall in Hcls. pose proof (cls_cons_ok V G c (Hcls c Hc')) as Hk.
+    rewrite Forall_forall in Hk. apply Hk, Hq.
+  - apply in_flat_map in Hq as [c [Hc' Hq]]. pose proof (classes_ok V lits H) as Hcls.
+    rewrite Forall_forall in Hcls. pose proof (cls_str_cons_ok V c (Hcls c Hc')) as Hk.
     rewrite Forall_forall in Hk. apply Hk, Hq.
 Qed.
 
@@ -3493,8 +3782,425 @@ Qed.
 Definition inst_hyps (I : props) (j : nat) (r : rel) (ps : list pat) : list hf :=
   pat_eqs j 0 ps ++ map (fun pr => pf_hyp (col_map (AF j) (pvars pr)) (pbody pr)) (props_of I r).
 
+(** Finite constant lists in [LIn x e]: extract the element constants (up to
+    [fuel] elements) so [x in [0, 1, ..., 6]] gives [x == 0 || ... || x == 6],
+    from which [new_bounds] also extracts [0 <= x <= 6] without splitting. *)
+Fixpoint const_list (fuel : nat) (e : expr) : option (list value) :=
+  match fuel with
+  | O => None
+  | S f =>
+      match e with
+      | ENil _ => Some []
+      | EConst VNil _ => Some []
+      | ECons (EConst v _) rest => option_map (cons v) (const_list f rest)
+      | EConst (VCons h t) ty => option_map (cons h) (const_list f (EConst t ty))
+      | _ => None
+      end
+  end.
+
+Fixpoint hor_hf (ls : list lit) (last : hf) : hf :=
+  match ls with [] => last | l :: ls' => HO (HL l) (hor_hf ls' last) end.
+
+Lemma const_list_sound : forall fuel e vs s,
+  const_list fuel e = Some vs ->
+  forall L, eval s e = Some L -> elems L = vs.
+Proof.
+  induction fuel as [|f IH]; intros e vs s Hc L He; [discriminate |].
+  destruct e; simpl in Hc; try discriminate.
+  - destruct v; try discriminate; simpl in He; injection He as <-.
+    + injection Hc as <-. reflexivity.
+    + destruct (const_list f (EConst v2 t)) as [vs'|] eqn:E; [| discriminate].
+      injection Hc as <-. simpl. f_equal. apply (IH _ _ s E v2 eq_refl).
+  - injection Hc as <-. simpl in He. injection He as <-. reflexivity.
+  - destruct e1; try discriminate.
+    destruct (const_list f e2) as [vs'|] eqn:E; [| discriminate].
+    injection Hc as <-. simpl in He.
+    destruct (eval s e2) as [L2|] eqn:He2; [| discriminate].
+    injection He as <-. simpl. f_equal. exact (IH _ _ s E L2 He2).
+Qed.
+
+Lemma hor_hf_holds : forall V ls last,
+  (Exists (lit_holds V) ls \/ hf_holds V last) -> hf_holds V (hor_hf ls last).
+Proof.
+  intros V ls. induction ls as [|l ls IH]; intros last H; simpl.
+  - destruct H as [H | H]; [inversion H | exact H].
+  - destruct H as [H | H]; [inversion H; subst; [left; assumption | right; apply IH; auto] |].
+    right. apply IH. auto.
+Qed.
+
+Definition in_const_hyps (mkv : string -> atom) (x : string) (e : expr) : list hf :=
+  match const_list 32 e with
+  | Some vs => [hor_hf (map (fun v => LTrue (TBin OEq (TA (mkv x)) (TC v))) vs) HF]
+  | None => []
+  end.
+
+Lemma in_const_hyps_hold : forall mkv V P s x e,
+  (forall y v, lookup s y = Some v -> V (mkv y) = v) ->
+  holds P s (LIn x e) ->
+  Forall (hf_holds V) (in_const_hyps mkv x e).
+Proof.
+  intros mkv V P s x e Hs [L [v [He [Hv Hx]]]].
+  unfold in_const_hyps. destruct (const_list 32 e) as [vs|] eqn:Hc; [| constructor].
+  constructor; [| constructor].
+  apply hor_hf_holds. left.
+  rewrite (const_list_sound 32 e vs s Hc L He) in Hv.
+  apply Exists_exists. exists (LTrue (TBin OEq (TA (mkv x)) (TC v))). split.
+  - apply in_map_iff. exists v. auto.
+  - simpl. rewrite (Hs x v Hx). simpl. rewrite value_eqb_refl. reflexivity.
+Qed.
+
+(** [enumerate(l)] shape: every pair [(k, elem)] it produces has [0 <= k]. *)
+Fixpoint var_in_expr (x : string) (e : expr) : bool :=
+  match e with
+  | EVar y => String.eqb x y
+  | EConst _ _ | ENil _ => false
+  | EUn _ a | EFst a | ESnd a | EInl _ a | EInr _ a => var_in_expr x a
+  | EBin _ a b | EPair a b | ECons a b => var_in_expr x a || var_in_expr x b
+  | EIf c a b => var_in_expr x c || var_in_expr x a || var_in_expr x b
+  | ELet y a b => var_in_expr x a || (negb (String.eqb x y) && var_in_expr x b)
+  | ECase a y l z r =>
+      var_in_expr x a || (negb (String.eqb x y) && var_in_expr x l)
+      || (negb (String.eqb x z) && var_in_expr x r)
+  | EFold l i y acc b =>
+      var_in_expr x l || var_in_expr x i
+      || (negb (String.eqb x y) && negb (String.eqb x acc) && var_in_expr x b)
+  end.
+
+Lemma eval_ext_env : forall u E1 E2,
+  (forall y, lookup E1 y = lookup E2 y) -> eval E1 u = eval E2 u.
+Proof.
+  induction u; intros E1 E2 Heq; cbn [eval]; try reflexivity.
+  - apply Heq.
+  - rewrite (IHu E1 E2 Heq). reflexivity.
+  - rewrite (IHu1 E1 E2 Heq), (IHu2 E1 E2 Heq). reflexivity.
+  - rewrite (IHu1 E1 E2 Heq), (IHu2 E1 E2 Heq). reflexivity.
+  - rewrite (IHu E1 E2 Heq). reflexivity.
+  - rewrite (IHu E1 E2 Heq). reflexivity.
+  - rewrite (IHu E1 E2 Heq). reflexivity.
+  - rewrite (IHu E1 E2 Heq). reflexivity.
+  - rewrite (IHu1 E1 E2 Heq). destruct (eval E2 u1) as [w|]; [| reflexivity].
+    destruct w; try reflexivity.
+    + apply IHu2. intros y0. cbn [lookup]. destruct (String.eqb y0 x); [reflexivity | apply Heq].
+    + apply IHu3. intros y0. cbn [lookup]. destruct (String.eqb y0 y); [reflexivity | apply Heq].
+  - rewrite (IHu1 E1 E2 Heq). destruct (eval E2 u1) as [w|]; [| reflexivity].
+    destruct w; try reflexivity. destruct b; [apply IHu2 | apply IHu3]; exact Heq.
+  - rewrite (IHu1 E1 E2 Heq). destruct (eval E2 u1) as [w|]; [| reflexivity].
+    apply IHu2. intros y0. cbn [lookup]. destruct (String.eqb y0 x); [reflexivity | apply Heq].
+  - rewrite (IHu1 E1 E2 Heq), (IHu2 E1 E2 Heq). reflexivity.
+  - rewrite (IHu1 E1 E2 Heq), (IHu2 E1 E2 Heq).
+    destruct (eval E2 u1) as [vl|]; [| reflexivity].
+    destruct (eval E2 u2) as [vi|]; [| reflexivity].
+    induction vl; try reflexivity.
+    rewrite IHvl2. match goal with |- match ?x with _ => _ end = _ => destruct x as [va|]; [| reflexivity] end.
+    apply IHu3. intros y0. cbn [lookup].
+    destruct (String.eqb y0 x); [reflexivity |].
+    destruct (String.eqb y0 acc); [reflexivity | apply Heq].
+Qed.
+
+Lemma eval_shadow_unused : forall e x v s,
+  var_in_expr x e = false -> eval ((x, v) :: s) e = eval s e.
+Proof.
+  induction e; intros x0 v0 s H; cbn [var_in_expr] in H; cbn [eval]; try reflexivity.
+  - cbn [lookup]. rewrite String.eqb_sym in H. rewrite H. reflexivity.
+  - rewrite (IHe x0 v0 s H). reflexivity.
+  - apply orb_false_iff in H as [H1 H2]. rewrite (IHe1 x0 v0 s H1), (IHe2 x0 v0 s H2). reflexivity.
+  - apply orb_false_iff in H as [H1 H2]. rewrite (IHe1 x0 v0 s H1), (IHe2 x0 v0 s H2). reflexivity.
+  - rewrite (IHe x0 v0 s H). reflexivity.
+  - rewrite (IHe x0 v0 s H). reflexivity.
+  - rewrite (IHe x0 v0 s H). reflexivity.
+  - rewrite (IHe x0 v0 s H). reflexivity.
+  - apply orb_false_iff in H as [H12 H3]. apply orb_false_iff in H12 as [H1 H2].
+    rewrite (IHe1 x0 v0 s H1). destruct (eval s e1) as [ve|]; [| reflexivity].
+    destruct ve; try reflexivity.
+    + destruct (String.eqb x0 x) eqn:Ex.
+      * apply eval_ext_env. intros y0. cbn [lookup].
+        apply String.eqb_eq in Ex. subst x. destruct (String.eqb y0 x0); reflexivity.
+      * cbn [negb andb] in H2.
+        rewrite (eval_ext_env e2 ((x, ve) :: (x0, v0) :: s) ((x0, v0) :: (x, ve) :: s)).
+        -- exact (IHe2 x0 v0 ((x, ve) :: s) H2).
+        -- intros y0. cbn [lookup].
+           destruct (String.eqb y0 x) eqn:Ey1; destruct (String.eqb y0 x0) eqn:Ey2; try reflexivity.
+           apply String.eqb_eq in Ey1, Ey2. subst. rewrite String.eqb_refl in Ex. discriminate.
+    + destruct (String.eqb x0 y) eqn:Ey.
+      * apply eval_ext_env. intros y0. cbn [lookup].
+        apply String.eqb_eq in Ey. subst y. destruct (String.eqb y0 x0); reflexivity.
+      * cbn [negb andb] in H3.
+        rewrite (eval_ext_env e3 ((y, ve) :: (x0, v0) :: s) ((x0, v0) :: (y, ve) :: s)).
+        -- exact (IHe3 x0 v0 ((y, ve) :: s) H3).
+        -- intros y0. cbn [lookup].
+           destruct (String.eqb y0 y) eqn:Ey1; destruct (String.eqb y0 x0) eqn:Ey2; try reflexivity.
+           apply String.eqb_eq in Ey1, Ey2. subst. rewrite String.eqb_refl in Ey. discriminate.
+  - apply orb_false_iff in H as [H12 H3]. apply orb_false_iff in H12 as [H1 H2].
+    rewrite (IHe1 x0 v0 s H1). destruct (eval s e1) as [vc|]; [| reflexivity].
+    destruct vc; try reflexivity. destruct b; [exact (IHe2 x0 v0 s H2) | exact (IHe3 x0 v0 s H3)].
+  - apply orb_false_iff in H as [H1 H2].
+    rewrite (IHe1 x0 v0 s H1). destruct (eval s e1) as [va|]; [| reflexivity].
+    destruct (String.eqb x0 x) eqn:Ex.
+    + apply eval_ext_env. intros y0. cbn [lookup].
+      apply String.eqb_eq in Ex. subst x. destruct (String.eqb y0 x0); reflexivity.
+    + cbn [negb andb] in H2.
+      rewrite (eval_ext_env e2 ((x, va) :: (x0, v0) :: s) ((x0, v0) :: (x, va) :: s)).
+      * exact (IHe2 x0 v0 ((x, va) :: s) H2).
+      * intros y0. cbn [lookup].
+        destruct (String.eqb y0 x) eqn:Ey1; destruct (String.eqb y0 x0) eqn:Ey2; try reflexivity.
+        apply String.eqb_eq in Ey1, Ey2. subst. rewrite String.eqb_refl in Ex. discriminate.
+  - apply orb_false_iff in H as [H1 H2]. rewrite (IHe1 x0 v0 s H1), (IHe2 x0 v0 s H2). reflexivity.
+  - apply orb_false_iff in H as [H12 H3]. apply orb_false_iff in H12 as [H1 H2].
+    rewrite (IHe1 x0 v0 s H1), (IHe2 x0 v0 s H2).
+    destruct (eval s e1) as [vl|]; [| reflexivity].
+    destruct (eval s e2) as [vi|]; [| reflexivity].
+    induction vl; try reflexivity.
+    rewrite IHvl2. match goal with |- match ?x with _ => _ end = _ => destruct x as [va|]; [| reflexivity] end.
+    destruct (String.eqb x0 x) eqn:Ex.
+    + apply eval_ext_env. intros y0. cbn [lookup].
+      apply String.eqb_eq in Ex. subst x. destruct (String.eqb y0 x0); reflexivity.
+    + destruct (String.eqb x0 acc) eqn:Eacc.
+      * apply eval_ext_env. intros y0. cbn [lookup].
+        apply String.eqb_eq in Eacc. subst acc. destruct (String.eqb y0 x); [reflexivity |];
+          destruct (String.eqb y0 x0); reflexivity.
+      * cbn [negb andb] in H3.
+        rewrite (eval_ext_env e3 ((x, vl1) :: (acc, va) :: (x0, v0) :: s) ((x0, v0) :: (x, vl1) :: (acc, va) :: s)).
+        -- exact (IHe3 x0 v0 ((x, vl1) :: (acc, va) :: s) H3).
+        -- intros y0. cbn [lookup].
+           destruct (String.eqb y0 x) eqn:Ey1; destruct (String.eqb y0 acc) eqn:Ey2; destruct (String.eqb y0 x0) eqn:Ey3;
+             try reflexivity; apply String.eqb_eq in Ey3; subst;
+             try (apply String.eqb_eq in Ey1; subst; rewrite String.eqb_refl in Ex; discriminate);
+             try (apply String.eqb_eq in Ey2; subst; rewrite String.eqb_refl in Eacc; discriminate).
+Qed.
+
+Definition enum_pairs_step (x a : string) : expr :=
+  EPair (EBin OSub (EFst (EVar a)) (EConst (VInt 1) TInt))
+        (ECons (EPair (EFst (EVar a)) (EVar x)) (ESnd (EVar a))).
+
+Definition enum_nonneg_shape (e : expr) : bool :=
+  match e with
+  | ELet n (EFold l1 (EConst (VInt 0) TInt) x1 a1 (EBin OAdd (EVar a1') (EConst (VInt 1) TInt)))
+         (ESnd (EFold l2 (EPair (EBin OSub (EVar n') (EConst (VInt 1) TInt)) (ENil _)) x2 a2 step)) =>
+      String.eqb n n' && String.eqb a1 a1' && negb (String.eqb x1 a1) && negb (String.eqb x2 a2) &&
+      negb (var_in_expr n l1) &&
+      (if pexpr_eq_dec l1 l2 then true else false) &&
+      (if pexpr_eq_dec step (enum_pairs_step x2 a2) then true else false)
+  | _ => false
+  end.
+
+Lemma enum_count_fold_val : forall vl s x a,
+  String.eqb x a = false ->
+  (fix go (v : value) : option value :=
+     match v with
+     | VNil => Some (VInt 0)
+     | VCons h t =>
+         match go t with
+         | Some va => eval ((x, h) :: (a, va) :: s) (EBin OAdd (EVar a) (EConst (VInt 1) TInt))
+         | None => None
+         end
+     | _ => None
+     end) vl = Some (VInt (Z.of_nat (length (elems vl)))) \/
+  (fix go (v : value) : option value :=
+     match v with
+     | VNil => Some (VInt 0)
+     | VCons h t =>
+         match go t with
+         | Some va => eval ((x, h) :: (a, va) :: s) (EBin OAdd (EVar a) (EConst (VInt 1) TInt))
+         | None => None
+         end
+     | _ => None
+     end) vl = None.
+Proof.
+  intros vl s x a Hxa.
+  assert (Hax : String.eqb a x = false) by (rewrite String.eqb_sym; exact Hxa).
+  induction vl; try (right; reflexivity).
+  - left. reflexivity.
+  - destruct IHvl2 as [H | H]; rewrite H; [| right; reflexivity].
+    left. cbn [eval lookup]. rewrite Hax, String.eqb_refl.
+    cbn [eval_binop elems length]. f_equal. f_equal. lia.
+Qed.
+
+Lemma enum_pairs_fold_nonneg : forall vl s x a k,
+  String.eqb x a = false ->
+  forall w,
+  (fix go (v : value) : option value :=
+     match v with
+     | VNil => Some (VPair (VInt k) VNil)
+     | VCons h t =>
+         match go t with
+         | Some va => eval ((x, h) :: (a, va) :: s) (enum_pairs_step x a)
+         | None => None
+         end
+     | _ => None
+     end) vl = Some w ->
+  exists L, w = VPair (VInt (k - Z.of_nat (length (elems vl)))) L /\
+    forall u, In u (elems L) -> exists idx el, u = VPair (VInt idx) el /\ (k - Z.of_nat (length (elems vl)) < idx)%Z.
+Proof.
+  intros vl s x a k Hxa.
+  assert (Hax : String.eqb a x = false) by (rewrite String.eqb_sym; exact Hxa).
+  induction vl; intros w Hw; try discriminate.
+  - injection Hw as <-. exists VNil. cbn [elems length]. split; [f_equal; f_equal; lia | intros u []].
+  - destruct ((fix go (v : value) : option value := _) vl2) as [va|] eqn:E; [| discriminate].
+    destruct (IHvl2 va eq_refl) as [L [-> HL]].
+    unfold enum_pairs_step in Hw. cbn [eval lookup] in Hw.
+    rewrite Hax, String.eqb_refl, String.eqb_refl in Hw.
+    cbn [eval_binop] in Hw. injection Hw as <-.
+    exists (VCons (VPair (VInt (k - Z.of_nat (length (elems vl2)))) vl1) L).
+    cbn [elems length]. split.
+    + f_equal. f_equal. lia.
+    + intros u [<- | Hu].
+      * eexists _, _. split; [reflexivity | lia].
+      * destruct (HL u Hu) as [idx [el [-> Hidx]]]. eexists _, _. split; [reflexivity | lia].
+Qed.
+
+Lemma enum_count_eval : forall s l1 x1 a1 vl,
+  String.eqb x1 a1 = false -> eval s l1 = Some vl ->
+  eval s (EFold l1 (EConst (VInt 0) TInt) x1 a1 (EBin OAdd (EVar a1) (EConst (VInt 1) TInt))) =
+    Some (VInt (Z.of_nat (length (elems vl)))) \/
+  eval s (EFold l1 (EConst (VInt 0) TInt) x1 a1 (EBin OAdd (EVar a1) (EConst (VInt 1) TInt))) = None.
+Proof.
+  intros s l1 x1 a1 vl Hxa Hvl.
+  change (match eval s l1, eval s (EConst (VInt 0) TInt) with
+          | Some vl0, Some vi =>
+              (fix go (v : value) : option value :=
+                 match v with
+                 | VNil => Some vi
+                 | VCons h t =>
+                     match go t with
+                     | Some va => eval ((x1, h) :: (a1, va) :: s) (EBin OAdd (EVar a1) (EConst (VInt 1) TInt))
+                     | None => None
+                     end
+                 | _ => None
+                 end) vl0
+          | _, _ => None
+          end = Some (VInt (Z.of_nat (length (elems vl)))) \/
+          match eval s l1, eval s (EConst (VInt 0) TInt) with
+          | Some vl0, Some vi =>
+              (fix go (v : value) : option value :=
+                 match v with
+                 | VNil => Some vi
+                 | VCons h t =>
+                     match go t with
+                     | Some va => eval ((x1, h) :: (a1, va) :: s) (EBin OAdd (EVar a1) (EConst (VInt 1) TInt))
+                     | None => None
+                     end
+                 | _ => None
+                 end) vl0
+          | _, _ => None
+          end = None).
+  rewrite Hvl. cbn [eval]. apply enum_count_fold_val. exact Hxa.
+Qed.
+
+Lemma enum_pairs_eval : forall s l1 i2 x2 a2 k vl w,
+  String.eqb x2 a2 = false -> eval s l1 = Some vl -> eval s i2 = Some (VPair (VInt k) VNil) ->
+  eval s (EFold l1 i2 x2 a2 (enum_pairs_step x2 a2)) = Some w ->
+  exists L, w = VPair (VInt (k - Z.of_nat (length (elems vl)))) L /\
+    forall u, In u (elems L) -> exists idx el, u = VPair (VInt idx) el /\ (k - Z.of_nat (length (elems vl)) < idx)%Z.
+Proof.
+  intros s l1 i2 x2 a2 k vl w Hxa Hvl Hi2 Hw.
+  change (match eval s l1, eval s i2 with
+          | Some vl0, Some vi =>
+              (fix go (v : value) : option value :=
+                 match v with
+                 | VNil => Some vi
+                 | VCons h t =>
+                     match go t with
+                     | Some va => eval ((x2, h) :: (a2, va) :: s) (enum_pairs_step x2 a2)
+                     | None => None
+                     end
+                 | _ => None
+                 end) vl0
+          | _, _ => None
+          end = Some w) in Hw.
+  rewrite Hvl, Hi2 in Hw. exact (enum_pairs_fold_nonneg vl s x2 a2 k Hxa w Hw).
+Qed.
+
+Lemma enum_nonneg_shape_sound : forall e s L,
+  enum_nonneg_shape e = true -> eval s e = Some L ->
+  forall u, In u (elems L) -> exists idx el, u = VPair (VInt idx) el /\ (0 <= idx)%Z.
+Proof.
+  intros e s L Hsh He u Hu.
+  destruct e as [| | | | | | | | | | | n e1 e2 | | |]; try discriminate.
+  destruct e1 as [| | | | | | | | | | | | | | l1 i1 x1 a1 b1]; try discriminate.
+  destruct i1; try discriminate. destruct v; try discriminate.
+  destruct z; try discriminate. destruct t; try discriminate.
+  destruct b1; try discriminate. destruct o; try discriminate.
+  destruct b1_1 as [a1' | | | | | | | | | | | | | |]; try discriminate.
+  destruct b1_2; try discriminate.
+  destruct v; try discriminate. destruct z; try discriminate. destruct p; try discriminate.
+  destruct t; try discriminate.
+  destruct e2 as [| | | | | | e2' | | | | | | | |]; try discriminate.
+  destruct e2' as [| | | | | | | | | | | | | | l2 i2 x2 a2 step]; try discriminate.
+  destruct i2; try discriminate. destruct i2_1; try discriminate.
+  destruct o; try discriminate.
+  destruct i2_1_1 as [n' | | | | | | | | | | | | | |]; try discriminate.
+  destruct i2_1_2; try discriminate. destruct v; try discriminate.
+  destruct z; try discriminate. destruct p; try discriminate. destruct t; try discriminate.
+  destruct i2_2; try discriminate.
+  cbn [enum_nonneg_shape] in Hsh.
+  repeat (apply andb_true_iff in Hsh as [Hsh ?]).
+  apply String.eqb_eq in Hsh. subst n'.
+  apply String.eqb_eq in H4. subst a1'.
+  apply negb_true_iff in H3, H2, H1.
+  destruct (pexpr_eq_dec l1 l2) as [<- | _]; [| discriminate].
+  destruct (pexpr_eq_dec step (enum_pairs_step x2 a2)) as [-> | _]; [| discriminate].
+  set (cnt_e := EFold l1 (EConst (VInt 0) TInt) x1 a1 (EBin OAdd (EVar a1) (EConst (VInt 1) TInt))) in *.
+  set (i2_e := EPair (EBin OSub (EVar n) (EConst (VInt 1) TInt)) (ENil t)) in *.
+  set (prs_e := EFold l1 i2_e x2 a2 (enum_pairs_step x2 a2)) in *.
+  change (match eval s cnt_e with
+          | Some v0 => match eval ((n, v0) :: s) prs_e with
+                       | Some (VPair _ b) => Some b
+                       | _ => None
+                       end
+          | None => None
+          end = Some L) in He.
+  destruct (eval s l1) as [vl|] eqn:Hvl.
+  - destruct (enum_count_eval s l1 x1 a1 vl H3 Hvl) as [Hcnt | Hcnt]; fold cnt_e in Hcnt; rewrite Hcnt in He; [| discriminate].
+    assert (Hvl' : eval ((n, VInt (Z.of_nat (length (elems vl)))) :: s) l1 = Some vl).
+    { rewrite (eval_shadow_unused l1 n (VInt (Z.of_nat (length (elems vl)))) s H1). exact Hvl. }
+    assert (Hi2 : eval ((n, VInt (Z.of_nat (length (elems vl)))) :: s) i2_e =
+                  Some (VPair (VInt (Z.of_nat (length (elems vl)) - 1)%Z) VNil)).
+    { unfold i2_e. cbn [eval lookup]. rewrite String.eqb_refl. reflexivity. }
+    destruct (eval ((n, VInt (Z.of_nat (length (elems vl)))) :: s) prs_e) as [w|] eqn:Hw; [| discriminate].
+    unfold prs_e in Hw.
+    destruct (enum_pairs_eval _ l1 i2_e x2 a2 (Z.of_nat (length (elems vl)) - 1)%Z vl w H2 Hvl' Hi2 Hw)
+      as [L' [-> HL']].
+    injection He as <-.
+    destruct (HL' u Hu) as [idx [el [-> Hidx]]].
+    eexists _, _. split; [reflexivity | lia].
+  - assert (Hcnt : eval s cnt_e = None).
+    { unfold cnt_e. cbn [eval]. rewrite Hvl. reflexivity. }
+    rewrite Hcnt in He. discriminate.
+Qed.
+
+(** For [el in enumerate(l)] followed by [k = el.0], emit [0 <= k]. *)
+Fixpoint enum_pos_hyps (mkv : string -> atom) (el : string) (ls : list literal) : list hf :=
+  match ls with
+  | [] => []
+  | LBind k (EFst (EVar y)) :: ls' =>
+      if String.eqb y el then HL (LTrue (TBin OLe (TC (VInt 0)) (TA (mkv k)))) :: enum_pos_hyps mkv el ls'
+      else enum_pos_hyps mkv el ls'
+  | _ :: ls' => enum_pos_hyps mkv el ls'
+  end.
+
+Lemma enum_pos_hyps_hold : forall mkv V P s el e ls,
+  (forall y v, lookup s y = Some v -> V (mkv y) = v) ->
+  enum_nonneg_shape e = true ->
+  holds P s (LIn el e) ->
+  Forall (holds P s) ls ->
+  Forall (hf_holds V) (enum_pos_hyps mkv el ls).
+Proof.
+  intros mkv V P s el e ls Hs Hsh [L [v [He [Hv Hel]]]] Hls.
+  destruct (enum_nonneg_shape_sound e s L Hsh He v Hv) as [idx [elem [-> Hidx]]].
+  induction Hls as [|l ls' Hl Hrest IH]; simpl; [constructor |].
+  destruct l; try exact IH.
+  destruct e0; try exact IH. destruct e0; try exact IH.
+  destruct (String.eqb x0 el) eqn:Ey; [| exact IH].
+  apply String.eqb_eq in Ey. subst x0.
+  constructor; [| exact IH].
+  destruct Hl as [vk [Hek Hxk]]. cbn [eval] in Hek. rewrite Hel in Hek.
+  injection Hek as <-.
+  cbn [hf_holds lit_holds tsem]. rewrite (Hs x (VInt idx) Hxk).
+  cbn [eval_binop]. f_equal. f_equal. apply Z.leb_le. exact Hidx.
+Qed.
+
 (** Everything the body says: patterns, the properties of the facts read,
-    bindings and conditions. Negated literals say nothing usable. *)
+    bindings, conditions, and finite [LIn] / [enumerate] bounds. *)
 Fixpoint body_hyps (I : props) (j : nat) (ls : list literal) : list hf :=
   match ls with
   | [] => []
@@ -3506,7 +4212,10 @@ Fixpoint body_hyps (I : props) (j : nat) (ls : list literal) : list hf :=
       | None => body_hyps I j ls'
       end
   | LGuard e :: ls' => guard_hf rule_map e :: body_hyps I j ls'
-  | LIn _ _ :: ls' => body_hyps I j ls' (* an element of a list: nothing more is known of it *)
+  | LIn x e :: ls' =>
+      in_const_hyps AV x e
+      ++ (if enum_nonneg_shape e then enum_pos_hyps AV x ls' else [])
+      ++ body_hyps I j ls'
   end.
 
 (** Column [i] of the head is the value of the [i]-th head expression. *)
@@ -3992,7 +4701,9 @@ Proof.
     simpl. rewrite (Hs x v Hx), (tr_sound e rule_map s V t v (rule_map_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
   - constructor; auto. exact (guard_hf_sound e rule_map s V (rule_map_agrees s V Hs) Hl).
-  - apply IH; auto.
+  - apply Forall_app. split; [eapply in_const_hyps_hold; eauto |].
+    apply Forall_app. split; [| apply IH; auto].
+    destruct (enum_nonneg_shape e) eqn:Esh; [eapply enum_pos_hyps_hold; eauto | constructor].
 Qed.
 
 Lemma head_eqs_hold : forall V s es i k,

@@ -19,7 +19,7 @@ fn json_string_chunks(s: str) =
     from quoted with (n, acc) => json_replace(acc, from_byte(n), "\\u00" ++ json_hex(n / 16) ++ json_hex(n % 16)) in
   "\"" ++ escaped ++ "\"".
 fn json_string_bytes(s: str) = "\"" ++ join(fold chars(s) from nil<str> with (c, acc) => json_char(c) :: acc) ++ "\"".
-fn json_string(s: str) = json_string_chunks(s).
+fn json_string(s: str) = json_string_bytes(s).
 fn json_bool(b: bool) = if b then "true" else "false".
 fn json_array(xs: list<str>) =
   let p = fold xs from (nil<str>, true) with (x, acc) =>

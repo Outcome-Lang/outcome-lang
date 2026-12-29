@@ -80,9 +80,30 @@ class Parser {
     this.fail(`expected . to end the ${what}, but found ${showToken(this.peek())} (rules, fn, init, key, answers and always end with .)`);
   }
 
+  private static readonly SOFT_KW = new Set([
+    "from", "by", "match", "state", "input", "output", "view", "init",
+    "next", "answers", "fold", "foldl", "with", "enum",
+  ]);
+  private static readonly SOFT_EXPR_KW = new Set([
+    "from", "by", "state", "input", "output", "view", "init",
+    "next", "answers", "enum",
+  ]);
+  private isNameTok(t: Token): boolean {
+    return t.kind === "ident" || (t.kind === "kw" && Parser.SOFT_KW.has(t.text));
+  }
+  private kwAsVarFollow(): boolean {
+    const t = this.peek2();
+    if (t.kind === "proj" || t.kind === "field" || t.kind === "eof") return true;
+    if (t.kind === "sym")
+      return [",", ")", "]", ".", "==", "!=", "+", "-", "*", "/", "%", "++",
+        "<", "<=", ">", ">=", "&&", "||", "::", ":", ";", "}"].includes(t.text);
+    if (t.kind === "kw") return ["then", "else", "in", "from", "with", "by"].includes(t.text);
+    return false;
+  }
+
   ident(): Name {
     const t = this.peek();
-    if (t.kind === "ident") {
+    if (this.isNameTok(t)) {
       this.advance();
       return { name: t.text, start: t.start, end: t.end };
     }
@@ -115,7 +136,7 @@ class Parser {
   namedParts(at = this.i): boolean {
     const a = this.toks[at + 1];
     const b = this.toks[at + 2];
-    return !!a && !!b && a.kind === "ident" && b.kind === "sym" && b.text === ":";
+    return !!a && !!b && this.isNameTok(a) && b.kind === "sym" && b.text === ":";
   }
 
   recordNames(at: Token, fs: string[]): void {
@@ -218,7 +239,7 @@ class Parser {
       const b = this.parseExpr();
       return this.mk({ k: "let", x, a, b }, p, p);
     }
-    if (this.isKw("match")) {
+    if (this.isKw("match") && !this.kwAsVarFollow()) {
       // match e with none => a | some(x) => b   (either case first), and by
       // cases: Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d
       this.advance();
@@ -256,7 +277,7 @@ class Parser {
       }
       return this.mk({ k: "matchCases", e, cases }, p, p);
     }
-    if (this.isKw("fold") || this.isKw("foldl")) {
+    if ((this.isKw("fold") || this.isKw("foldl")) && !this.kwAsVarFollow()) {
       const k = this.advance().text as "fold" | "foldl";
       const l = this.parseExpr();
       this.expectKw("from");
@@ -328,6 +349,8 @@ class Parser {
       const a = this.parseUnary();
       return this.mk({ k: "un", op: "not", a }, t.start, t.start);
     }
+    if (this.isKw("if") || this.isKw("let")) return this.parseExpr();
+    if ((this.isKw("fold") || this.isKw("foldl") || this.isKw("match")) && !this.kwAsVarFollow()) return this.parseExpr();
     return this.parsePostfix();
   };
 
@@ -459,15 +482,25 @@ class Parser {
         }
         if (t.text === "none") {
           this.advance();
-          this.expectSym("<");
-          const ty = this.parseType();
-          this.expectSym(">");
-          return this.mk({ k: "none", ty }, p, p);
+          if (this.isSym("<")) {
+            this.expectSym("<");
+            const ty = this.parseType();
+            this.expectSym(">");
+            return this.mk({ k: "none", ty }, p, p);
+          }
+          return this.mk({ k: "none" }, p, p);
         }
-        if (t.text === "if" || t.text === "let" || t.text === "fold" || t.text === "foldl")
-          this.fail(`${t.text} inside a larger expression needs parentheses: write (${t.text} ...)${
-            t.text === "if" ? ', e.g. "a" ++ (if c then "x" else "y") ++ "b"' : ""}`);
         if (t.text === "not") this.fail("not is for rule bodies (not fact(...)); in an expression write !(condition)");
+        if (Parser.SOFT_EXPR_KW.has(t.text) || (Parser.SOFT_KW.has(t.text) && this.kwAsVarFollow())) {
+          this.advance();
+          if (this.isSym("(")) {
+            this.advance();
+            const args = this.listUntil(() => this.parseArg(), ")");
+            this.expectSym(")");
+            return this.mk({ k: "call", f: { name: t.text, start: t.start, end: t.end }, args }, p, p);
+          }
+          return this.mk({ k: "var", name: t.text }, p, p);
+        }
         break;
       case "ident": {
         if (t.text === "stack" && this.peek2().kind === "ident" && this.isSym("[", this.peekAt(2))) return this.parseStack();
@@ -536,7 +569,10 @@ class Parser {
         }
         if (t.text === "[") {
           this.advance();
-          if (this.isSym("]")) throw new ParseError(t.start, this.peek().end, "write an empty list as nil<T>");
+          if (this.isSym("]")) {
+            this.advance();
+            return this.mk({ k: "nil" }, p, p);
+          }
           const es = this.sepBy(() => this.parseExpr(), ",");
           this.expectSym("]");
           return this.mk({ k: "list", es }, p, p);
@@ -553,7 +589,7 @@ class Parser {
   parseArg(): Expr {
     const t = this.peek();
     const p = t.start;
-    if (t.kind === "ident" && this.isSym(":", this.peek2())) {
+    if (this.isNameTok(t) && this.isSym(":", this.peek2())) {
       this.advance();
       this.advance();
       const e = this.parseExpr();
@@ -595,11 +631,43 @@ class Parser {
     for (let k = 1; ; k += 2) {
       const a = this.toks[this.i + k];
       const b = this.toks[this.i + k + 1];
-      if (!a || a.kind !== "ident" || !b || b.kind !== "sym") return false;
+      if (!a || !this.isNameTok(a) || !b || b.kind !== "sym") return false;
       if (b.text === ",") continue;
       if (b.text === ")") return this.isKw("in", this.peekAt(k + 2));
       return false;
     }
+  }
+
+  /** At `some(` / `ok(` / `err(`: checks whether `pat) =` follows, returning the bound names if so. */
+  private ctorBindPat(): { kind: "some" | "ok" | "err"; xs: Name[]; endIdx: number } | undefined {
+    const t = this.peek();
+    if (t.kind !== "ident" || (t.text !== "some" && t.text !== "ok" && t.text !== "err")) return undefined;
+    if (!this.isSym("(", this.peek2())) return undefined;
+    const at = (k: number) => this.toks[this.i + k];
+    const a2 = at(2);
+    if (!a2) return undefined;
+    if (this.isNameTok(a2) && this.isSym(")", at(3)) && this.isSym("=", at(4))) {
+      return { kind: t.text, xs: [nameOf(a2)], endIdx: this.i + 5 };
+    }
+    if (this.isSym("(", a2)) {
+      const xs: Name[] = [];
+      let k = 3;
+      for (;;) {
+        const nm = at(k);
+        const sep = at(k + 1);
+        if (!nm || !this.isNameTok(nm) || !sep || sep.kind !== "sym") return undefined;
+        xs.push(nameOf(nm));
+        if (sep.text === ",") { k += 2; continue; }
+        if (sep.text === ")") {
+          if (this.isSym(")", at(k + 2)) && this.isSym("=", at(k + 3))) {
+            return { kind: t.text, xs, endIdx: this.i + k + 4 };
+          }
+          return undefined;
+        }
+        return undefined;
+      }
+    }
+    return undefined;
   }
 
   parseLiteral(): Literal {
@@ -611,34 +679,26 @@ class Parser {
       if (e.k === "un" && e.op === "not" && e.a.k === "call") return { l: "not", rel: e.a.f, args: e.a.args, pos: p, start: p, end: e.a.end };
       return { l: "expr", e };
     }
-    if (t.kind === "ident" && this.isSym("=", this.peek2())) {
-      this.advance();
-      this.advance();
-      const e = this.parseExpr();
-      return { l: "bind", x: { name: t.text, start: t.start, end: t.end }, e, pos: p, start: p, end: e.end };
-    }
-    const at = (k: number) => this.toks[this.i + k];
-    if (
-      t.kind === "ident" && t.text === "some" && this.isSym("(", this.peek2()) && at(4) &&
-      at(2).kind === "ident" && this.isSym(")", at(3)) && this.isSym("=", at(4))
-    ) {
-      // some(x) = e
-      this.advance();
-      this.advance();
+    if (this.isNameTok(t) && this.isSym("=", this.peek2())) {
       const x = this.ident();
       this.advance();
-      this.advance();
       const e = this.parseExpr();
-      return { l: "some", x, e, pos: p, start: p, end: e.end };
+      return { l: "bind", x, e, pos: p, start: p, end: e.end };
     }
-    if (t.kind === "ident" && this.isKw("in", this.peek2())) {
+    const cb = this.ctorBindPat();
+    if (cb) {
+      this.i = cb.endIdx;
+      const e = this.parseExpr();
+      return { l: cb.kind, xs: cb.xs, e, pos: p, start: p, end: e.end };
+    }
+    if (this.isNameTok(t) && this.isKw("in", this.peek2())) {
       // x in e: one solution per element of the list e
       const x = this.ident();
       this.advance();
       const e = this.parseExpr();
       return { l: "in", xs: [x], e, pos: p, start: p, end: e.end };
     }
-    if (this.isSym("(") && this.peek2().kind === "ident" && this.namesIn()) {
+    if (this.isSym("(") && this.isNameTok(this.peek2()) && this.namesIn()) {
       // (k, x) in e: the parts of each element
       this.advance();
       const xs = this.sepBy(() => this.ident(), ",");
@@ -729,16 +789,37 @@ class Parser {
     return [d];
   }
 
-  /** One rule of a block, [atom] first in its body. */
-  blockRule(where: string, atom: Expr): Decl {
+  /** One rule (or nested on-block) of a block, [atom] first in its body. */
+  blockRuleOrOn(where: string, atom: Expr): Decl[] {
     const t = this.peek();
-    if ((this.isIdent("on") && this.peek2().kind === "ident") || (this.isIdent("otherwise") && this.isSym("{", this.peek2())) ||
+    if (this.isIdent("on") && this.peek2().kind === "ident") {
+      this.advance();
+      const a = this.parsePrimary();
+      if (a.k !== "call") throw new ParseError(a.pos, Math.max(a.end, a.pos + 1), "on takes one fact, like on say(rid, conn, room, text) { ... }");
+      const simple = (x: Expr): void => {
+        if (x.k === "named") return simple(x.e);
+        if (!(x.k === "var" || x.k === "wild" || x.k === "int" || x.k === "str" || x.k === "bool" || x.k === "unit" || x.k === "rest" ||
+              (x.k === "un" && x.op === "-" && x.a.k === "int")))
+          throw new ParseError(x.pos, Math.max(x.end, x.pos + 1), "the fact of an on block takes names, _ or constants; put conditions in its rules");
+      };
+      a.args.forEach(simple);
+      const inner = this.blockRules(`the block on ${collapse(this.src.slice(a.start, a.end))}`, a, () => {});
+      if (!inner.length) this.fail("this on block has no rules", t);
+      return inner.map((d) => (d.d === "rule" ? { ...d, body: [{ l: "expr" as const, e: atom }, ...d.body], block: where } : d));
+    }
+    if ((this.isIdent("otherwise") && this.isSym("{", this.peek2())) ||
         (this.isIdent("route") && this.peek2().kind === "ident"))
       this.fail(`blocks do not nest: write this one outside ${where}`, t);
     const d = this.parseDecl();
     if (d.d === "rel" && this.isSym("{")) this.fail(`only rules go inside ${where}; write this declaration outside the block`, t);
     if (d.d !== "rule") this.fail(`only rules go inside ${where}; write this declaration outside the block`, t);
-    return { ...d, body: [{ l: "expr", e: atom }, ...d.body], block: where };
+    return [{ ...d, body: [{ l: "expr", e: atom }, ...d.body], block: where }];
+  }
+
+  /** One rule of a block, [atom] first in its body. */
+  blockRule(where: string, atom: Expr): Decl {
+    const ds = this.blockRuleOrOn(where, atom);
+    return ds[0];
   }
 
   /** { rule ... }, each rule with [atom] first in its body */
@@ -748,9 +829,10 @@ class Parser {
     while (!this.isSym("}")) {
       const t = this.peek();
       if (t.kind === "eof") this.fail(`${where} has no closing }`, t);
-      const d = this.blockRule(where, atom);
-      check(d);
-      out.push(d);
+      for (const d of this.blockRuleOrOn(where, atom)) {
+        check(d);
+        out.push(d);
+      }
     }
     this.advance();
     return out;
@@ -884,7 +966,7 @@ class Parser {
         badOk(t);
         this.advance();
         for (const d of this.blockRules(`${where}, a bad request`, bad, checkBad)) tagged.push({ isBad: true, decl: d });
-      } else tagged.push({ isBad: false, decl: this.blockRule(where, view) });
+      } else for (const d of this.blockRuleOrOn(where, view)) tagged.push({ isBad: false, decl: d });
     }
     const anyRaw = tagged.some(({ isBad, decl }) => isBad && declNames(decl).some((x) => rawParams.includes(x.name)));
     const rules = tagged.map(({ isBad, decl }) => {
@@ -931,7 +1013,7 @@ class Parser {
       this.expanded = sub.expanded;
       if (sub.peek().kind !== "eof") sub.fail(`unexpected ${showToken(sub.peek())} in ${name.name}'s block`);
       const allowed = (x: Decl): boolean =>
-        ["key", "keep", "rebuild", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
+        ["key", "keep", "rebuild", "transient", "prefer", "limit", "share", "partition", "own", "answers", "prop", "init"].includes(x.d) ||
         (x.d === "checked" && allowed(x.inner));
       if (!allowed(d)) this.fail("this does not go in a relation's block", first);
       if (d.d === "prop") {
@@ -967,7 +1049,7 @@ class Parser {
         return [k, ...this.relationItem(name, cols, first, rest)];
       return [k, nm, sym("("), ...colToks, sym(")"), sym("=>"), ...rest];
     }
-    if (is(k, "ident", "keep", "rebuild", "limit", "share", "partition")) return [k, nm, ...rest];
+    if (is(k, "ident", "keep", "rebuild", "transient", "limit", "share", "partition")) return [k, nm, ...rest];
     if (is(k, "ident", "prefer") && rest.length) return [k, rest[0], nm, ...rest.slice(1)];
     if (is(k, "ident", "own") && is(rest[0], "sym", "(")) return [k, nm, ...rest];
     if (is(k, "ident", "own") && is(rest[0], "kw", "by") && is(rest[2], "sym", "(")) {
@@ -1449,11 +1531,11 @@ class Parser {
       const kw = nameOf(this.advance());
       return this.ruleRest(p, true, this.parseHead(), { kind: t.text as UpdateKind, kw });
     }
-    if ((this.isIdent("keep") || this.isIdent("rebuild")) && peek2Ident) {
+    if ((this.isIdent("keep") || this.isIdent("rebuild") || this.isIdent("transient")) && peek2Ident) {
       this.advance();
       const name = this.ident();
       this.expectSym(".");
-      return done({ d: t.text === "keep" ? "keep" : "rebuild", name });
+      return done({ d: t.text === "keep" ? "keep" : t.text === "rebuild" ? "rebuild" : "transient", name });
     }
     if (this.isIdent("prefer") && (word2 === "delete" || word2 === "update")) {
       this.advance();
@@ -1794,8 +1876,8 @@ export function declNames(d: Decl): Name[] {
   if (d.head.agg) ex(d.head.agg);
   for (const l of d.body) {
     if (l.l === "not") l.args.forEach(ex);
-    else if (l.l === "bind" || l.l === "some") { acc.push(l.x); ex(l.e); }
-    else if (l.l === "in") { acc.push(...l.xs); ex(l.e); }
+    else if (l.l === "bind") { acc.push(l.x); ex(l.e); }
+    else if (l.l === "some" || l.l === "ok" || l.l === "err" || l.l === "in") { acc.push(...l.xs); ex(l.e); }
     else ex(l.e);
   }
   return acc;

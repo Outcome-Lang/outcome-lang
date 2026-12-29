@@ -61,6 +61,8 @@ let tokenize (src : string) : (token * pos) array =
   let toks = ref [] in
   let line = ref 1 and bol = ref 0 in
   let i = ref 0 in
+  (* Strip UTF-8 BOM (EF BB BF) if present, common on Windows editors/PowerShell *)
+  if n >= 3 && src.[0] = '\xef' && src.[1] = '\xbb' && src.[2] = '\xbf' then (i := 3; bol := 3);
   let pos_at k = { line = !line; col = k - !bol + 1 } in
   let emit t p = toks := (t, p) :: !toks in
   let is_ident_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_' in
@@ -151,6 +153,14 @@ let tokenize (src : string) : (token * pos) array =
          | '"' ->
              incr i;
              while !i < n && src.[!i] <> '"' do
+               if src.[!i] = '\\' then incr i;
+               if !i < n && src.[!i] = '\n' then (incr line; bol := !i + 1);
+               incr i
+             done
+         | '\'' when !depth > 1 ->
+             (* Single-quoted OL strings inside {...} interpolations; raw HTML text at depth 1 allows apostrophes *)
+             incr i;
+             while !i < n && src.[!i] <> '\'' do
                if src.[!i] = '\\' then incr i;
                if !i < n && src.[!i] = '\n' then (incr line; bol := !i + 1);
                incr i

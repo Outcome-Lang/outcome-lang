@@ -30,7 +30,9 @@ let rec eval_pat (p : Elab.program) (e : expr) : C.value option =
   | EUnit -> Some C.VUnit
   | EUn ("-", { e = EInt z; _ }) -> Some (C.VInt (Z.neg z))
   | ENil _ -> Some C.VNil
-  | ENone _ -> Some (C.VInl C.VUnit)
+  | ENone _ | ENoneInfer -> Some (C.VInl C.VUnit)
+  | EOk (_, a) | EOkInfer a -> Option.map (fun v -> C.VInl v) (eval_pat p a)
+  | EErr (_, a) | EErrInfer a -> Option.map (fun v -> C.VInr v) (eval_pat p a)
   | ECall ("some", [ a ]) -> Option.map (fun v -> C.VInr v) (eval_pat p a)
   | ECall ("Text", [ a ]) | ECall ("raw", [ a ]) -> eval_pat p a
   | ECall (f, [ a ]) when List.mem_assoc f p.Elab.nominal_tys -> eval_pat p a

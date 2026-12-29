@@ -93,6 +93,67 @@ let () = if Array.exists (( = ) "--stopgap") Sys.argv then Elab.stopgap := true
 
 (* --check-overflow: prove all integer arithmetic stays within Wasm 62-bit range [-2^62, 2^62 - 1] *)
 let () = if Array.exists (( = ) "--check-overflow") Sys.argv then Elab.check_overflow := true
+let () = if Array.exists (( = ) "--strict") Sys.argv then Elab.strict_mode := true
+let json_output = Array.exists (( = ) "--json") Sys.argv
+let profile_output = Array.exists (( = ) "--profile") Sys.argv
+
+let json_escape s =
+  let b = Buffer.create (String.length s + 8) in
+  Buffer.add_char b '"';
+  String.iter
+    (function
+      | '"' -> Buffer.add_string b "\\\""
+      | '\\' -> Buffer.add_string b "\\\\"
+      | '\n' -> Buffer.add_string b "\\n"
+      | '\r' -> Buffer.add_string b "\\r"
+      | '\t' -> Buffer.add_string b "\\t"
+      | c when Char.code c < 32 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.add_char b '"';
+  Buffer.contents b
+
+let emit_json_error ~file (pos : Ast.pos) (msg : string) =
+  let errs =
+    match !Ast.all_errors with
+    | [] -> [ (pos, msg) ]
+    | xs -> xs
+  in
+  let err_json =
+    List.map
+      (fun ((p : Ast.pos), m) ->
+        let f = match Ast.file_of p with Some mf -> mf | None -> file in
+        Printf.sprintf "{\"file\":%s,\"line\":%d,\"col\":%d,\"message\":%s}"
+          (json_escape f) (Ast.line_in p) p.col (json_escape (Ast.readable m)))
+      errs
+  in
+  let warns =
+    List.rev_map
+      (fun ((q : Ast.pos), m) ->
+        let wf = match Ast.file_of q with Some mf -> mf | None -> file in
+        Printf.sprintf "{\"file\":%s,\"line\":%d,\"col\":%d,\"message\":%s}"
+          (json_escape wf) (Ast.line_in q) q.col (json_escape (Ast.readable m)))
+      !Ast.warnings
+  in
+  Printf.printf
+    "{\"ok\":false,\"file\":%s,\"errors\":[%s],\"warnings\":[%s]}\n%!"
+    (json_escape file) (String.concat "," err_json) (String.concat "," warns)
+
+let emit_json_ok ~file (p : Elab.program) =
+  let warns =
+    List.rev_map
+      (fun ((q : Ast.pos), m) ->
+        let wf = match Ast.file_of q with Some mf -> mf | None -> file in
+        Printf.sprintf "{\"file\":%s,\"line\":%d,\"col\":%d,\"message\":%s}"
+          (json_escape wf) (Ast.line_in q) q.col (json_escape (Ast.readable m)))
+      !Ast.warnings
+  in
+  let strs xs = String.concat "," (List.map (fun s -> json_escape (Ast.readable s)) xs) in
+  let props = List.map (fun ((d : Ast.prop_decl), _) -> d.ptext) p.Elab.prop_report in
+  Printf.printf
+    "{\"ok\":true,\"file\":%s,\"errors\":[],\"warnings\":[%s],\"proved\":{\"properties\":[%s],\"keys_and_answers\":[%s],\"div_warnings\":[%s],\"overflow_warnings\":[%s]}}\n%!"
+    (json_escape file) (String.concat "," warns) (strs props) (strs p.Elab.keys_report)
+    (strs p.Elab.div_report) (strs p.Elab.overflow_report)
 
 (* The program's new text, beside its file and renamed (through a link, to what
    it names): a stop halfway leaves the source as it was *)
@@ -105,7 +166,10 @@ let apply_fixes file (fixes : (Ast.pos * string * Elab.fix_kind) list) =
   let starts = ref [ 0 ] in
   String.iteri (fun i c -> if c = '\n' then starts := (i + 1) :: !starts) src;
   let starts = Array.of_list (List.rev !starts) in
-  let offset (p : Ast.pos) = starts.(p.line - 1) + p.col - 1 in
+  let offset (p : Ast.pos) =
+    let ln = Ast.line_in p in
+    starts.(ln - 1) + p.col - 1
+  in
   (* from the end, so earlier offsets stay right *)
   let sorted = List.sort (fun (a, _, _) (b, _, _) -> compare (offset b) (offset a)) fixes in
   let out =
@@ -118,23 +182,31 @@ let apply_fixes file (fixes : (Ast.pos * string * Elab.fix_kind) list) =
   replace_source file out;
   List.iter
     (fun ((p : Ast.pos), text, _) ->
-      let shown = if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2) else String.trim text in
-      Printf.printf "%s:%d: fixed: added `%s`\n%!" file p.line shown)
+      let shown =
+        if String.starts_with ~prefix:", " text then String.sub text 2 (String.length text - 2)
+        else if String.starts_with ~prefix:" :- " text then String.sub text 4 (String.length text - 4)
+        else String.trim text
+      in
+      Printf.printf "%s:%d: fixed: added `%s`\n%!" file (Ast.line_in p) shown)
     (List.rev sorted)
 
 let fresh = Array.exists (( = ) "--fresh") Sys.argv
 
 (* what the proof cache did for the last program compiled *)
 let cache_note = ref ""
+let last_compile_wall = ref 0.
 
-let rec compile ?(round = 1) ?orig_src file =
-  let orig_src = match orig_src with Some s -> s | None -> read_file file in
+let rec compile ?(round = 1) ?(orig_files = Hashtbl.create 4) file =
+  if not (Hashtbl.mem orig_files file) then Hashtbl.add orig_files file (read_file file);
   Proofcache.start ~sandbox:!Elab.sandbox ~fresh file;
+  let wall0 = Unix.gettimeofday () in
   try
     let p = Elab.with_mem_limit (fun () -> Elab.compile ~file (read_file file)) in
-    List.iter
-      (fun (q, msg) -> Printf.eprintf "%s: warning: %s\n%!" (Ast.where file q) (Ast.readable msg))
-      (List.rev !Ast.warnings);
+    last_compile_wall := Unix.gettimeofday () -. wall0;
+    if not json_output then
+      List.iter
+        (fun (q, msg) -> Printf.eprintf "%s: warning: %s\n%!" (Ast.where file q) (Ast.readable msg))
+        (List.rev !Ast.warnings);
     Proofcache.finish ();
     let reused, checked = Proofcache.stats () in
     cache_note :=
@@ -143,37 +215,70 @@ let rec compile ?(round = 1) ?orig_src file =
     p
   with
   | Elab.Out_of_memory_limit | Out_of_memory ->
-      Printf.eprintf
-        "%s: ol check stopped: it needed more than %d MB while working on: %s (the memory limit; OL_CHECK_MB or --check-mb N allows more). Make that part smaller, or split it into views.
-"
-        file !Elab.check_mb !Elab.doing;
+      let msg =
+        Printf.sprintf "ol check stopped: it needed more than %d MB while working on: %s (the memory limit; OL_CHECK_MB or --check-mb N allows more). Make that part smaller, or split it into views."
+          !Elab.check_mb !Elab.doing
+      in
+      if json_output then emit_json_error ~file { Ast.line = 1; col = 1 } msg
+      else Printf.eprintf "%s: %s\n" file msg;
       exit 1
   | Ast.Error (p, msg) ->
-    (* the file's own fixes (Elab.compile names its positions file 0), not a module's *)
-    let own =
-      List.filter (fun ((q : Ast.pos), _, _) -> match Ast.file_of q with None -> true | Some f -> f = file) !Elab.fixes
+    (* Apply fixes across the main file and any local `use`d module files (never stdlib outside workspace unless writable) *)
+    let resolve_fix_file f =
+      if not (Filename.is_relative f) && Sys.file_exists f then Some f
+      else
+        let rel = Filename.concat (Filename.dirname file) f in
+        if Sys.file_exists rel then Some rel
+        else if Sys.file_exists f then Some f
+        else List.find_opt (fun u -> Sys.file_exists u && (u = f || Filename.basename u = Filename.basename f)) !Elab.modules_used
     in
-    let has_narrowing = List.exists (fun (_, _, k) -> k = Elab.FixNarrowing) own in
-    if fix && own <> [] && round <= 20 then begin
+    let by_file = Hashtbl.create 4 in
+    List.iter
+      (fun (((q : Ast.pos), _, _) as entry) ->
+        let target_opt = match Ast.file_of q with Some f -> resolve_fix_file f | None -> Some file in
+        match target_opt with
+        | Some target when Sys.file_exists target ->
+            let prev = Option.value ~default:[] (Hashtbl.find_opt by_file target) in
+            Hashtbl.replace by_file target (entry :: prev)
+        | _ -> ())
+      !Elab.fixes;
+    let all_fixes = Hashtbl.fold (fun _ v acc -> v @ acc) by_file [] in
+    let has_narrowing = List.exists (fun (_, _, k) -> k = Elab.FixNarrowing) all_fixes in
+    if fix && all_fixes <> [] && round <= 20 then begin
       if has_narrowing && not allow_narrowing then begin
-        Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
-        Printf.eprintf
-          "%s: refused to apply --fix automatically: the suggested edit narrows a rule's domain (silently dropping inputs/facts that break the invariant). Handle the failure case explicitly, pass --fix --allow-narrowing to apply the narrowing guard anyway, or pass --fix --stopgap to add an explicit input contract.\n"
-          file;
+        if json_output then emit_json_error ~file p msg
+        else begin
+          Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
+          Printf.eprintf
+            "%s: refused to apply --fix automatically: the suggested edit narrows a rule's domain (silently dropping inputs/facts that break the invariant). Handle the failure case explicitly, pass --fix --allow-narrowing to apply the narrowing guard anyway, or pass --fix --stopgap to add an explicit input contract.\n"
+            file
+        end;
         exit 1
       end
       else begin
-        apply_fixes file own;
-        compile ~round:(round + 1) ~orig_src file
+        Hashtbl.iter
+          (fun target fs ->
+            if not (Hashtbl.mem orig_files target) then Hashtbl.add orig_files target (read_file target);
+            apply_fixes target fs)
+          by_file;
+        compile ~round:(round + 1) ~orig_files file
       end
     end
     else begin
-      if fix && round > 1 && read_file file <> orig_src then begin
-        (* A narrowing fix broke a downstream obligation (e.g. answers totality): restore original file *)
-        replace_source file orig_src;
-        Printf.eprintf "%s: rolled back --fix because the resulting program still failed verification:\n" file
+      if fix && round > 1 then begin
+        let restored = ref false in
+        Hashtbl.iter
+          (fun target orig ->
+            if Sys.file_exists target && read_file target <> orig then begin
+              replace_source target orig;
+              restored := true
+            end)
+          orig_files;
+        if !restored && not json_output then
+          Printf.eprintf "%s: rolled back --fix because the resulting program still failed verification:\n" file
       end;
-      Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
+      if json_output then emit_json_error ~file p msg
+      else Printf.eprintf "%s: %s\n" (Ast.where file p) (Ast.readable msg);
       exit 1
     end
 
@@ -397,75 +502,87 @@ let summary ?(indent = "") ?(cache = "") (p : Elab.program) =
   else
     List.iter
       (fun ((pos : Ast.pos), (f : Bounds.failure)) ->
-        pr "warning: line %d: no bound on this rule's cost%s; a sandbox refuses it\n" pos.line
-          (match f.Bounds.acc with
-           | Some a ->
+        pr "warning: line %s: no bound on this rule's cost%s; a sandbox refuses it\n" (Ast.show_line pos)
+          (match (f.Bounds.op, f.Bounds.acc) with
+           | Some op, _ -> Printf.sprintf " (it calls `%s(...)`, which has no static cost bound)" op
+           | None, Some a ->
                Printf.sprintf " (a fold can make its accumulator %s more than a fixed amount bigger at each step)"
                  (Bounds.visible a)
-           | None -> ""))
+           | None, None -> ""))
       unbounded;
   if !show_tick_bound then Option.iter (Server.tick_report p) !Server.sandbox_limits;
   if !show_bounds then
     List.iter
       (fun ((r : Oc_core.rule), (pos : Ast.pos), b) ->
         match b with
-        | Ok (c, names) -> pr "  %-4d %s: %s\n" pos.line r.Oc_core.head (Bounds.show c names)
+        | Ok (c, names) -> pr "  %-8s %s: %s\n" (Ast.show_line pos) r.Oc_core.head (Bounds.show c names)
         | Error _ -> ())
       bounds;
   if p.Elab.input_report <> [] || p.Elab.input_keys <> [] then begin
     pr "input contracts (validated before evaluation):\n";
-    List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.input_report;
+    List.iter (fun (d : Ast.prop_decl) -> pr "  %-8s %s\n" (Ast.show_line d.ppos) d.ptext) p.Elab.input_report;
     List.iter (fun (r, _) -> pr "       checked input key %s\n" r) p.Elab.input_keys
   end;
   if p.Elab.contract_report <> [] then begin
     pr "contracts of what ports send (a message that breaks one is dropped on entry, Platform.inputs_of):\n";
-    List.iter (fun (d : Ast.prop_decl) -> pr "  %-4d %s\n" d.ppos.line d.ptext) p.Elab.contract_report
+    List.iter (fun (d : Ast.prop_decl) -> pr "  %-8s %s\n" (Ast.show_line d.ppos) d.ptext) p.Elab.contract_report
   end;
   if p.Elab.inferred <> [] then begin
     pr "inferred of views, and proved:\n";
-    List.iter (fun l -> pr "       %s\n" l) p.Elab.inferred
+    List.iter (fun l -> pr "       %s\n" (Ast.readable l)) p.Elab.inferred
   end;
   if p.Elab.prop_report <> [] then begin
     pr "proved for every run:\n";
     List.iter
       (fun ((d : Ast.prop_decl), n) ->
-        pr "  %-4d %s   (%d rule%s)\n" d.ppos.line d.ptext n (if n = 1 then "" else "s"))
+        pr "  %-8s %s   (%d rule%s)\n" (Ast.show_line d.ppos) d.ptext n (if n = 1 then "" else "s"))
       p.Elab.prop_report
   end;
-  List.iter (fun l -> pr "%s\n" l) p.Elab.part_report;
+  List.iter (fun l -> pr "%s\n" (Ast.readable l)) p.Elab.part_report;
   if p.Elab.keys_report <> [] then begin
     pr "keys and answers:\n";
-    List.iter (fun l -> pr "       %s\n" l) p.Elab.keys_report
+    List.iter (fun l -> pr "       %s\n" (Ast.readable l)) p.Elab.keys_report
   end;
   (* the cost of proving: the total, and any proof slow enough to watch *)
   (let total = List.fold_left (fun a (_, t) -> a +. t) 0. p.Elab.check_times in
    let slow_after = match Sys.getenv_opt "OL_SLOW_SECS" with Some s -> float_of_string s | None -> 2.0 in
    let slow = List.filter (fun (_, t) -> t >= slow_after) p.Elab.check_times in
    pr "proofs took %.1f s of CPU%s%s\n" total
-     (match p.Elab.check_times with (l, t) :: _ when t >= 0.05 -> Printf.sprintf " (slowest: %s, %.1f s)" l t | _ -> "")
+     (match p.Elab.check_times with (l, t) :: _ when t >= 0.05 -> Printf.sprintf " (slowest: %s, %.1f s)" (Ast.readable l) t | _ -> "")
      cache;
    List.iter
      (fun (l, t) ->
-       pr "WARNING: slow proof: %s took %.1f s of CPU (more rules or || make it grow fast; timings vary with load)\n" l t)
+       pr "WARNING: slow proof: %s took %.1f s of CPU (more rules or || make it grow fast; timings vary with load)\n" (Ast.readable l) t)
      slow);
   (let n = unproved p in
    if n > 0 then
      pr "WARNING: %d outcome%s NOT proved; checked on every tick instead, where a failure rolls the tick back with a 500 (--strict rejects this)\n"
        n (if n = 1 then "" else "s"));
-  List.iter (fun l -> pr "WARNING: %s (--strict rejects this)\n" l) p.Elab.div_report;
-  List.iter (fun l -> pr "WARNING: %s (--check-overflow rejects this)\n" l) p.Elab.overflow_report;
-  List.iter (fun (u, l) -> if u then pr "WARNING: not declared: %s (ol check --report lists every requirement)\n" l) p.Elab.requirements;
+  List.iter (fun l -> pr "WARNING: %s (--strict rejects this)\n" (Ast.readable l)) p.Elab.div_report;
+  List.iter (fun l -> pr "WARNING: %s (--check-overflow rejects this)\n" (Ast.readable l)) p.Elab.overflow_report;
+  List.iter (fun (u, l) -> if u then pr "WARNING: not declared: %s (ol check --report lists every requirement)\n" (Ast.readable l)) p.Elab.requirements;
   if p.Elab.live_report <> [] then begin
     pr
       "proved to happen (theories/Live.v; by the first tick at or after the deadline, of the event named, that commits: on clock, the platform sends one every second; otherwise only an event makes one come):\n";
-    List.iter (fun l -> pr "       %s\n" l) p.Elab.live_report
+    List.iter (fun l -> pr "       %s\n" (Ast.readable l)) p.Elab.live_report
   end;
   if p.Elab.next_report <> [] then begin
     pr "proved across ticks (each new state, against the tick that made it):\n";
     List.iter
       (fun ((d : Ast.prop_decl), n) ->
-        pr "  %-4d %s   (%d rule%s)\n" d.ppos.line d.ptext n (if n = 1 then "" else "s"))
+        pr "  %-8s %s   (%d rule%s)\n" (Ast.show_line d.ppos) d.ptext n (if n = 1 then "" else "s"))
       p.Elab.next_report
+  end;
+  if profile_output then begin
+    let total_cpu = List.fold_left (fun a (_, t) -> a +. t) 0. p.Elab.check_times in
+    let reused, checked = Proofcache.stats () in
+    pr "profile: wall=%.2fs, proof_cpu=%.2fs, non_proof_wall=%.2fs, cache=%d reused / %d checked, rules=%d\n"
+      !last_compile_wall total_cpu (max 0. (!last_compile_wall -. total_cpu)) reused checked (List.length p.Elab.rules_at);
+    let top = List.filteri (fun i _ -> i < 20) p.Elab.check_times in
+    if top <> [] then begin
+      pr "  slowest proofs:\n";
+      List.iter (fun (l, t) -> pr "    %7.3fs  %s\n" t (Ast.readable l)) top
+    end
   end
 
 (* The client program a server serves, compiled and checked like the server,
@@ -538,7 +655,7 @@ let replay_run (p : Elab.program) (r : Devtools.recording) =
 
 let help_text =
   Printf.sprintf
-{|ol %s — Outcome Lang compiler, verifier, and runtime
+{|ol %s -- Outcome Lang compiler, verifier, and runtime
 
 Usage:
   ol check FILE [OPTIONS]
@@ -568,6 +685,8 @@ Common options:
 
 Check options:
   --report                Print requirements coverage table
+  --json                  Emit structured JSON diagnostics and summary
+  --profile               Print wall-clock, proof-CPU, and cache profile breakdown
   --show-core             Print translated core program and properties
   --estimate              Predict proof cost without running proofs
   --bounds                Print per-rule symbolic cost bounds
@@ -763,10 +882,36 @@ let () =
   in
   hosts (Array.to_list Sys.argv);
   if Array.exists (( = ) "--accept-db-loss") Sys.argv then Unix.putenv "OL_DB_ACCEPT_LOSS" "1";
+  (* Normalize CLI arguments so flags may appear before or after FILE on
+     single-file / two-file subcommands (`ol check --strict app.ol`, etc.). *)
+  let val_taking_flags =
+    [ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb";
+      "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit";
+      "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib"; "--memory-limit-mib";
+      "--port"; "--db"; "--record"; "--workers"; "--bind"; "--host"; "--hosts";
+      "--tls-cert"; "--tls-key"; "--admitted"; "--cert"; "--remote-workers"; "--worker-key";
+      "--listen"; "--key-file"; "--idle-seconds"; "--max-warm"; "--against"; "--timeout" ]
+  in
+  let reorder_args xs =
+    let rec split pos flags = function
+      | [] -> List.rev pos @ List.rev flags
+      | k :: v :: r when List.mem k val_taking_flags -> split pos (v :: k :: flags) r
+      | k :: r when String.length k > 0 && k.[0] = '-' -> split pos (k :: flags) r
+      | a :: r -> split (a :: pos) flags r
+    in
+    split [] [] xs
+  in
+  let argv_list =
+    match Array.to_list Sys.argv with
+    | prog :: "gen" :: kind :: rest -> prog :: "gen" :: kind :: reorder_args rest
+    | prog :: (("check" | "run" | "verify" | "worker" | "instances" | "replay") as cmd) :: rest ->
+        prog :: cmd :: reorder_args rest
+    | other -> other
+  in
   (* --secret NAME=HOST, for ol run, and for ol check of what it will run: a
      secret the operator gives the program, for one host. A sandboxed program
      that runs gets no others. *)
-  (match Array.to_list Sys.argv with
+  (match argv_list with
    | _ :: (("run" | "check") as cmd) :: _ :: rest ->
        let rec grants = function
          | "--secret" :: g :: r -> (
@@ -785,7 +930,7 @@ let () =
     prerr_endline "--sandbox runs only proved programs, so it does not combine with --dev";
     exit 2
   end;
-  (match Array.to_list Sys.argv with
+  (match argv_list with
    | _ :: "gen" :: _ :: file :: _ | _ :: ("check" | "run" | "worker" | "replay") :: file :: _ when check_secs > 0. ->
        (try
           Deadline.start ~seconds:check_secs
@@ -793,7 +938,7 @@ let () =
                file check_secs (if !Elab.sandbox then " of a sandbox" else ""))
         with Failure e -> prerr_endline e; exit 2)
    | _ -> ());
-  match Array.to_list Sys.argv with
+  match argv_list with
   | _ :: "fmt" :: rest ->
       let check_only = ref false and write_in_place = ref false and paths = ref [] in
       List.iter
@@ -941,23 +1086,34 @@ let () =
       if List.length es > 30 then Printf.printf "  ... and %d cheaper ones\n" (List.length es - 30)
   | _ :: "check" :: file :: rest ->
       validate_flags ~cmd:"ol check"
-        ~bool_flags:[ "--strict"; "--strict-bounds"; "--check-overflow"; "--fix"; "--allow-narrowing"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission" ]
+        ~bool_flags:[ "--strict"; "--strict-bounds"; "--check-overflow"; "--fix"; "--allow-narrowing"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission"; "--json"; "--profile" ]
         ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
         rest;
       Genwasm.with_admission_gc (fun () ->
       let p = compile file in
       (* what the verified checker said of each obligation, for --emit-admitted *)
       let server_proofs = Proofcache.snapshot () in
-      summary ~cache:!cache_note p;
-      cost_report file p;
-      if List.mem "--show-core" rest then show_core p;
-      if List.mem "--report" rest then begin
-        (* what the program says of its state and requests, and what it leaves unsaid *)
-        print_endline "requirements (proved, checked on every tick, or NOT DECLARED):";
-        List.iter (fun (_, l) -> Printf.printf "  %s\n" l) p.Elab.requirements
+      if json_output then begin
+        if List.mem "--strict" rest && (unproved p > 0 || p.Elab.div_report <> [] || (!Elab.check_overflow && p.Elab.overflow_report <> [])) then begin
+          emit_json_error ~file { Ast.line = 1; col = 1 }
+            (Printf.sprintf "--strict rejected %d unproved outcome(s), %d div warning(s), %d overflow warning(s)"
+               (unproved p) (List.length p.Elab.div_report) (List.length p.Elab.overflow_report));
+          exit 1
+        end;
+        emit_json_ok ~file p
+      end
+      else begin
+        summary ~cache:!cache_note p;
+        cost_report file p;
+        if List.mem "--show-core" rest then show_core p;
+        if List.mem "--report" rest then begin
+          (* what the program says of its state and requests, and what it leaves unsaid *)
+          print_endline "requirements (proved, checked on every tick, or NOT DECLARED):";
+          List.iter (fun (_, l) -> Printf.printf "  %s\n" (Ast.readable l)) p.Elab.requirements
+        end
       end;
-      if List.mem "--strict" rest then strict file p
-      else if !Elab.check_overflow && p.Elab.overflow_report <> [] then begin
+      if not json_output && List.mem "--strict" rest then strict file p
+      else if (not json_output) && !Elab.check_overflow && p.Elab.overflow_report <> [] then begin
         Printf.eprintf "%s: --check-overflow: %d arithmetic operation%s not proved within Wasm 62-bit range:\n"
           file (List.length p.Elab.overflow_report) (if List.length p.Elab.overflow_report = 1 then "" else "s");
         List.iter (fun l -> Printf.eprintf "  %s\n" l) p.Elab.overflow_report;

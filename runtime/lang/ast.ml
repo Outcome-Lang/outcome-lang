@@ -17,6 +17,13 @@ let show_pos p =
   | Some f -> Printf.sprintf "%s:%d:%d" f (line_in p) p.col
   | None -> Printf.sprintf "%d:%d" p.line p.col
 
+let show_line p =
+  if p.line < module_lines then string_of_int p.line
+  else
+    match file_of p with
+    | Some f -> Printf.sprintf "%d of %s" (line_in p) f
+    | None -> string_of_int (line_in p)
+
 (* "FILE:LINE:COL" for an error in [file] (or in a module it uses) *)
 let where (file : string) (p : pos) = match file_of p with Some _ -> show_pos p | None -> file ^ ":" ^ show_pos p
 
@@ -41,6 +48,10 @@ let readable (msg : string) =
   Buffer.contents b
 
 exception Error of pos * string
+
+(* When multi-error recovery collects multiple diagnostics in one pass, all of
+   them are recorded here in source order (for `ol check --json` and editors). *)
+let all_errors : (pos * string) list ref = ref []
 
 let error pos fmt = Printf.ksprintf (fun msg -> raise (Error (pos, msg))) fmt
 
@@ -106,18 +117,21 @@ and expr_desc =
   | EWith of expr * (string * expr) list (* r with (title: "y"): r, some fields changed *)
   | EField of expr * string (* r.title *)
   | ENone of sty (* none<T> *)
+  | ENoneInfer (* none, element type inferred from context *)
   | EMatch of expr * expr * string * expr (* match e with none => a | some(x) => b *)
   | EMatchCases of expr * (string * string list * expr * pos) list
       (* match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: by cases, every
          case once (Elab.match_plan) *)
   | EOk of sty * expr (* ok<E>(x): a result<T, E> *)
   | EErr of sty * expr (* err<T>(e): a result<T, E> *)
+  | EOkInfer of expr (* ok(x), error type inferred from context *)
+  | EErrInfer of expr (* err(e), ok type inferred from context *)
 
 let map_expr_children ?(rn = Fun.id) r (e : expr) : expr =
   let d =
     match e.e with
     | EVar x -> EVar (rn x)
-    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ -> e.e
+    | EInt _ | EStr _ | EBool _ | EUnit | EWild | ERest | ENil _ | ENone _ | ENoneInfer -> e.e
     | ENamed (c, a) -> ENamed (c, r a)
     | ECall (f, args) -> ECall (f, List.map r args)
     | EBin (o, a, b) -> EBin (o, r a, r b)
@@ -136,13 +150,17 @@ let map_expr_children ?(rn = Fun.id) r (e : expr) : expr =
     | EMatchCases (a, cs) -> EMatchCases (r a, List.map (fun (c, xs, b, p) -> (c, List.map rn xs, r b, p)) cs)
     | EOk (t, a) -> EOk (t, r a)
     | EErr (t, a) -> EErr (t, r a)
+    | EOkInfer a -> EOkInfer (r a)
+    | EErrInfer a -> EErrInfer (r a)
   in
   { e with e = d }
 
 type literal =
   | LNot of string * expr list * pos
   | LBind of string * expr * pos
-  | LSome of string * expr * pos (* some(x) = e: e is some(v), and x is v *)
+  | LSome of string list * expr * pos (* some(x) = e or some((a, b)) = e *)
+  | LOk of string list * expr * pos (* ok(x) = e or ok((a, b)) = e *)
+  | LErr of string list * expr * pos (* err(e) = expr *)
   | LIn of string list * expr * pos
       (* [x in e], [(k, x) in e]: one solution per element of the list e (a tuple's parts named) *)
   | LExpr of expr (* an atom if it calls a relation, otherwise a guard *)
@@ -164,7 +182,7 @@ type titem =
   | TTextExpr of expr
   | TFor of literal list * titem list (* {for literals} ... {/for}: once per solution *)
   | TWith of literal list * titem list (* {with literals} ... {/with}: at most once *)
-  | TIf of expr * titem list (* {if cond} ... {/if}: at most once *)
+  | TIf of expr * titem list * titem list (* {if cond} ... [{else} ...] {/if}: at most once *)
 
 and telem = {
   tag : string;
@@ -199,6 +217,7 @@ type decl =
          relation with a key, which [keep R.] carries over (Elab.desugar_updates) *)
   | DKeep of string * pos (* [keep R.] *)
   | DRebuild of string * pos (* [rebuild R.]: untouched facts are dropped *)
+  | DTransient of string * pos (* [transient R.]: in-memory-only state, never written to SQLite/disk *)
   | DPrefer of string * string * pos (* [prefer delete R.] / [prefer update R.] *)
   | DOwn of string * string list * string * string list * string * pos
       (* [own agent(id) by tab(id).]: the owned relation and its columns, the owner and its
@@ -371,9 +390,9 @@ let spans : (int * int, string) Hashtbl.t = Hashtbl.create 64
 
 let span_of (p : pos) = Hashtbl.find_opt spans (p.line, p.col)
 
-(* Where each rule's closing "." is, by the rule's head position (for fixes
-   that add a literal to a rule's body). *)
-let rule_ends : (int * int, pos) Hashtbl.t = Hashtbl.create 64
+(* Where each rule's closing "." is, and whether it already has a ":-" body,
+   by the rule's head position (for fixes that add a literal to a rule's body). *)
+let rule_ends : (int * int, pos * bool) Hashtbl.t = Hashtbl.create 64
 
 (* a path into a JSON body, as written: key.key[0] *)
 let show_jpath (p : jstep list) =

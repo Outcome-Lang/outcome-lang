@@ -497,6 +497,14 @@ Extract Constant strs_of =>
      | VNil -> Some (List.rev acc)
      | VCons (VStr s, t) -> go (s :: acc) t
      | _ -> None in go [] v)".
+(* Tail-recursive list/value conversions and value sorting so browser/Worker
+   ticks with 16k+ facts or collected elements never overflow the JS stack. *)
+Extract Constant Order.list_to_value =>
+  "(fun l -> List.fold_left (fun acc v -> VCons (v, acc)) VNil (List.rev l))".
+Extract Constant Rules.elems =>
+  "(fun v -> let rec go acc = function VCons (h, t) -> go (h :: acc) t | _ -> List.rev acc in go [] v)".
+Extract Constant Order.canon =>
+  "(fun l -> if vsorted_b l then l else List.sort_uniq (fun a b -> match value_cmp a b with Lt -> -1 | Eq -> 0 | Gt -> 1) l)".
 Extract Constant char_count =>
   "(fun s -> let n = ref 0 in String.iter (fun c -> let b = Char.code c in if b < 128 || b > 191 then incr n) s; !n)".
 

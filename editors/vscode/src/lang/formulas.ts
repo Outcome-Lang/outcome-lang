@@ -204,8 +204,9 @@ export function checkOneSided(alts: BodyLit[][], head: Expr[], isRel: (f: string
   const binds = (bound: string[], l: BodyLit): string[] => {
     if (l.l === "expr" && l.e.k === "call" && isRel(l.e.f.name))
       return l.e.args.map(plain).filter((x): x is string => !!x && !bound.includes(x));
-    if ((l.l === "bind" || l.l === "some") && !bound.includes(l.x.name)) return [l.x.name];
-    if (l.l === "in") return l.xs.map((x) => x.name).filter((x) => !bound.includes(x));
+    if (l.l === "bind" && !bound.includes(l.x.name)) return [l.x.name];
+    if (l.l === "some" || l.l === "ok" || l.l === "err" || l.l === "in")
+      return l.xs.map((x) => x.name).filter((x) => x !== "_" && !bound.includes(x));
     return [];
   };
   const uses = (l: BodyLit): { name: string; at: Expr }[] => {

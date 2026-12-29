@@ -72,9 +72,17 @@ let of_js (t : C.ty) (x : Js.Unsafe.any) : C.value =
   | C.TBool -> C.VBool (Js.to_bool (Js.Unsafe.coerce x))
   | _ -> fail "only int, str and bool values can come from JavaScript"
 
+let row_to_js (vs : C.value list) =
+  let n = List.length vs in
+  let arr = Array.make n (Js.Unsafe.inject Js.undefined) in
+  List.iteri (fun i v -> arr.(i) <- to_js v) vs;
+  Js.array arr
+
 let rows_to_js (rows : C.value list list) : Js.Unsafe.any =
-  Js.Unsafe.inject
-    (Js.array (Array.of_list (List.map (fun vs -> Js.array (Array.of_list (List.map to_js vs))) rows)))
+  let n = List.length rows in
+  let arr = Array.make n (Js.array [||]) in
+  List.iteri (fun i vs -> arr.(i) <- row_to_js vs) rows;
+  Js.Unsafe.inject (Js.array arr)
 
 (* [first_rid]: ticks are numbered from the one after it (the playground
    starts past the small ids [init] facts use, as the server's clock does) *)
@@ -172,18 +180,19 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
           let targets = List.map (fun (t, kt) -> (t, kt, if is_state t then Some [] else tick_db t)) targets in
           match srcs with
           | Some srcs when List.for_all (fun (_, _, d) -> d <> None) targets ->
-              List.filter_map
-                (fun ((r, _) as f) ->
-                  if r <> src then None
-                  else if
-                    List.exists
-                      (fun (t, kt, d) ->
-                        if is_state t then C.answers_rows sp.C.sp_new [ f ] src [ k ] t [ kt ]
-                        else match d with Some d -> C.answers_check [ f ] d src [ k ] t [ kt ] | None -> false)
-                      targets
-                  then None
-                  else Some (src ^ " fact is not answered"))
-                srcs
+              List.rev
+                (List.fold_left
+                   (fun acc ((r, _) as f) ->
+                     if r <> src then acc
+                     else if
+                       List.exists
+                         (fun (t, kt, d) ->
+                           if is_state t then C.answers_rows sp.C.sp_new [ f ] src [ k ] t [ kt ]
+                           else match d with Some d -> C.answers_check [ f ] d src [ k ] t [ kt ] | None -> false)
+                         targets
+                     then acc
+                     else (src ^ " fact is not answered") :: acc)
+                   [] srcs)
           | _ -> [ Printf.sprintf "answers %s: %s" src lost ])
         a.Olart.answers
     in
@@ -236,22 +245,23 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
   in
   let next_rid () = incr rid; C.VInt (Z.of_int !rid) in
   let inputs_of r (given : Js.Unsafe.any) =
-      List.concat_map
+      let acc = ref [] in
+      List.iter
         (fun (name, tys) ->
           let rows : Js.Unsafe.any Js.Optdef.t = Js.Unsafe.get given (Js.string name) in
           match Js.Optdef.to_option rows with
-          | None -> []
+          | None -> ()
           | Some rows ->
               let rows = Js.to_array (Js.Unsafe.coerce rows) in
-              Array.to_list
-                (Array.map
-                   (fun row ->
-                     let row = Array.to_list (Js.to_array (Js.Unsafe.coerce row)) in
-                     if List.length row <> List.length tys then
-                       fail (Printf.sprintf "%s takes %d values per row" name (List.length tys));
-                     (Olart.intern name, r :: List.map2 of_js tys row))
-                   rows))
-        a.Olart.inputs
+              let interned = Olart.intern name in
+              for i = 0 to Array.length rows - 1 do
+                let row = Array.to_list (Js.to_array (Js.Unsafe.coerce rows.(i))) in
+                if List.length row <> List.length tys then
+                  fail (Printf.sprintf "%s takes %d values per row" name (List.length tys));
+                acc := (interned, r :: List.map2 of_js tys row) :: !acc
+              done)
+        a.Olart.inputs;
+      List.rev !acc
   in
   (* every tick has one id: tick(rid), if the program reads it *)
   let tick_fact r = if List.mem_assoc "tick" a.Olart.inputs then [ (Olart.intern "tick", [ r ]) ] else [] in
@@ -293,12 +303,13 @@ let make ?(first_rid = 0) ?(input_keys = []) ?plan (a : Olart.t) =
   let state_of (name : Js.js_string Js.t) =
     let name = Js.to_string name in
     match List.find_opt (fun (r, _, _) -> r = name) copies with
-    | Some (_, _, s) -> rows_to_js (List.map snd (C.FactSet.elements !s))
+    | Some (_, _, s) -> rows_to_js (List.rev (List.rev_map snd (C.FactSet.elements !s)))
     | None ->
         rows_to_js
-          (List.filter_map
-             (fun ((r, vs) : C.fact) -> if r = name then Some vs else None)
-             (state_db ()))
+          (List.rev
+             (List.fold_left
+                (fun acc ((r, vs) : C.fact) -> if r = name then vs :: acc else acc)
+                [] (state_db ())))
   in
   Js.Unsafe.obj
     [| ("tick", Js.Unsafe.inject (Js.wrap_callback tick));

@@ -91,7 +91,15 @@ let () =
     | exception Ast.Error (_, m) -> if not (has m needle) then fail "%s: unexpected message %s" what m
   in
   let base = "input ev(rid: int, id: int)\nstate item(id: int, v: int)\nkey item(id).\n" in
-  rejects "no keep or rebuild" (base ^ "add item(id, 0) :- ev(_, id).\n") "say what happens to the item facts";
+  (* State is kept by default when keep/rebuild is omitted *)
+  (match Elab.compile ~file:"default_keep.ol" (base ^ "add item(id, 0) :- ev(_, id).\n") with
+   | p -> (
+       match C.tick 100 p.Elab.prog [ ("item", [ z 1; z 5 ]) ] [ ("ev", [ z 9; z 2 ]) ] with
+       | Some (st', _) ->
+           if not (List.mem ("item", [ z 1; z 5 ]) st' && List.mem ("item", [ z 2; z 0 ]) st') then
+             fail "default keep dropped an untouched fact"
+       | None -> fail "default keep tick failed")
+   | exception Ast.Error (_, m) -> fail "default keep: %s" m);
   rejects "keep twice" (base ^ "add item(id, 0) :- ev(_, id).\nkeep item.\nrebuild item.\n") "more than once";
   rejects "next rules beside them" (base ^ "add item(id, 0) :- ev(_, id).\nkeep item.\nnext item(id, 1) :- ev(_, id).\n")
     "cannot also have `next item` rules";
@@ -99,7 +107,12 @@ let () =
   rejects "an update and a delete that may meet"
     (base ^ "update item(id, 1) :- ev(_, id).\ndelete item(id, _) :- ev(_, id).\nkeep item.\n")
     "an update and a delete of item could both apply to one key";
-  rejects "prefer without both" (base ^ "add item(id, 0) :- ev(_, id).\nprefer delete item.\nkeep item.\n") "prefer is for";
+  (* stray prefer warns rather than aborting incremental edits *)
+  (match Elab.compile ~file:"stray_prefer.ol" (base ^ "add item(id, 0) :- ev(_, id).\nprefer delete item.\nkeep item.\n") with
+   | _ ->
+       if not (List.exists (fun (_, m) -> has m "prefer delete item has no effect") !Ast.warnings) then
+         fail "stray prefer did not emit a warning"
+   | exception Ast.Error (_, m) -> fail "stray prefer should warn, not error: %s" m);
   (* exclusive conditions need no policy; rebuild keeps nothing *)
   (match
      Elab.compile ~file:"ok.ol"

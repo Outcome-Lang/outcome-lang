@@ -197,10 +197,31 @@
     // Invariant: identical effective page facts perform zero DOM writes and
     // no post-render callbacks, even when rows arrive in a different order.
     if (previous && want.size === previous.size && [...want].every(([i, w]) => sameNode(w, previous.get(i)))) return false;
-    // elements that are gone, or became another tag
+    // determine whether each element lives in the SVG XML namespace
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const isSvg = new Map();
+    const inSvg = (i, seen) => {
+      if (isSvg.has(i)) return isSvg.get(i);
+      const w = want.get(i);
+      let r = false;
+      if (!w || seen.has(i)) r = false;
+      else if (w.tag === "svg") r = true;
+      else if (w.parent === ROOT) r = false;
+      else {
+        const pw = want.get(w.parent);
+        if (pw && pw.tag === "foreignobject") r = false;
+        else { seen.add(i); r = inSvg(w.parent, seen); }
+      }
+      isSvg.set(i, r);
+      return r;
+    };
+    for (const i of want.keys()) inSvg(i, new Set());
+    // elements that are gone, or became another tag or namespace
     for (const [i, el] of els) {
       const w = want.get(i);
-      if (!w || !reach.get(i) || w.tag !== el.tagName.toLowerCase()) { el.remove(); els.delete(i); }
+      const wantSvg = !!isSvg.get(i);
+      const haveSvg = el.namespaceURI === SVG_NS;
+      if (!w || !reach.get(i) || w.tag !== el.tagName.toLowerCase() || wantSvg !== haveSvg) { el.remove(); els.delete(i); }
     }
     // create the new ones; bring text and attributes up to date
     const fresh = [];
@@ -208,13 +229,18 @@
       if (!reach.get(i)) continue;
       let el = els.get(i);
       if (!el) {
-        el = document.createElement(w.tag); el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el);
+        el = isSvg.get(i) ? document.createElementNS(SVG_NS, w.tag) : document.createElement(w.tag);
+        el._ol = [w.kind, w.key]; els.set(i, el); fresh.push(el);
         if (w.tag === "iframe") el.setAttribute("sandbox", FRAME_SANDBOX); // before it has a src
       }
       // A change elsewhere must not reset a field, restart a custom widget,
       // or touch attributes/text of this unchanged element.
       else if (previous && sameContent(w, previous.get(i))) continue;
-      for (const a of [...el.attributes]) if (!w.attrs.has(a.name) && !(w.tag === "iframe" && a.name === "sandbox")) el.removeAttribute(a.name);
+      for (const a of [...el.attributes])
+        if (!w.attrs.has(a.name)
+            && !(w.tag === "iframe" && a.name === "sandbox")
+            && !(w.tag === "details" && a.name === "open"))
+          el.removeAttribute(a.name);
       for (const [n, v] of w.attrs) {
         if (n === "value" && "value" in el) { if (el.value !== v && document.activeElement !== el) el.value = v; }
         else if (n === "checked" && "checked" in el) { if (el.checked !== (v !== "false")) el.checked = v !== "false"; }
@@ -402,17 +428,24 @@
     const el = els.get(ident(kind, key));
     if (!el || !("value" in el)) return;
     const value = String(value0), old = el.value;
-    el.focus();
+    // Do not clobber an active editor with pending unsent keystrokes when the
+    // value hasn't actually diverged, and avoid stealing focus from other inputs.
+    if (el === editEl && editTimer && old === value) return;
+    const hadFocus = document.activeElement === el;
     if (old !== value) {
-      let a = 0;
-      while (a < old.length && a < value.length && old[a] === value[a]) a++;
-      let b = 0;
-      while (b < old.length - a && b < value.length - a && old[old.length - 1 - b] === value[value.length - 1 - b]) b++;
-      el.setSelectionRange(a, old.length - b);
-      // through the browser's editing, so it lands on the undo stack
-      if (!document.execCommand("insertText", false, value.slice(a, value.length - b)) || el.value !== value) el.value = value;
+      if (hadFocus && el.setSelectionRange) {
+        let a = 0;
+        while (a < old.length && a < value.length && old[a] === value[a]) a++;
+        let b = 0;
+        while (b < old.length - a && b < value.length - a && old[old.length - 1 - b] === value[value.length - 1 - b]) b++;
+        el.setSelectionRange(a, old.length - b);
+        // through the browser's editing, so it lands on the undo stack
+        if (!document.execCommand("insertText", false, value.slice(a, value.length - b)) || el.value !== value) el.value = value;
+      } else {
+        el.value = value;
+      }
     }
-    if (el.setSelectionRange) el.setSelectionRange(fromU8(value, s), fromU8(value, e));
+    if (hadFocus && el.setSelectionRange) el.setSelectionRange(fromU8(value, s), fromU8(value, e));
     dropPending(el);
     lastEdit.set(el, factKey(editFact(el)));
   }
@@ -544,10 +577,19 @@
   const rebase = () => { if (HOST) return false; const b = new URL(META || "/", location.href); const moved = b.href !== BASE.href; BASE = b; return moved; };
   const at = p => new URL(p.replace(/^\//, ""), BASE).href;
   let navigated = false; // the page was followed in place to another instance, not yet connected
+  let connectedOnce = false;
   function connect() {
     const s = ws = new WebSocket(at("ws").replace(/^http/, "ws"));
     let opened = false;
-    s.onopen = () => { opened = true; navigated = false; prog.reset(); act({ connected: [[]] }); };
+    s.onopen = () => {
+      const wasNavigated = navigated;
+      opened = true; navigated = false;
+      // Only reset client state on initial connection or instance switch; transient
+      // WS reconnects preserve unsent client-local state (e.g. form drafts).
+      if (!connectedOnce || wasNavigated) prog.reset();
+      connectedOnce = true;
+      act({ connected: [[]] });
+    };
     s.onmessage = e => {
       if (dev && typeof e.data === "string" && e.data.startsWith(DEV)) { devMessage(JSON.parse(e.data.slice(DEV.length))); return; }
       handle(prog.receive(e.data, env()));
@@ -599,7 +641,7 @@
     declared = new Set(HOST.inputs());
     HOST.handle = handle;
     HOST.act = act;
-    if (declared.has("now")) setInterval(() => act({}), 1000);
+    if (declared.has("now")) setInterval(() => { if (!document.hidden) act({}); }, 1000);
     act({});
     return;
   }
@@ -624,7 +666,7 @@
     return fetch(at("widgets.json")).then(r => r.ok ? r.json() : []).catch(() => [])
       .then(urls => Promise.all(urls.filter(u => typeof u === "string" && localUrl(u)).map(u => import(at(u)).catch(err => console.error("widget " + u, err)))));
   }).then(() => {
-    if (declared.has("now")) setInterval(() => act({}), 1000);
+    if (declared.has("now")) setInterval(() => { if (!document.hidden) act({}); }, 1000);
     act({});
     connect();
   });

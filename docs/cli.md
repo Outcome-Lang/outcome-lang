@@ -15,10 +15,12 @@ Every executable supports `--version` (`-V`) and `--help` (`-h`).
 
 ### `ol check FILE [OPTIONS]`
 
-Parse, elaborate, and check all declared contracts (`always`, `always next`, `key`, `answers`, `eventually`, egress policies, cost bounds).
+Parse, elaborate, and check all declared contracts (`always`, `always next`, `key`, `answers`, `eventually`, egress policies, cost bounds). Flags may appear before or after `FILE`.
 
 | Flag | Description |
 | --- | --- |
+| `--json` | Emit structured JSON diagnostics and proof results (including all recovered errors). |
+| `--profile` | Print wall-clock phase timings (parse/elab, proof verification, cost bounds). |
 | `--strict` | Fail if any declared state/output outcome remains unproved (left to runtime monitoring). |
 | `--check-overflow` | Statically prove every arithmetic operation stays within Wasm 62-bit integer range `[-2^62, 2^62 - 1]` (or use `checked_add`/`checked_sub`/`checked_mul`/`checked_neg`). |
 | `--sandbox` | Check untrusted sandbox requirements: cost bounds, HTTP/egress confinement, no ports/widgets, modules only from the program's directory and `std/`, no proof cache reads/writes. |
@@ -155,6 +157,7 @@ The following optional hosts and tools live in dedicated repositories under the 
 | `OL_PORT_RESTARTS` | How many times in a row a failing port handler is started again (default `20`). |
 | `OL_MAX_PORT_QUEUE` | Bytes that may wait for a port handler that does not read (default 64 MiB). |
 | `OL_NET_ALLOW_PRIVATE` | The loopback/private hosts sandboxed `to net` requests may reach (e.g., a local `olcoord`), as the contracts' URLs have them, separated by commas: `127.0.0.1:8799,db.lan`. `1` allows every one. |
+| `OL_NET_REWRITE` | Comma-separated `src=dst` URL prefix rewrites applied by `olnet.py` to `to net` contracts (e.g. `https://api.example.com=http://127.0.0.1:8080` for staging or local mocks), preserving secret grants and URL validation. |
 | `OL_NET_ALLOW_HTTP_SECRETS` | The hosts `to net` secrets may go to over plain `http://`, as the contracts' URLs have them, separated by commas (`processor.internal`): private names that never cross a network. `1` allows every one, for local tests. HTTPS is required by default: when a contract is compiled (except to `localhost`, `127.0.0.1` and `[::1]`), and, in a sandbox, for every request that carries one. |
 | `OL_ALLOW_CROSS_ORIGIN_POST` | Set to `1` for the effect of `--allow-cross-origin-post`. |
 | `OL_DB_LOCK` | `off`: do not lock the `--db` database against a second server. |

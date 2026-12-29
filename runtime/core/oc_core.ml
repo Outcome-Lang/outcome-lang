@@ -8993,18 +8993,6 @@ let cle cmp a b0 =
   | Gt -> false
   | _ -> true
 
-(** val dedup : ('a1 -> 'a1 -> comparison) -> 'a1 list -> 'a1 list **)
-
-let rec dedup cmp l0 = match l0 with
-| [] -> l0
-| x :: t0 ->
-  (match t0 with
-   | [] -> l0
-   | y :: _ ->
-     (match cmp x y with
-      | Eq -> dedup cmp t0
-      | _ -> x :: (dedup cmp t0)))
-
 module ValueOrder =
  struct
   type t = value
@@ -9019,14 +9007,11 @@ module ValueSort = Sort(ValueOrder)
 
 (** val canon : value list -> value list **)
 
-let canon l0 =
-  if vsorted_b l0 then l0 else dedup value_cmp (ValueSort.sort l0)
+let canon = (fun l -> if vsorted_b l then l else List.sort_uniq (fun a b -> match value_cmp a b with Lt -> -1 | Eq -> 0 | Gt -> 1) l)
 
 (** val list_to_value : value list -> value **)
 
-let rec list_to_value = function
-| [] -> VNil
-| h :: t0 -> VCons (h, (list_to_value t0))
+let rec list_to_value = (fun l -> List.fold_left (fun acc v -> VCons (v, acc)) VNil (List.rev l))
 
 module ValueOTF =
  struct
@@ -13333,9 +13318,7 @@ type literal =
 
 (** val elems : value -> value list **)
 
-let rec elems = function
-| VCons (h, t0) -> h :: (elems t0)
-| _ -> []
+let rec elems = (fun v -> let rec go acc = function VCons (h, t) -> go (h :: acc) t | _ -> List.rev acc in go [] v)
 
 type when0 =
 | Now
@@ -15207,20 +15190,13 @@ let rec sdec i p =
 
 (** val uok : unop -> bool **)
 
-let uok = function
-| OSha256 -> false
-| ORev -> false
-| _ -> true
+let uok _ =
+  true
 
 (** val bok : binop -> bool **)
 
 let bok = function
-| OHmac -> false
-| OPwHash -> false
-| OFind -> false
-| OSplit -> false
 | ORepeat -> false
-| OSliceChars -> false
 | _ -> true
 
 (** val usize : unop -> bexp -> bexp **)
@@ -15244,19 +15220,37 @@ let usize o s =
     BAdd ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), (BDiv16 (bpred s)))
   | OChars ->
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), s)
-  | OSha256 -> BC 0
+  | OSha256 ->
+    BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   | OCharLen -> BAdd (s, (BC (Stdlib.Int.succ 0)))
   | OFromByte -> BC (Stdlib.Int.succ (Stdlib.Int.succ 0))
-  | ORev -> BC 0
   | _ -> s
 
 (** val ucost : unop -> bexp -> bexp **)
 
 let ucost o s =
   match o with
+  | ONot -> BC 0
   | ONeg -> s
+  | OStrLen -> BC 0
   | OShow -> BShowC (bpred s)
-  | OEscape -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
   | OJoin -> s
   | OParseInt ->
     let n0 = bpred s in
@@ -15266,11 +15260,29 @@ let ucost o s =
     BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
       (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))))))))))), s)
-  | OLower -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
-  | OUpper -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
+  | OSha256 ->
+    BAdd (s, (BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   | OCharLen -> s
   | OFromByte -> BAdd (s, (BC (Stdlib.Int.succ (Stdlib.Int.succ 0))))
-  | _ -> BC 0
+  | ORev -> BAdd (s, s)
+  | _ -> BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ 0))), s)
 
 (** val bsize : binop -> bexp -> bexp -> bexp **)
 
@@ -15281,35 +15293,113 @@ let bsize o s1 s2 =
   | OMul -> BAdd (s1, s2)
   | ODiv -> BAdd (s1, s2)
   | OMod -> BAdd (s1, s2)
-  | OLt -> BC (Stdlib.Int.succ 0)
-  | OLe -> BC (Stdlib.Int.succ 0)
-  | OEq -> BC (Stdlib.Int.succ 0)
-  | OAnd -> BC (Stdlib.Int.succ 0)
-  | OOr -> BC (Stdlib.Int.succ 0)
   | OConcat -> BAdd (s1, s2)
-  | OPrefix -> BC (Stdlib.Int.succ 0)
+  | OHmac ->
+    BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  | OPwHash ->
+    BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ
+      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   | OSlice -> s1
   | OByte -> BC (Stdlib.Int.succ (Stdlib.Int.succ 0))
-  | _ -> BC 0
+  | OFind -> BAdd (s1, (BC (Stdlib.Int.succ 0)))
+  | OSplit ->
+    BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))), s1)
+  | ORepeat -> BC 0
+  | OSliceChars -> s1
+  | _ -> BC (Stdlib.Int.succ 0)
 
 (** val bcost : binop -> bexp -> bexp -> bexp **)
 
 let bcost o s1 s2 =
   match o with
-  | OAdd -> BAdd (s1, s2)
-  | OSub -> BAdd (s1, s2)
   | OMul -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
   | ODiv -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
   | OMod -> BAdd ((BMul (s1, s2)), (BAdd (s1, s2)))
-  | OLt -> BAdd (s1, s2)
-  | OLe -> BAdd (s1, s2)
   | OEq -> s1
-  | OConcat -> BAdd (s1, s2)
+  | OAnd -> BC 0
+  | OOr -> BC 0
   | OPrefix -> s1
+  | OHmac ->
+    BAdd (s1, (BAdd (s2, (BC (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  | OPwHash ->
+    BAdd (s1, (BAdd (s2, (BC (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+      0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
   | OSlice -> BAdd (s1, (BAdd (s2, s1)))
   | OByte ->
     BAdd (s1, (BAdd (s2, (BC (Stdlib.Int.succ (Stdlib.Int.succ 0))))))
-  | _ -> BC 0
+  | OFind -> BAdd (s1, (BAdd (s2, (BAdd (s1, (BC (Stdlib.Int.succ 0)))))))
+  | OSplit ->
+    BAdd (s1, (BAdd (s2, (BMul ((BC (Stdlib.Int.succ (Stdlib.Int.succ
+      (Stdlib.Int.succ 0)))), s1)))))
+  | ORepeat -> BC 0
+  | OSliceChars -> BAdd (s1, (BAdd (s2, s1)))
+  | _ -> BAdd (s1, s2)
 
 type shape =
 | SL of bexp
@@ -17265,6 +17355,39 @@ let is_int g = function
    | _ -> false)
 | _ -> false
 
+(** val is_str : aenv -> tm -> bool **)
+
+let is_str g = function
+| TA a ->
+  (match g a with
+   | Some t1 -> (match t1 with
+                 | TStr -> true
+                 | _ -> false)
+   | None -> false)
+| TC v -> (match v with
+           | VStr _ -> true
+           | _ -> false)
+| TUn (o, _) ->
+  (match o with
+   | ONot -> false
+   | ONeg -> false
+   | OStrLen -> false
+   | OParseInt -> false
+   | OChars -> false
+   | OCharLen -> false
+   | ORev -> false
+   | _ -> true)
+| TBin (o, _, _) ->
+  (match o with
+   | OConcat -> true
+   | OHmac -> true
+   | OPwHash -> true
+   | OSlice -> true
+   | ORepeat -> true
+   | OSliceChars -> true
+   | _ -> false)
+| _ -> false
+
 (** val expand : aenv -> lit -> hf option **)
 
 let expand g = function
@@ -17313,42 +17436,67 @@ let if_split pos mk c a b0 =
   HO ((HA ((HL (LTrue c)), (HL (lit_of pos (mk a))))), (HA ((HL (LFalse c)),
     (HL (lit_of pos (mk b0))))))
 
+(** val find_if : tm -> ((((tm -> tm) * tm) * tm) * tm) option **)
+
+let rec find_if = function
+| TUn (o, x) ->
+  (match find_if x with
+   | Some p ->
+     let (p0, b0) = p in
+     let (p1, a) = p0 in
+     let (mk, c) = p1 in Some ((((fun z1 -> TUn (o, (mk z1))), c), a), b0)
+   | None -> None)
+| TBin (o, x, y) ->
+  (match find_if x with
+   | Some p ->
+     let (p0, b0) = p in
+     let (p1, a) = p0 in
+     let (mk, c) = p1 in Some ((((fun z1 -> TBin (o, (mk z1), y)), c), a), b0)
+   | None ->
+     (match find_if y with
+      | Some p ->
+        let (p0, b0) = p in
+        let (p1, a) = p0 in
+        let (mk, c) = p1 in
+        Some ((((fun z1 -> TBin (o, x, (mk z1))), c), a), b0)
+      | None -> None))
+| TIf (c, a, b0) -> Some ((((fun z1 -> z1), c), a), b0)
+| _ -> None
+
 (** val expand_if : lit -> hf option **)
 
 let expand_if = function
 | LTrue t0 ->
   let pos = true in
   (match t0 with
-   | TUn (o, a0) ->
-     (match a0 with
-      | TIf (c, a, b0) -> Some (if_split pos (fun z1 -> TUn (o, z1)) c a b0)
-      | _ -> None)
-   | TBin (o, x, y) ->
-     (match x with
-      | TIf (c, a, b0) ->
-        Some (if_split pos (fun z1 -> TBin (o, z1, y)) c a b0)
-      | _ ->
-        (match y with
-         | TIf (c, a, b0) ->
-           Some (if_split pos (fun z1 -> TBin (o, x, z1)) c a b0)
-         | _ -> None))
+   | TUn (_, _) ->
+     (match find_if t0 with
+      | Some p ->
+        let (p0, b0) = p in
+        let (p1, a) = p0 in let (mk, c) = p1 in Some (if_split pos mk c a b0)
+      | None -> None)
+   | TBin (_, _, _) ->
+     (match find_if t0 with
+      | Some p ->
+        let (p0, b0) = p in
+        let (p1, a) = p0 in let (mk, c) = p1 in Some (if_split pos mk c a b0)
+      | None -> None)
    | _ -> None)
 | LFalse t0 ->
   let pos = false in
   (match t0 with
-   | TUn (o, a0) ->
-     (match a0 with
-      | TIf (c, a, b0) -> Some (if_split pos (fun z1 -> TUn (o, z1)) c a b0)
-      | _ -> None)
-   | TBin (o, x, y) ->
-     (match x with
-      | TIf (c, a, b0) ->
-        Some (if_split pos (fun z1 -> TBin (o, z1, y)) c a b0)
-      | _ ->
-        (match y with
-         | TIf (c, a, b0) ->
-           Some (if_split pos (fun z1 -> TBin (o, x, z1)) c a b0)
-         | _ -> None))
+   | TUn (_, _) ->
+     (match find_if t0 with
+      | Some p ->
+        let (p0, b0) = p in
+        let (p1, a) = p0 in let (mk, c) = p1 in Some (if_split pos mk c a b0)
+      | None -> None)
+   | TBin (_, _, _) ->
+     (match find_if t0 with
+      | Some p ->
+        let (p0, b0) = p in
+        let (p1, a) = p0 in let (mk, c) = p1 in Some (if_split pos mk c a b0)
+      | None -> None)
    | _ -> None)
 
 (** val expand_any : aenv -> lit -> hf option **)
@@ -17498,14 +17646,41 @@ let cshapes c =
 let cshape_list_clash ss =
   existsb (fun s1 -> existsb (fun s2 -> negb (cshape_compat s1 s2)) ss) ss
 
+(** val is_show_tm : tm -> bool **)
+
+let is_show_tm = function
+| TUn (o, _) -> (match o with
+                 | OShow -> true
+                 | _ -> false)
+| _ -> false
+
+(** val is_empty_str_tm : tm -> bool **)
+
+let is_empty_str_tm = function
+| TC v ->
+  (match v with
+   | VStr s ->
+     ((* If this appears, you're using String internals. Please don't *)
+ (fun f0 f1 s ->
+    let l = String.length s in
+    if l = 0 then f0 () else f1 (String.get s 0) (String.sub s 1 (l-1)))
+
+        (fun _ -> true)
+        (fun _ _ -> false)
+        s)
+   | _ -> false)
+| _ -> false
+
 (** val cls_clash : tm list -> bool **)
 
 let cls_clash c =
   (||)
-    (match consts c with
-     | [] -> false
-     | v :: vs -> existsb (fun w -> negb (value_eqb v w)) vs)
-    (cshape_list_clash (cshapes c))
+    ((||)
+      (match consts c with
+       | [] -> false
+       | v :: vs -> existsb (fun w -> negb (value_eqb v w)) vs)
+      (cshape_list_clash (cshapes c)))
+    ((&&) (existsb is_show_tm c) (existsb is_empty_str_tm c))
 
 (** val same_cls : tm list list -> tm -> tm -> bool **)
 
@@ -18390,22 +18565,95 @@ let cls_cons g c = match c with
          ts
   else []
 
-(** val dedup0 : tm list -> tm list **)
+(** val dedup : tm list -> tm list **)
 
-let rec dedup0 = function
+let rec dedup = function
 | [] -> []
-| t0 :: l' ->
-  let r = dedup0 l' in if existsb (tm_eqb t0) r then r else t0 :: r
+| t0 :: l' -> let r = dedup l' in if existsb (tm_eqb t0) r then r else t0 :: r
 
 (** val length_cons : tm -> poly0 list **)
 
 let length_cons t0 = match t0 with
-| TUn (o, _) ->
+| TUn (o, s) ->
   (match o with
    | OStrLen -> (pvar t0) :: []
-   | OCharLen -> (pvar t0) :: []
+   | OCharLen ->
+     (pvar t0) :: ((sub_p t0 (TUn (OStrLen, s)) Big_int_Z.zero_big_int) :: [])
    | _ -> [])
 | _ -> []
+
+(** val concat_len_cons : tm -> tm -> tm -> poly0 list **)
+
+let concat_len_cons s a b0 =
+  let ls0 = TUn (OStrLen, s) in
+  let la = TUn (OStrLen, a) in
+  let lb = TUn (OStrLen, b0) in
+  (padd (pvar ls0)
+    (padd (pscale (Big_int_Z.minus_big_int Big_int_Z.unit_big_int) (pvar la))
+      (pscale (Big_int_Z.minus_big_int Big_int_Z.unit_big_int) (pvar lb)))) :: (
+  (padd (pvar la)
+    (padd (pvar lb)
+      (pscale (Big_int_Z.minus_big_int Big_int_Z.unit_big_int) (pvar ls0)))) :: [])
+
+(** val show_len_cons : tm -> poly0 list **)
+
+let show_len_cons s =
+  ((((TUn (OStrLen, s)), Big_int_Z.unit_big_int) :: []),
+    (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)) :: (((((TUn (OCharLen,
+    s)), Big_int_Z.unit_big_int) :: []), (Big_int_Z.minus_big_int
+    Big_int_Z.unit_big_int)) :: [])
+
+(** val def_tm_cons : tm -> poly0 list **)
+
+let def_tm_cons u = match u with
+| TUn (o, _) -> (match o with
+                 | OShow -> show_len_cons u
+                 | _ -> [])
+| TBin (o, a, b0) ->
+  (match o with
+   | OConcat -> concat_len_cons u a b0
+   | _ -> [])
+| _ -> []
+
+(** val cls_str_cons : tm list -> poly0 list **)
+
+let cls_str_cons c =
+  List.concat_map (fun u ->
+    match u with
+    | TUn (o, _) ->
+      (match o with
+       | OShow -> List.concat_map show_len_cons c
+       | _ -> [])
+    | TBin (o, a, b0) ->
+      (match o with
+       | OConcat -> List.concat_map (fun t0 -> concat_len_cons t0 a b0) c
+       | _ -> [])
+    | _ -> []) c
+
+(** val lit_str_cons : aenv -> lit -> poly0 list **)
+
+let lit_str_cons g = function
+| LTrue _ -> []
+| LFalse t0 ->
+  (match t0 with
+   | TBin (o, a, b0) ->
+     (match o with
+      | OEq ->
+        if tm_eq_dec b0 (TC (VStr ""))
+        then if is_str g a
+             then ((((TUn (OStrLen, a)), Big_int_Z.unit_big_int) :: []),
+                    (Big_int_Z.minus_big_int Big_int_Z.unit_big_int)) :: []
+             else []
+        else if tm_eq_dec a (TC (VStr ""))
+             then if is_str g b0
+                  then ((((TUn (OStrLen, b0)),
+                         Big_int_Z.unit_big_int) :: []),
+                         (Big_int_Z.minus_big_int
+                         Big_int_Z.unit_big_int)) :: []
+                  else []
+             else []
+      | _ -> [])
+   | _ -> [])
 
 (** val with_lengths : poly0 list -> poly0 list **)
 
@@ -18417,7 +18665,7 @@ let with_lengths cs =
 (** val fm_vars : poly0 list -> tm list **)
 
 let fm_vars cs =
-  dedup0 (List.concat_map pterms cs)
+  dedup (List.concat_map pterms cs)
 
 (** val fm_solve : poly0 list -> bool **)
 
@@ -18522,7 +18770,12 @@ let lia_polys g cls lits =
   with_lengths
     (List.map pnorm0
       (List.append (List.concat_map lit_cons lits)
-        (List.concat_map (cls_cons g) cls)))
+        (List.append (List.concat_map (lit_str_cons g) lits)
+          (List.append
+            (List.concat_map (fun l0 ->
+              List.concat_map def_tm_cons (subterms (lit_tm l0))) lits)
+            (List.append (List.concat_map (cls_cons g) cls)
+              (List.concat_map cls_str_cons cls))))))
 
 (** val fm_contra : aenv -> tm list list -> lit list -> bool **)
 
@@ -21223,6 +21476,251 @@ let inst_hyps i j r ps =
       pf_hyp (col_map (fun x -> AF (j, x)) pr.pvars0) pr.pbody)
       (props_of i r))
 
+(** val const_list : int -> expr -> value list option **)
+
+let rec const_list fuel e =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> None)
+    (fun f ->
+    match e with
+    | EConst (v, ty0) ->
+      (match v with
+       | VNil -> Some []
+       | VCons (h, t0) ->
+         option_map (fun x -> h :: x) (const_list f (EConst (t0, ty0)))
+       | _ -> None)
+    | ENil _ -> Some []
+    | ECons (h, rest) ->
+      (match h with
+       | EConst (v, _) -> option_map (fun x -> v :: x) (const_list f rest)
+       | _ -> None)
+    | _ -> None)
+    fuel
+
+(** val hor_hf : lit list -> hf -> hf **)
+
+let rec hor_hf ls0 last0 =
+  match ls0 with
+  | [] -> last0
+  | l0 :: ls' -> HO ((HL l0), (hor_hf ls' last0))
+
+(** val in_const_hyps : (string -> atom) -> string -> expr -> hf list **)
+
+let in_const_hyps mkv x e =
+  match const_list (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+          (Stdlib.Int.succ 0)))))))))))))))))))))))))))))))) e with
+  | Some vs ->
+    (hor_hf (List.map (fun v -> LTrue (TBin (OEq, (TA (mkv x)), (TC v)))) vs)
+      HF) :: []
+  | None -> []
+
+(** val var_in_expr : string -> expr -> bool **)
+
+let rec var_in_expr x = function
+| EVar y -> (fun (a : string) b -> a == b || String.equal a b) x y
+| EUn (_, a) -> var_in_expr x a
+| EBin (_, a, b0) -> (||) (var_in_expr x a) (var_in_expr x b0)
+| EPair (a, b0) -> (||) (var_in_expr x a) (var_in_expr x b0)
+| EFst a -> var_in_expr x a
+| ESnd a -> var_in_expr x a
+| EInl (_, a) -> var_in_expr x a
+| EInr (_, a) -> var_in_expr x a
+| ECase (a, y, l0, z1, r) ->
+  (||)
+    ((||) (var_in_expr x a)
+      ((&&) (negb ((fun (a : string) b -> a == b || String.equal a b) x y))
+        (var_in_expr x l0)))
+    ((&&) (negb ((fun (a : string) b -> a == b || String.equal a b) x z1))
+      (var_in_expr x r))
+| EIf (c, a, b0) ->
+  (||) ((||) (var_in_expr x c) (var_in_expr x a)) (var_in_expr x b0)
+| ELet (y, a, b0) ->
+  (||) (var_in_expr x a)
+    ((&&) (negb ((fun (a : string) b -> a == b || String.equal a b) x y))
+      (var_in_expr x b0))
+| ECons (a, b0) -> (||) (var_in_expr x a) (var_in_expr x b0)
+| EFold (l0, i, y, acc, b0) ->
+  (||) ((||) (var_in_expr x l0) (var_in_expr x i))
+    ((&&)
+      ((&&) (negb ((fun (a : string) b -> a == b || String.equal a b) x y))
+        (negb ((fun (a : string) b -> a == b || String.equal a b) x acc)))
+      (var_in_expr x b0))
+| _ -> false
+
+(** val enum_pairs_step : string -> string -> expr **)
+
+let enum_pairs_step x a =
+  EPair ((EBin (OSub, (EFst (EVar a)), (EConst ((VInt
+    Big_int_Z.unit_big_int), TInt)))), (ECons ((EPair ((EFst (EVar a)), (EVar
+    x))), (ESnd (EVar a)))))
+
+(** val enum_nonneg_shape : expr -> bool **)
+
+let enum_nonneg_shape = function
+| ELet (n0, a, b0) ->
+  (match a with
+   | EFold (l1, i, x1, a1, b1) ->
+     (match i with
+      | EConst (v, t0) ->
+        (match v with
+         | VInt z1 ->
+           ((fun fO fp fn z -> let s = Big_int_Z.sign_big_int z in
+  if s = 0 then fO () else if s > 0 then fp z
+  else fn (Big_int_Z.minus_big_int z))
+              (fun _ ->
+              match t0 with
+              | TInt ->
+                (match b1 with
+                 | EBin (o, a0, b2) ->
+                   (match o with
+                    | OAdd ->
+                      (match a0 with
+                       | EVar a1' ->
+                         (match b2 with
+                          | EConst (v0, t1) ->
+                            (match v0 with
+                             | VInt z2 ->
+                               ((fun fO fp fn z -> let s = Big_int_Z.sign_big_int z in
+  if s = 0 then fO () else if s > 0 then fp z
+  else fn (Big_int_Z.minus_big_int z))
+                                  (fun _ -> false)
+                                  (fun p ->
+                                  (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+                                    (fun _ -> false)
+                                    (fun _ -> false)
+                                    (fun _ ->
+                                    match t1 with
+                                    | TInt ->
+                                      (match b0 with
+                                       | ESnd a3 ->
+                                         (match a3 with
+                                          | EFold (l2, i0, x2, a2, step0) ->
+                                            (match i0 with
+                                             | EPair (a4, b3) ->
+                                               (match a4 with
+                                                | EBin (o0, a5, b4) ->
+                                                  (match o0 with
+                                                   | OSub ->
+                                                     (match a5 with
+                                                      | EVar n' ->
+                                                        (match b4 with
+                                                         | EConst (v1, t2) ->
+                                                           (match v1 with
+                                                            | VInt z3 ->
+                                                              ((fun fO fp fn z -> let s = Big_int_Z.sign_big_int z in
+  if s = 0 then fO () else if s > 0 then fp z
+  else fn (Big_int_Z.minus_big_int z))
+                                                                 (fun _ ->
+                                                                 false)
+                                                                 (fun p0 ->
+                                                                 (fun f2p1 f2p f1 p ->
+  if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
+  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
+  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+                                                                   (fun _ ->
+                                                                   false)
+                                                                   (fun _ ->
+                                                                   false)
+                                                                   (fun _ ->
+                                                                   match t2 with
+                                                                   | TInt ->
+                                                                    (match b3 with
+                                                                    | ENil _ ->
+                                                                    (&&)
+                                                                    ((&&)
+                                                                    ((&&)
+                                                                    ((&&)
+                                                                    ((&&)
+                                                                    ((&&)
+                                                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                                                    n0 n')
+                                                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                                                    a1 a1'))
+                                                                    (negb
+                                                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                                                    x1 a1)))
+                                                                    (negb
+                                                                    ((fun (a : string) b -> a == b || String.equal a b)
+                                                                    x2 a2)))
+                                                                    (negb
+                                                                    (var_in_expr
+                                                                    n0 l1)))
+                                                                    (if 
+                                                                    pexpr_eq_dec
+                                                                    l1 l2
+                                                                    then true
+                                                                    else false))
+                                                                    (if 
+                                                                    pexpr_eq_dec
+                                                                    step0
+                                                                    (enum_pairs_step
+                                                                    x2 a2)
+                                                                    then true
+                                                                    else false)
+                                                                    | _ ->
+                                                                    false)
+                                                                   | _ ->
+                                                                    false)
+                                                                   p0)
+                                                                 (fun _ ->
+                                                                 false)
+                                                                 z3)
+                                                            | _ -> false)
+                                                         | _ -> false)
+                                                      | _ -> false)
+                                                   | _ -> false)
+                                                | _ -> false)
+                                             | _ -> false)
+                                          | _ -> false)
+                                       | _ -> false)
+                                    | _ -> false)
+                                    p)
+                                  (fun _ -> false)
+                                  z2)
+                             | _ -> false)
+                          | _ -> false)
+                       | _ -> false)
+                    | _ -> false)
+                 | _ -> false)
+              | _ -> false)
+              (fun _ -> false)
+              (fun _ -> false)
+              z1)
+         | _ -> false)
+      | _ -> false)
+   | _ -> false)
+| _ -> false
+
+(** val enum_pos_hyps :
+    (string -> atom) -> string -> literal list -> hf list **)
+
+let rec enum_pos_hyps mkv el = function
+| [] -> []
+| l0 :: ls' ->
+  (match l0 with
+   | LBind (k0, e) ->
+     (match e with
+      | EFst a ->
+        (match a with
+         | EVar y ->
+           if (fun (a : string) b -> a == b || String.equal a b) y el
+           then (HL (LTrue (TBin (OLe, (TC (VInt Big_int_Z.zero_big_int)),
+                  (TA (mkv k0)))))) :: (enum_pos_hyps mkv el ls')
+           else enum_pos_hyps mkv el ls'
+         | _ -> enum_pos_hyps mkv el ls')
+      | _ -> enum_pos_hyps mkv el ls')
+   | _ -> enum_pos_hyps mkv el ls')
+
 (** val body_hyps : props -> int -> literal list -> hf list **)
 
 let rec body_hyps i j = function
@@ -21231,13 +21729,20 @@ let rec body_hyps i j = function
   (match l0 with
    | LPos (r, ps) ->
      List.append (inst_hyps i j r ps) (body_hyps i (Stdlib.Int.succ j) ls')
+   | LNeg (_, _) -> body_hyps i j ls'
    | LBind (x, e) ->
      (match tr rule_map e with
       | Some t0 ->
         (HL (LTrue (TBin (OEq, (TA (AV x)), t0)))) :: (body_hyps i j ls')
       | None -> body_hyps i j ls')
    | LGuard e -> (guard_hf rule_map e) :: (body_hyps i j ls')
-   | _ -> body_hyps i j ls')
+   | LIn (x, e) ->
+     List.append (in_const_hyps (fun x0 -> AV x0) x e)
+       (List.append
+         (if enum_nonneg_shape e
+          then enum_pos_hyps (fun x0 -> AV x0) x ls'
+          else [])
+         (body_hyps i j ls')))
 
 (** val head_eqs : int -> expr list -> hf list **)
 
@@ -24671,6 +25176,7 @@ let rec body_hyps_n mkv compact i j = function
    | LPos (r, ps) ->
      List.append (inst_hyps_n mkv i j r ps)
        (body_hyps_n mkv compact i (Stdlib.Int.succ j) ls')
+   | LNeg (_, _) -> body_hyps_n mkv compact i j ls'
    | LBind (x, e) ->
      (match key_term mkv compact e with
       | Some t0 ->
@@ -24681,7 +25187,13 @@ let rec body_hyps_n mkv compact i j = function
      if key_detail compact e
      then (guard_hf (nmap mkv) e) :: (body_hyps_n mkv compact i j ls')
      else body_hyps_n mkv compact i j ls'
-   | _ -> body_hyps_n mkv compact i j ls')
+   | LIn (x, e) ->
+     if negb compact
+     then List.append (in_const_hyps mkv x e)
+            (List.append
+              (if enum_nonneg_shape e then enum_pos_hyps mkv x ls' else [])
+              (body_hyps_n mkv compact i j ls'))
+     else body_hyps_n mkv compact i j ls')
 
 (** val head_eqs_n :
     (string -> atom) -> bool -> (int -> atom) -> int -> expr list -> hf list **)
@@ -25554,6 +26066,119 @@ let rec tri_ok f = function
 | [] -> true
 | r :: rest -> (&&) ((&&) (f r r) (forallb (f r) rest)) (tri_ok f rest)
 
+(** val vle_sorted : (value * rule) list -> bool **)
+
+let rec vle_sorted = function
+| [] -> true
+| p :: rest ->
+  let (v1, _) = p in
+  (match rest with
+   | [] -> true
+   | p0 :: _ ->
+     let (v2, _) = p0 in
+     (match value_cmp v1 v2 with
+      | Gt -> false
+      | _ -> vle_sorted rest))
+
+(** val rmerge :
+    int -> (value * rule) list -> (value * rule) list -> (value * rule) list **)
+
+let rec rmerge fuel a b0 =
+  (fun fO fS n -> if n=0 then fO () else fS (n-1))
+    (fun _ -> List.append a b0)
+    (fun f ->
+    match a with
+    | [] -> b0
+    | x :: a' ->
+      let (va, _) = x in
+      (match b0 with
+       | [] -> a
+       | y :: b' ->
+         let (vb, _) = y in
+         (match value_cmp va vb with
+          | Gt -> y :: (rmerge f a b')
+          | _ -> x :: (rmerge f a' b0))))
+    fuel
+
+(** val rmerge_pairs :
+    (value * rule) list list -> (value * rule) list list **)
+
+let rec rmerge_pairs l0 = match l0 with
+| [] -> l0
+| a :: l1 ->
+  (match l1 with
+   | [] -> l0
+   | b0 :: rest ->
+     (rmerge (add (length a) (length b0)) a b0) :: (rmerge_pairs rest))
+
+(** val rsort_runs :
+    int -> (value * rule) list list -> (value * rule) list **)
+
+let rec rsort_runs fuel runs1 = match runs1 with
+| [] -> []
+| r :: l0 ->
+  (match l0 with
+   | [] -> r
+   | _ :: _ ->
+     ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+        (fun _ -> List.concat runs1)
+        (fun f -> rsort_runs f (rmerge_pairs runs1))
+        fuel))
+
+(** val rsort : (value * rule) list -> (value * rule) list **)
+
+let rsort l0 =
+  rsort_runs (length l0) (List.map (fun x -> x :: []) l0)
+
+(** val group_sorted_acc :
+    value -> rule list -> (value * rule) list -> rule list list **)
+
+let rec group_sorted_acc v acc = function
+| [] -> acc :: []
+| p :: rest ->
+  let (v', r) = p in
+  if value_eqb v v'
+  then group_sorted_acc v (r :: acc) rest
+  else acc :: (group_sorted_acc v' (r :: []) rest)
+
+(** val group_sorted : (value * rule) list -> rule list list **)
+
+let group_sorted = function
+| [] -> []
+| p :: rest -> let (v, r) = p in group_sorted_acc v (r :: []) rest
+
+(** val partition_col :
+    int -> rule list -> rule list * (value * rule) list **)
+
+let rec partition_col k0 = function
+| [] -> ([], [])
+| r :: rest ->
+  let (ws0, cs) = partition_col k0 rest in
+  (match head_const r k0 with
+   | Some v -> (ws0, ((v, r) :: cs))
+   | None -> ((r :: ws0), cs))
+
+(** val bucket_pairs_ok :
+    int list -> (rule -> rule -> bool) -> rule list -> bool **)
+
+let rec bucket_pairs_ok ks f rs =
+  match ks with
+  | [] -> tri_ok f rs
+  | k0 :: ks' ->
+    let (wilds, consts0) = partition_col k0 rs in
+    (match consts0 with
+     | [] -> bucket_pairs_ok ks' f wilds
+     | _ :: _ ->
+       let sorted = rsort consts0 in
+       if vle_sorted sorted
+       then let gs = group_sorted sorted in
+            (&&) (bucket_pairs_ok ks' f wilds)
+              (forallb (fun g ->
+                (&&) (forallb (fun w -> forallb (f w) g) wilds)
+                  (bucket_pairs_ok ks' f g))
+                gs)
+       else tri_ok f rs)
+
 (** val key_pair_ok :
     reldecl list -> props -> (rel * int list) list -> rule list -> rel -> int
     list -> rule -> rule -> bool **)
@@ -25579,7 +26204,16 @@ let key_pair_ok d i k0 defs r ks r1 r2 =
     list -> rule list -> bool **)
 
 let key_rules_pairs_ok d i k0 defs r ks rs =
-  tri_ok (key_pair_ok d i k0 defs r ks) rs
+  let writers =
+    List.filter (fun r0 ->
+      (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs
+  in
+  (&&)
+    (forallb (fun r0 -> match r0.ragg with
+                        | Some _ -> false
+                        | None -> true)
+      writers)
+    (bucket_pairs_ok ks (key_pair_ok d i k0 defs r ks) writers)
 
 (** val agg_key_ok : rel -> int list -> rule list -> bool **)
 
@@ -26438,22 +27072,31 @@ let next_ok_c c p i n0 =
     rel -> int list -> rule list -> bool **)
 
 let key_rules_ok_c c d i k0 defs r ks rs =
+  let writers =
+    List.filter (fun r0 ->
+      (fun (a : string) b -> a == b || String.equal a b) r0.head r) rs
+  in
   (||) (agg_key_ok r ks rs)
-    (tri_ok (fun r1 r2 ->
-      (||)
-        (negb
+    ((&&)
+      (forallb (fun r0 -> match r0.ragg with
+                          | Some _ -> false
+                          | None -> true)
+        writers)
+      (bucket_pairs_ok ks (fun r1 r2 ->
+        (||)
+          (negb
+            ((&&)
+              ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
+              ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
           ((&&)
-            ((fun (a : string) b -> a == b || String.equal a b) r1.head r)
-            ((fun (a : string) b -> a == b || String.equal a b) r2.head r)))
-        ((&&)
-          (match r1.ragg with
-           | Some _ -> false
-           | None -> (match r2.ragg with
-                      | Some _ -> false
-                      | None -> true))
-          ((||) (const_clash ks r1 r2)
-            (cached c (pair_ob d i k0 defs ks r1 r2)))))
-      rs)
+            (match r1.ragg with
+             | Some _ -> false
+             | None -> (match r2.ragg with
+                        | Some _ -> false
+                        | None -> true))
+            ((||) (const_clash ks r1 r2)
+              (cached c (pair_ob d i k0 defs ks r1 r2)))))
+        writers))
 
 (** val derived_keys_ok_c :
     cache -> prog -> props -> (rel * int list) list -> (rel * int list) list
@@ -44136,9 +44779,9 @@ let rec rins x l0 = match l0 with
    | Gt -> y :: (rins x r)
    | _ -> x :: l0)
 
-(** val rsort : rel list -> rel list **)
+(** val rsort0 : rel list -> rel list **)
 
-let rsort l0 =
+let rsort0 l0 =
   (fun f a l -> List.fold_left (fun acc x -> f x acc) a (List.rev l)) rins []
     l0
 
@@ -44186,7 +44829,7 @@ let rec cg_next c rs hs s acc =
 
 let gen fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&) ((&&) (wf_prog p) (rstrict r))
          ((fun (a : int) b -> a < b) 0 fuel))
@@ -44391,7 +45034,7 @@ let rec cgc_next c rs hs s acc =
 
 let genc fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&) ((&&) (wf_prog p) (rstrict r))
          ((fun (a : int) b -> a < b) 0 fuel))
@@ -44620,7 +45263,7 @@ let rec cgh_next_b use_ins c rs hs s acc =
 
 let genh_b use_ins fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&) ((&&) (wf_prog p) (rstrict r))
          ((fun (a : int) b -> a < b) 0 fuel))
@@ -44855,7 +45498,7 @@ let states_of p =
     | Some r0 -> (match r0 with
                   | State -> true
                   | _ -> false)
-    | None -> false) (rsort (List.map (fun r -> r.rname) p.decls))
+    | None -> false) (rsort0 (List.map (fun r -> r.rname) p.decls))
 
 (** val enc_c :
     (rel * ty list) list -> (rel * int) list -> (rel * int) -> ge **)
@@ -45130,7 +45773,7 @@ let rec skip_next c gvalid f rs hs s acc =
 
 let genm fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&)
          ((&&) ((&&) (wf_prog p) (rstrict r))
@@ -45383,7 +46026,7 @@ let nils n0 =
 
 let genw fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&)
          ((&&) ((&&) (wf_prog p) (rstrict r))
@@ -45548,7 +46191,7 @@ let genw_sts p =
      Some
        (List.append l0
          ((repeat TBool (Stdlib.Int.succ
-            (length (rsort (List.map (fun r -> r.rname) d))))) :: []))
+            (length (rsort0 (List.map (fun r -> r.rname) d))))) :: []))
    | None -> None)
 
 (** val ixname : rel -> bool **)
@@ -48286,7 +48929,7 @@ let tsof tys r =
 
 let gend fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&)
          ((&&) ((&&) (wf_prog p) (rstrict r))
@@ -49726,7 +50369,7 @@ let access_key_types a =
 
 let gendk_with extra scans fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&)
          ((&&) ((&&) (wf_prog p) (rstrict r))
@@ -73941,7 +74584,7 @@ let rec cert_cgh_next_b call use_ins c rs hs s acc =
 
 let cert_genh_b call use_ins fuel p =
   let d = p.decls in
-  let r = rsort (List.map (fun r -> r.rname) d) in
+  let r = rsort0 (List.map (fun r -> r.rname) d) in
   if negb
        ((&&) ((&&) (wf_prog p) (rstrict r))
          ((fun (a : int) b -> a < b) 0 fuel))

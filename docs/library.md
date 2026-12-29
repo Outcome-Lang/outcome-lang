@@ -7,8 +7,8 @@ relations and supply parameters, as in the guestbook's rate limiters.
 
 | Module | Purpose | Example or executable coverage |
 | --- | --- | --- |
-| [lists.ol](../std/lists.ol) | Generic list helpers (`size<T>`, `has<T>`, `append<T>`, `concat<T>`, `head_opt<T>`, `last_opt<T>`, `nth_opt<T>`, `index_of<T>`, `take<T>`, `drop<T>`, `firsts<A, B>`, `seconds<A, B>`) plus integer sums/extrema | [phase3 checks](../runtime/test/phase3_checks.ml), [module checks](../runtime/test/module_checks.ml) |
-| [text.ol](../std/text.ol) | Whitespace normalization, lines, labels and deterministic codes | [arena](../examples/arena/arena.ol) |
+| [lists.ol](../std/lists.ol) | Generic list helpers (`size<T>`, `has<T>`, `append<T>`, `concat<T>`, `head_opt<T>`, `last_opt<T>`, `nth_opt<T>`, `index_of<T>`, `take<T>`, `drop<T>`, `firsts<A, B>`, `seconds<A, B>`) plus `range`, `abs`, `imin`, `imax`, `clamp`, and integer sums/extrema | [phase3 checks](../runtime/test/phase3_checks.ml), [module checks](../runtime/test/module_checks.ml), [ergonomics checks](../runtime/test/ergonomics_checks.ml) |
+| [text.ol](../std/text.ol) | Whitespace normalization, `trim`, `pad_left`, linear `lines`, `int_lenient`, `utc_date`/`utc_datetime`, labels and deterministic codes | [arena](../examples/arena/arena.ol), [ergonomics checks](../runtime/test/ergonomics_checks.ml) |
 | [money.ol](../std/money.ol) | Exact integer cents, decimal parsing and formatting | [shop](../examples/shop/shop.ol) |
 | [ratelimit.ol](../std/ratelimit.ol) | Stateful admission windows, instantiated per policy | [guestbook](../examples/guestbook/guestbook.ol) |
 | [ws.ol](../std/ws.ol) | WebSocket connection tracking | [arena](../examples/arena/arena.ol) |

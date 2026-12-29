@@ -131,7 +131,8 @@ let of_data (ty : Ast.sty) (d : Sqlite3.Data.t) : value =
 
 let state_rels (p : Elab.program) =
   List.filter_map
-    (fun (name, (ri : Elab.rel_info)) -> if ri.Elab.role = Ast.RState then Some (name, ri.Elab.cols) else None)
+    (fun (name, (ri : Elab.rel_info)) ->
+      if ri.Elab.role = Ast.RState && not (List.mem name p.Elab.transients) then Some (name, ri.Elab.cols) else None)
     p.Elab.rels
 
 (* How a column is stored: a newtype or refinement as its base type, an enum
@@ -505,8 +506,11 @@ and open_with ~migrate path p unlock db =
   List.iter (fun r -> Hashtbl.replace rel_map r.name r) stores;
   let meta_set_stmt = Sqlite3.prepare db "INSERT OR REPLACE INTO ol_meta(key, value) VALUES (?, ?)" in
   let meta_get_stmt = Sqlite3.prepare db "SELECT value FROM ol_meta WHERE key = ?" in
+  let transient_init = List.filter (fun (r, _) -> List.mem r p.Elab.transients) p.Elab.init in
+  let is_new = (not initialised) && facts = [] in
+  let loaded = if is_new then facts else norm (facts @ transient_init) in
   ( { db; path; rels = stores; rel_map; meta_set_stmt; meta_get_stmt; known; reserved; reserve_at = 0.; unlock },
-    facts, last, (not initialised) && facts = [] )
+    loaded, last, is_new )
 
 (* ---------- migrating ----------
 
@@ -739,6 +743,9 @@ let end_group (s : t) =
    passes a step's delta, proved to be the difference of its two states:
    Carried.step_ok; it is [diff old new] for the sorted states ticks make). *)
 let write_delta (s : t) ~(dels : db) ~(adds : db) ~(last_rid : int) : int * int =
+  (* Transient state relations are kept in memory only and have no SQLite table. *)
+  let dels = List.filter (fun (n, _) -> Hashtbl.mem s.rel_map n) dels in
+  let adds = List.filter (fun (n, _) -> Hashtbl.mem s.rel_map n) adds in
   if dels = [] && adds = [] then (0, 0) else
   let find n = Hashtbl.find s.rel_map n in
   let changes () =
@@ -785,11 +792,12 @@ let close (s : t) =
 (* Stores a whole state into a new database (initial facts, or an import),
    and that it has one: until then the database counts as new. *)
 let write_all (s : t) (state : db) ~last_rid =
+  let persisted = List.filter (fun (n, _) -> Hashtbl.mem s.rel_map n) state in
   guard s.path (fun () ->
       begin_write s;
       try
-        List.iter (fun (n, vs) -> let r = Hashtbl.find s.rel_map n in run_stmt s.db r.insert (args_of r.cols vs) "insert") state;
+        List.iter (fun (n, vs) -> let r = Hashtbl.find s.rel_map n in run_stmt s.db r.insert (args_of r.cols vs) "insert") persisted;
         meta_set_cached s "initialised" "1";
         commit_write s last_rid
       with e -> ignore (Sqlite3.exec s.db "ROLLBACK"); raise e);
-  if state <> [] then !on_commit [ ([], state) ] last_rid
+  if persisted <> [] then !on_commit [ ([], persisted) ] last_rid

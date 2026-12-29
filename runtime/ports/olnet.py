@@ -9,6 +9,9 @@ request fact the program sends (its free fields only), it:
   URL, a header or a secret. Secrets (`secret NAME` in a header) are read from
   the environment variable NAME, here, and never enter the program. A secret
   goes over https only (or to this machine, or to a host OL_NET_ALLOW_HTTP_SECRETS names; 1 is any).
+  OL_NET_REWRITE, set by whoever runs ol, may rewrite contract URL prefixes as
+  comma-separated `src=dst` pairs (e.g. to point staging or tests at a local mock)
+  while preserving secret grants and URL validation.
 - sets the headers that frame and route a request (Host, Content-Length, ...)
   itself, and refuses a contract that does.
 - sends the fields, and the contract's fixed fields, as a JSON object (POST,
@@ -431,13 +434,40 @@ def reserved_header(name):
     return name in RESERVED or name.startswith("proxy-")
 
 
+def rewrite_url(url, spec=None):
+    """Apply operator-configured OL_NET_REWRITE prefix rewrites (src=dst,...).
+    Matches whole origins or path/query boundaries so https://a.com never
+    rewrites https://a.com.evil.com."""
+    if spec is None:
+        spec = os.environ.get("OL_NET_REWRITE", "")
+    if not spec:
+        return url
+    best_src, best_dst = None, None
+    for entry in spec.split(","):
+        entry = entry.strip()
+        if not entry or "=" not in entry:
+            continue
+        src, dst = entry.split("=", 1)
+        src, dst = src.strip(), dst.strip()
+        if not src or not dst:
+            continue
+        if url == src or (url.startswith(src) and (src.endswith("/") or url[len(src)] in ("/", "?", "#"))):
+            if best_src is None or len(src) > len(best_src):
+                best_src, best_dst = src, dst
+    if best_src is None:
+        return url
+    return best_dst + url[len(best_src):]
+
+
 def prepare(name, c, fields, grants, secrets):
     """The request of a contract and its fields; its secrets are added to secrets."""
     values = [(f, jsonable(v)) for f, v in zip(c["fields"], fields)] + [(f, v) for f, v in c["fixed"]]
     secret_names = [x for _, parts in c["headers"] for kind, x in parts if kind == "secret"]
+    contract_url = c["url"]
     for sname in secret_names:
-        check_secret_grant(sname, c["url"], grants)
-    _, pinned_addrs = check_url(c["url"], grants, has_secret=bool(secret_names))
+        check_secret_grant(sname, contract_url, grants)
+    eff_url = rewrite_url(contract_url)
+    _, pinned_addrs = check_url(eff_url, grants, has_secret=bool(secret_names))
     headers = {}
     for h, parts in c["headers"]:
         if reserved_header(h):
@@ -445,7 +475,7 @@ def prepare(name, c, fields, grants, secrets):
         text = ""
         for kind, x in parts:
             if kind == "secret":
-                s = secret(x, c["url"], grants)
+                s = secret(x, contract_url, grants)
                 # as a reply may repeat it: in UTF-8, or as the header has it
                 secrets.extend({s.encode("utf-8"), s.encode("latin-1")})
                 text += s
@@ -454,7 +484,7 @@ def prepare(name, c, fields, grants, secrets):
         if not sendable(text):
             raise ValueError("the value of the header %s has a character no header can carry" % h)
         headers[h] = text
-    url, data = c["url"], None
+    url, data = eff_url, None
     if c.get("blob"):
         raise RuntimeError("the body of %s is a file of the blobs port, which ol run does not provide (ol build cloudflare does)" % name)
     template = c.get("body")

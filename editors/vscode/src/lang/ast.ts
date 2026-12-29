@@ -92,7 +92,7 @@ export type ExprDesc =
   | { k: "tuple"; es: Expr[] }
   | { k: "proj"; a: Expr; n: number }
   | { k: "list"; es: Expr[] }
-  | { k: "nil"; ty: Ty }
+  | { k: "nil"; ty?: Ty }
   | { k: "if"; c: Expr; a: Expr; b: Expr }
   | { k: "let"; x: Name; a: Expr; b: Expr }
   | { k: "fold"; l: Expr; init: Expr; x: Name; acc: Name; body: Expr }
@@ -103,16 +103,16 @@ export type ExprDesc =
   | { k: "with"; a: Expr; fs: { name: Name; e: Expr }[] }
   /** r.title */
   | { k: "field"; a: Expr; f: Name }
-  /** none<T> */
-  | { k: "none"; ty: Ty }
+  /** none<T> or bidirectional none */
+  | { k: "none"; ty?: Ty }
   /** match e with none => a | some(x) => b */
   | { k: "match"; e: Expr; none: Expr; x: Name; some: Expr }
   /** match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: by cases */
   | { k: "matchCases"; e: Expr; cases: MatchCase[] }
-  /** ok<E>(x): a result<T, E> */
-  | { k: "ok"; ty: Ty; a: Expr }
-  /** err<T>(e): a result<T, E> */
-  | { k: "err"; ty: Ty; a: Expr };
+  /** ok<E>(x) or bidirectional ok(x): a result<T, E> */
+  | { k: "ok"; ty?: Ty; a: Expr }
+  /** err<T>(e) or bidirectional err(e): a result<T, E> */
+  | { k: "err"; ty?: Ty; a: Expr };
 
 export interface MatchCase {
   /** The case's name ("_" for the rest). */
@@ -127,8 +127,12 @@ export type Expr = ExprDesc & Span & { pos: number };
 export type Literal =
   | { l: "not"; rel: Name; args: Expr[]; pos: number; start: number; end: number }
   | { l: "bind"; x: Name; e: Expr; pos: number; start: number; end: number }
-  /** some(x) = e: e is some(v), and x is v */
-  | { l: "some"; x: Name; e: Expr; pos: number; start: number; end: number }
+  /** some(x) = e / some((a, b)) = e: e is some(v) */
+  | { l: "some"; xs: Name[]; e: Expr; pos: number; start: number; end: number }
+  /** ok(x) = e / ok((a, b)) = e: e is ok(v) */
+  | { l: "ok"; xs: Name[]; e: Expr; pos: number; start: number; end: number }
+  /** err(e) = expr / err((a, b)) = expr: expr is err(v) */
+  | { l: "err"; xs: Name[]; e: Expr; pos: number; start: number; end: number }
   /** [x in e], [(k, x) in e]: one solution per element of the list e (a tuple's parts named) */
   | { l: "in"; xs: Name[]; e: Expr; pos: number; start: number; end: number }
   | { l: "expr"; e: Expr };
@@ -202,6 +206,8 @@ export type Decl =
   | { d: "keep"; name: Name; pos: number; start: number; end: number }
   /** [rebuild R.]: untouched facts are dropped */
   | { d: "rebuild"; name: Name; pos: number; start: number; end: number }
+  /** [transient R.]: in-memory state not persisted across restarts */
+  | { d: "transient"; name: Name; pos: number; start: number; end: number }
   /** [prefer delete R.] / [prefer update R.] */
   | { d: "prefer"; kind: Name; name: Name; pos: number; start: number; end: number }
   /** [limit todo 1000.]: the state holds at most 1000 todo facts */
@@ -367,8 +373,8 @@ export type TItem =
   | { k: "for"; lits: Literal[]; body: TItem[] }
   /** {with literals} ... {/with}: at most once */
   | { k: "with"; lits: Literal[]; body: TItem[] }
-  /** {if cond} ... {/if}: at most once */
-  | { k: "if"; e: Expr; body: TItem[] };
+  /** {if cond} ... {else} ... {/if}: at most once */
+  | { k: "if"; e: Expr; body: TItem[]; elseBody?: TItem[] };
 
 export interface TElem {
   tag: string;

@@ -61,6 +61,18 @@ Proof. intros A f g l H. induction l as [|x l IH]; simpl; [reflexivity |]. rewri
 Lemma is_int_ext : forall G G' t, aenv_eq G G' -> is_int G t = is_int G' t.
 Proof. intros G G' t H. unfold is_int. destruct t; try reflexivity. rewrite H. reflexivity. Qed.
 
+Lemma is_str_ext : forall G G' t, aenv_eq G G' -> is_str G t = is_str G' t.
+Proof. intros G G' t H. unfold is_str. destruct t; try reflexivity. rewrite H. reflexivity. Qed.
+
+Lemma lit_str_cons_ext : forall G G' l, aenv_eq G G' -> lit_str_cons G l = lit_str_cons G' l.
+Proof.
+  intros G G' l H. destruct l as [t|t]; try reflexivity.
+  destruct t as [| | | o a b | | |]; try reflexivity.
+  destruct o; try reflexivity. cbn [lit_str_cons].
+  destruct (tm_eq_dec b (TC (VStr ""))); [rewrite (is_str_ext G G' a H); reflexivity |].
+  destruct (tm_eq_dec a (TC (VStr ""))); [rewrite (is_str_ext G G' b H); reflexivity | reflexivity].
+Qed.
+
 Lemma expand_ext : forall G G' l, aenv_eq G G' -> expand G l = expand G' l.
 Proof.
   intros G G' l H. destruct l as [t|t]; [reflexivity |].
@@ -81,6 +93,7 @@ Qed.
 Lemma fm_contra_ext : forall G G' cls lits, aenv_eq G G' -> fm_contra G cls lits = fm_contra G' cls lits.
 Proof.
   intros G G' cls lits H. unfold fm_contra, lia_polys.
+  rewrite (flat_map_ext (lit_str_cons G) (lit_str_cons G')) by (intros; apply lit_str_cons_ext; exact H).
   rewrite (flat_map_ext (cls_cons G) (cls_cons G')) by (intros; apply cls_cons_ext; exact H).
   reflexivity.
 Qed.
@@ -182,7 +195,7 @@ Proof.
   - apply IH; exact HI'.
   - destruct (tr rule_map e); rewrite (IH j HI'); reflexivity.
   - rewrite (IH j HI'). reflexivity.
-  - apply IH; exact HI'.
+  - rewrite (IH j HI'). reflexivity.
 Qed.
 
 Lemma body_hyps_n_agree : forall mkv compact I I' j ls, props_agree (reads ls) I I' ->
@@ -196,7 +209,7 @@ Proof.
   - apply IH; exact HI'.
   - destruct (key_term mkv compact e); rewrite (IH j HI'); reflexivity.
   - destruct (key_detail compact e); rewrite (IH j HI'); reflexivity.
-  - apply IH; exact HI'.
+  - destruct (negb compact); rewrite (IH j HI'); reflexivity.
 Qed.
 
 Lemma rule_aenv_agree : forall D D' G is h, cols_agree (h :: map fst is) D D' ->
@@ -604,11 +617,13 @@ Qed.
 
 Definition key_rules_ok_c (c : cache) (D : list reldecl) (I : props) (K : list (rel * list nat))
     (defs : list rule) (R : rel) (ks : list nat) (rs : list rule) : bool :=
+  let writers := filter (fun r => String.eqb (head r) R) rs in
   agg_key_ok R ks rs
-  || tri_ok (fun r1 r2 =>
-       negb (String.eqb (head r1) R && String.eqb (head r2) R)
-       || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
-           && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2)))) rs.
+  || (forallb (fun r => match ragg r with None => true | Some _ => false end) writers
+      && bucket_pairs_ok ks (fun r1 r2 =>
+           negb (String.eqb (head r1) R && String.eqb (head r2) R)
+           || (match ragg r1, ragg r2 with None, None => true | _, _ => false end
+               && (const_clash ks r1 r2 || cached c (pair_ob D I K defs ks r1 r2)))) writers).
 
 (** Only the pairs of rules writing [R] are looked at (not every pair of
     the program's rules, most of which write something else). *)
@@ -618,7 +633,8 @@ Proof.
   intros c D I K defs R ks rs Hc H. unfold key_rules_ok_c in H. unfold key_rules_ok.
   apply orb_true_iff in H as [H | H]; [rewrite H; reflexivity |].
   apply orb_true_iff. right. unfold key_rules_pairs_ok.
-  eapply tri_ok_mono; [| exact H]. intros r1 r2 H'. unfold key_pair_ok.
+  apply andb_true_iff in H as [Hagg Hb]. rewrite Hagg. simpl.
+  eapply bucket_pairs_ok_mono; [| exact Hb]. intros r1 r2 H'. unfold key_pair_ok.
   apply orb_true_iff in H' as [H' | H']; [rewrite H'; reflexivity |].
   apply orb_true_iff. right. apply andb_true_iff in H' as [Ha H']. rewrite Ha. simpl.
   apply orb_true_iff in H' as [H' | H']; [rewrite H'; reflexivity |].

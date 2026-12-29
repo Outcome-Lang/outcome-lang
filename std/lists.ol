@@ -36,6 +36,15 @@ fn drop<T>(xs: list<T>, n: int) =
     (acc.0 - 1, if acc.0 >= n then x :: acc.1 else acc.1)).1.
 
 // Integer-specialized helpers.
+fn abs(n: int) = if n < 0 then -n else n.
+fn imin(a: int, b: int) = if a < b then a else b.
+fn imax(a: int, b: int) = if a > b then a else b.
+fn clamp(n: int, lo: int, hi: int) = if n < lo then lo else if n > hi then hi else n.
+fn range(start: int, stop: int) =
+  if stop <= start then nil<int>
+  else
+    (fold chars(repeat(" ", stop - start)) from (stop - 1, nil<int>) with (_, acc) =>
+      (acc.0 - 1, acc.0 :: acc.1)).1.
 fn sum(xs: list<int>) = fold xs from 0 with (x, n) => n + x.
 fn max_of(xs: list<int>, start: int) = fold xs from start with (x, m) => if x > m then x else m.
 fn min_of(xs: list<int>, start: int) = fold xs from start with (x, m) => if x < m then x else m.

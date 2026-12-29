@@ -45,25 +45,25 @@ let inspect ~emit ~path decls =
     match e.e with
     | EStr value -> string e.pos "expression" value
     | ENamed (_, e) | EUn (_, e) | EProj (e, _) | EField (e, _)
-    | EOk (_, e) | EErr (_, e) -> expr e
+    | EOk (_, e) | EErr (_, e) | EOkInfer e | EErrInfer e -> expr e
     | ECall (_, es) | ETuple es | EList es -> each es
     | EBin (_, a, b) | ELet (_, a, b) -> each [a; b]
     | EIf (a, b, c) | EFold (a, b, _, _, c) | EFoldl (a, b, _, _, c) | EMatch (a, b, _, c) -> each [a; b; c]
     | ERecord fields -> each (List.map snd fields)
     | EWith (e, fields) -> expr e; each (List.map snd fields)
     | EMatchCases (e, cases) -> expr e; List.iter (fun (_, _, e, _) -> expr e) cases
-    | EInt _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _ -> ()
+    | EInt _ | EBool _ | EUnit | EVar _ | EWild | ERest | ENil _ | ENone _ | ENoneInfer -> ()
   in
   let literal = function
     | LNot (_, es, _) -> List.iter expr es
-    | LBind (_, e, _) | LSome (_, e, _) | LIn (_, e, _) | LExpr e -> expr e
+    | LBind (_, e, _) | LSome (_, e, _) | LOk (_, e, _) | LErr (_, e, _) | LIn (_, e, _) | LExpr e -> expr e
   in
   let head h = List.iter expr h.hargs; Option.iter expr h.hagg in
   let rec template p = List.iter (function
     | TText value -> if String.trim value <> "" then string p "text" value
     | TTextExpr e -> expr e
     | TFor (body, kids) | TWith (body, kids) -> List.iter literal body; template p kids
-    | TIf (e, kids) -> expr e; template p kids
+    | TIf (e, kids, else_kids) -> expr e; template p kids; template p else_kids
     | TElem el ->
         at "source_element" el.tpos [C.VStr el.tag];
         Option.iter expr el.tkey;
@@ -121,7 +121,7 @@ let inspect ~emit ~path decls =
         Option.iter (List.iter (fun (s, p) -> net_source p s)) n.nstop
     | DFirst (_, ds, _) -> List.iter decl ds
     | DClear (_, e, _, _) -> expr e
-    | DKeep _ | DRebuild _ | DPrefer _ | DOwn _ | DTtl _ | DStored _ | DKey _ | DLimit _
+    | DKeep _ | DRebuild _ | DTransient _ | DPrefer _ | DOwn _ | DTtl _ | DStored _ | DKey _ | DLimit _
     | DAnswers _ | DMsg _ | DShare _ | DShared _ | DPartition _ | DParam _
     | DExport _ | DPort _ | DTest _ -> ()
   in

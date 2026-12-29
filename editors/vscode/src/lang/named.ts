@@ -146,7 +146,7 @@ export function resolveNamed(d: Decl, colsOf: Map<string, string[]>, fail: Fail)
   const lit = (l: Literal): Literal => {
     switch (l.l) {
       case "not": return { ...l, args: atom(l.rel, l.pos, l.args).map(ex) };
-      case "bind": case "some": case "in": return { ...l, e: ex(l.e) };
+      case "bind": case "some": case "ok": case "err": case "in": return { ...l, e: ex(l.e) };
       case "expr": return { ...l, e: ex(l.e) };
     }
   };

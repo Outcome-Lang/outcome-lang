@@ -27,7 +27,7 @@ Full syntax and limits are in the [reference](language.md).
 | Bytes, Unicode, integer arithmetic and hashing | [textproc](../examples/textproc/csi.ol), [digest](../examples/digest/digest.ol) | [bytes](../runtime/test/bytes_agrees.ml), [crypto](../runtime/test/crypto_agrees.ml) |
 | Schema migrations | [before](../examples/migrations/before.ol), [after](../examples/migrations/after.ol) | [stored migrations](../runtime/test/migrate_checks.ml) |
 | Partitions and parallel ticks | [arena](../examples/arena/arena.ol) | [parallel host](../runtime/test/par_agrees.ml) |
-| Replay, remote workers, Wasm execution, `ol fmt`, `ol test`, verified LIA certificates | [todo](../examples/todo/todo.ol) as host workload | [remote workers](../runtime/test/remote_checks.ml), [Wasm server](../runtime/test/gen_server.ml), [LIA solver](../runtime/test/lia_solver_checks.ml), [phase3 checks](../runtime/test/phase3_checks.ml) |
+| Replay, remote workers, Wasm execution, `ol fmt`, `ol test`, verified LIA certificates | [todo](../examples/todo/todo.ol) as host workload | [remote workers](../runtime/test/remote_checks.ml), [Wasm server](../runtime/test/gen_server.ml), [LIA solver](../runtime/test/lia_solver_checks.ml), [phase3 checks](../runtime/test/phase3_checks.ml), [ergonomics checks](../runtime/test/ergonomics_checks.ml) |
 
 HTTP examples run natively with `ol run PATH --port 8787 --db NAME.sqlite`
 (see [docs/install.md](install.md)). Programs with custom

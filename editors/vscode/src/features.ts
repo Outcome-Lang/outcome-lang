@@ -176,7 +176,7 @@ function outcomesOf(a: Analysis, rel: string): string[] {
     if (u.d === "share" && u.name.name === rel) out.push(`share ${rel}${u.to ? ` to ${u.to.viewer.name} by ${u.to.col.name}` : ""}.`);
     if (u.d === "eventually" && u.rel.name === rel) out.push(u.text);
     if (u.d === "partition" && u.rels.some((r) => r.name === rel)) out.push(`partition ${u.rels.map((r) => r.name).join(", ")} by ${u.col.name}.`);
-    if ((u.d === "keep" || u.d === "rebuild") && u.name.name === rel) out.push(`${u.d} ${rel}.`);
+    if ((u.d === "keep" || u.d === "rebuild" || u.d === "transient") && u.name.name === rel) out.push(`${u.d} ${rel}.`);
     if (u.d === "limit" && u.name.name === rel) out.push(`limit ${rel} ${u.n}.`);
     if (u.d === "prefer" && u.name.name === rel) out.push(`prefer ${u.kind.name} ${rel}.`);
     if (u.d === "own" && (u.name.name === rel || u.owner.name === rel))
@@ -349,6 +349,7 @@ function symbol(doc: TextDocument, a: Analysis, d: Decl): DocumentSymbol | undef
         return { name: text, detail: d.update ? d.update.kind : d.next ? "next" : "", kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.head.name) };
       case "keep":
       case "rebuild":
+      case "transient":
       case "limit":
       case "prefer":
         return { name: text, detail: d.d, kind: SymbolKind.Method, range: full, selectionRange: range(doc, d.name) };

@@ -226,12 +226,9 @@ class Resolver {
         this.expr(scope, l.e);
         if (scope.some((v) => v.name === l.x.name)) this.useVar(scope, l.x);
         else scope = this.bindVar(scope, l.x);
-      } else if (l.l === "some") {
+      } else if (l.l === "some" || l.l === "ok" || l.l === "err" || l.l === "in") {
         this.expr(scope, l.e);
-        scope = this.bindVar(scope, l.x);
-      } else if (l.l === "in") {
-        this.expr(scope, l.e);
-        for (const x of l.xs) scope = this.bindVar(scope, x);
+        for (const x of l.xs) if (x.name !== "_") scope = this.bindVar(scope, x);
       } else if (l.e.k === "call" && this.rels.has(l.e.f.name)) scope = this.atom(scope, l.e.f, l.e.args, false, l.e.synthetic);
       else scope = this.formula(scope, l.e);
     }
@@ -355,6 +352,7 @@ class Resolver {
         return;
       case "keep":
       case "rebuild":
+      case "transient":
       case "limit":
         this.rel(d.name);
         return;

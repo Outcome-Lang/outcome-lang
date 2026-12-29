@@ -489,8 +489,7 @@ nope(rid, conn, "join the room first") :- say(rid, conn, room, text), not member
   its own, as anywhere. A rule with no condition of its own is written without `:-`
   (`redirect(rid, "/").` holds for every `A`).
 - Heads are written in full: the block adds nothing to them.
-- Only rules go inside (`next` rules, `add`, `update`, `upsert`, `delete`), and blocks do
-  not nest.
+- `on` blocks may hold rules (`next`, `add`, `update`, `upsert`, `delete`) and nested `on` blocks (`route`/`otherwise`/`first` do not nest).
 - **The rules of a block do not run in order**, any more than other rules do: they hold
   together, with every other rule of the program, in each tick.
 
@@ -517,9 +516,9 @@ Each line is the declaration it stands for, with the relation's name filled in:
 | `key a, b.` / `key ().` | `key R(a, b).` / `key R().` |
 | `checked key a.` | `checked key R(a).` |
 | `checked COND.` (input blocks) | `checked R(c1, ..., cn) => COND.` |
-| `keep.` / `rebuild.` | `keep R.` / `rebuild R.` |
-| `transient.` (desktop apps) | `transient R.` |
-| `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` |
+| `keep.` / `rebuild.` | `keep R.` / `rebuild R.` (relations using `add`/`update`/`upsert`/`delete` keep by default unless `rebuild.` is written) |
+| `transient.` | `transient R.` (in-memory state only: skipped by SQLite persistence and re-seeded from `init` on reopen) |
+| `prefer delete.` / `prefer update.` | `prefer delete R.` / `prefer update R.` (warns rather than erroring if only one side is present) |
 | `limit N.` | `limit R N.` |
 | `share.` / `share to V by c.` | `share R.` / `share R to V by c.` |
 | `partition by c.` | `partition R by c.` |
@@ -575,8 +574,8 @@ only two updates of one key, or two adds, can still clash.
 
 Mistakes these catch at compile time:
 
-- A relation written with them must say what happens to the facts nothing touches: `keep
-  R.` or `rebuild R.`, once. Without one, every unrelated tick would drop them.
+- A relation written with `add`/`update`/`upsert`/`delete` keeps untouched facts by default
+  (equivalent to `keep R.`); write `rebuild R.` when unrelated ticks should drop them.
 - It cannot also have `next R` rules of its own (a migration's, from an input `from stored
   R`, is the exception; `keep` then carries over only while that input is empty).
 - An update and a delete of one key in one tick: the compiler proves their conditions
@@ -839,8 +838,7 @@ Pure and total: every expression terminates.
   `checked_add(a, b)`, `checked_sub(a, b)`, `checked_mul(a, b)`, and `checked_neg(a)`
   return `option<int>` (`none` on overflow), and `ol check --check-overflow` statically
   checks all integer arithmetic against the 62-bit bound.
-- `if c then a else b`, `let x = e in body`. Inside a larger expression, `if`, `let` and
-  `fold`/`foldl` go in parentheses: `"<b>" ++ (if done then "yes" else "no") ++ "</b>"`.
+- `if c then a else b`, `let x = e in body`, `match e with ...`, `fold`/`foldl` may appear directly as operands without outer parentheses: `"<b>" ++ if done then "yes" else "no" ++ "</b>"`.
 - `fold list from init with (x, acc) => body`: a right fold, so
   `fold rows from "" with (r, s) => r ++ s` keeps the order.
 - `foldl list from init with (x, acc) => body`: a left fold (element first, accumulator
@@ -849,9 +847,15 @@ Pure and total: every expression terminates.
   `\e` (escape, for terminal sequences), `\"`, `\'` and `\\`. Single quotes suit HTML, whose
   attributes use double quotes: `'<a href="/n/' ++ show(id) ++ '">'`.
   `"""..."""` is raw (no escapes, any lines), handy for embedding a page or script.
-- Lists `[a, b]`, `x :: xs`, empty list `nil<T>`, tuples `(a, b)` with `.0` / `.1`.
+- Lists `[a, b]`, `x :: xs`, empty list `[]` (or `nil<T>`), tuples `(a, b)` with `.0` / `.1`.
+  `[]`, `none`, `ok(x)` and `err(e)` infer their missing type parameters from surrounding
+  annotations (return types, relation columns, sibling branches, or fold seeds); in rule
+  bodies `some(pat) = e`, `ok(pat) = e` and `err(pat) = e` unwrap options/results and
+  support tuple/wildcard patterns. Contextual keywords (`from`, `by`, `match`, `state`,
+  `input`, `output`, `view`, `next`, etc.) may be used as column, record, form, and
+  variable identifiers.
 - Builtins: `show(int)`, `escape(str)` (HTML-escapes; proved never to output `<`),
-  `len(str)`, `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
+  `len(str)` (and `len(list<T>)`), `starts_with(s, prefix)`, `join(list<str>)`, `int(str)` (an `option<int>`:
   `some(n)` only when the text is `n` written out, as `show(n)` writes it, so `"12x"`,
   `"007"`, `"-0"` and `""` are `none`; `some(n) = int(s)` also tells the checker
   `s == show(n)`; in a sandbox, whose Wasm holds the integers from -2^62 to 2^62 - 1, a
@@ -2007,11 +2011,13 @@ page {
   `#name[expr]` also gives it a key. An unnamed element gets a kind from its place in
   the file and its parent's key.
 - `{for literals} ... {/for}` puts a rule body in front of everything inside it: atoms,
-  `not`, and conditions, as after `:-`. `{if cond} ... {/if}` adds a condition (with
-  `then` after the condition, `{if c then a else b}` is an ordinary expression; the
-  condition may itself hold one, as in `{if if a then b else c}`). An element repeated
-  by a `{for}` must have a key, and the compiler says so if it has none; an `{if}`
-  repeats nothing, so what it holds needs no key of its own.
+  `not`, and conditions, as after `:-`. `{if cond} ... {else if cond2} ... {else} ... {/if}`
+  adds conditional branches (with `then` after the condition, `{if c then a else b}` is an
+  ordinary expression; the condition may itself hold one, as in `{if if a then b else c}`).
+  Single-quoted strings `'...'` work inside `{...}` interpolations, and bare `<` in text
+  (such as `<p>x < 5</p>`) is treated as literal text unless followed by a tag name or `/`.
+  An element repeated by a `{for}` must have a key, and the compiler says so if it has none;
+  an `{if}` repeats nothing, so what it holds needs no key of its own.
 - `{with literals} ... {/with}` is a `{for}` that draws what it holds at most once, with
   the values the literals bind: `{with here(w, p), project(p, name, _)}`. What it holds
   keeps the key from above, as under an `{if}`. If the literals could match twice, the

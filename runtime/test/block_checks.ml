@@ -198,7 +198,9 @@ on ev(rid, k) {
   in
   let web = decls ^ "output response(rid: int, status: int, ctype: str, body: str)\nkey response(rid).\nstate note(id: int, t: str)\n" in
   rejects "a declaration in an on block" (web ^ "on request(rid, _, _) {\n  view v(x: int)\n}\n") "only rules go inside";
-  rejects "a nested block" (web ^ "on request(rid, _, _) {\n  on form(rid, _, _) { redirect(rid, \"/\"). }\n}\n") "blocks do not nest";
+  (* Nested on blocks are allowed; nested route/otherwise blocks are still rejected *)
+  ignore (compile "nested on block" (web ^ "on request(rid, _, _) {\n  on form(rid, _, _) { redirect(rid, \"/\"). }\n}\n"));
+  rejects "a nested route block" (web ^ "on request(rid, _, _) {\n  route GET \"/\" { redirect(rid, \"/\"). }\n}\n") "blocks do not nest";
   rejects "an on block's fact with an expression" (web ^ "on request(rid + 1, _, _) {\n  redirect(rid, \"/\").\n}\n") "names, _ or constants";
   rejects "an empty on block" (web ^ "on request(rid, _, _) {\n}\n") "has no rules";
   rejects "a block that is not closed" (web ^ "on request(rid, _, _) {\n  redirect(rid, \"/\").\n") "no closing }";

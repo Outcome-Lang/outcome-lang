@@ -486,7 +486,7 @@ class Checker {
       this.fail(what.pos, what, `expected ${showTy(t)} here but this has type ${showTy(got)}${this.hint(t, got)}`);
   }
 
-  elab(env: Env, e: Expr): Ty {
+  elab(env: Env, e: Expr, expect?: Ty): Ty {
     if (--this.left < 0) this.tooMuch(e);
     switch (e.k) {
       case "int": return TInt;
@@ -509,19 +509,20 @@ class Checker {
       case "wild": this.fail(e.pos, e, "_ can only be an argument of a relation");
       case "named": case "rest": this.fail(e.pos, e, "col: e and .. are only arguments of an atom of a declared relation");
       case "record": {
-        const fs = e.fs.map((f): [string, Ty] => [f.name.name, this.elab(env, f.e)]);
+        const expMap = expect?.t === "rec" ? new Map(expect.fs) : undefined;
+        const fs = e.fs.map((f): [string, Ty] => [f.name.name, this.elab(env, f.e, expMap?.get(f.name.name))]);
         return { t: "rec", fs };
       }
       case "with": {
         // r with (f: e, ...): the record whose fields are r's, except those given
-        const t = this.elab(env, e.a);
+        const t = this.elab(env, e.a, expect);
         if (t.t !== "rec") this.fail(e.pos, e, `only a record can be changed with \`with\`, but this is a ${showTy(t)}`);
         for (const f of e.fs)
           if (!t.fs.some(([g]) => g === f.name.name))
             this.fail(e.pos, e, `${showTy(t)} has no field ${f.name.name} (its fields: ${t.fs.map(([g]) => g).join(", ")})`);
         const fs = t.fs.map(([g, tg]): [string, Ty] => {
           const u = e.fs.find((f) => f.name.name === g);
-          return [g, u ? this.elab(env, u.e) : tg];
+          return [g, u ? this.elab(env, u.e, tg) : tg];
         });
         return { t: "rec", fs };
       }
@@ -534,30 +535,58 @@ class Checker {
         if (!f) this.fail(e.pos, e.f, `${showTy(ta)} has no field ${e.f.name} (its fields: ${ta.fs.map(([g]) => g).join(", ")})`);
         return f[1];
       }
-      case "none":
-        this.checkTy(e.pos, e, e.ty);
-        return { t: "opt", elem: e.ty };
+      case "none": {
+        if (e.ty) {
+          this.checkTy(e.pos, e, e.ty);
+          return { t: "opt", elem: e.ty };
+        }
+        if (expect?.t === "opt") return expect;
+        this.fail(e.pos, e, "cannot infer the type of none here; write none<T>");
+      }
       case "ok": {
-        this.checkTy(e.pos, e, e.ty);
-        const ta = this.elab(env, e.a);
-        return { t: "result", ok: ta, err: e.ty };
+        if (e.ty) {
+          this.checkTy(e.pos, e, e.ty);
+          const ta = this.elab(env, e.a, expect?.t === "result" ? expect.ok : undefined);
+          return { t: "result", ok: ta, err: e.ty };
+        }
+        if (expect?.t === "result") {
+          const ta = this.elab(env, e.a, expect.ok);
+          return { t: "result", ok: ta, err: expect.err };
+        }
+        this.fail(e.pos, e, "cannot infer the error type of ok(...) here; write ok<E>(...)");
       }
       case "err": {
-        this.checkTy(e.pos, e, e.ty);
-        const ta = this.elab(env, e.a);
-        return { t: "result", ok: e.ty, err: ta };
+        if (e.ty) {
+          this.checkTy(e.pos, e, e.ty);
+          const ta = this.elab(env, e.a, expect?.t === "result" ? expect.err : undefined);
+          return { t: "result", ok: e.ty, err: ta };
+        }
+        if (expect?.t === "result") {
+          const ta = this.elab(env, e.a, expect.err);
+          return { t: "result", ok: expect.ok, err: ta };
+        }
+        this.fail(e.pos, e, "cannot infer the ok type of err(...) here; write err<T>(...)");
       }
       case "match": {
         const tx = this.elab(env, e.e);
         if (tx.t !== "opt") this.fail(e.e.pos, e.e, `match needs an option, but this is a ${showTy(tx)}`);
-        const ta = this.elab(env, e.none);
+        const inferOnly = (x: Expr) => (x.k === "nil" || x.k === "none" || x.k === "ok" || x.k === "err") && !x.ty;
         this.varTypes.set(e.x.start, tx.elem);
-        const tb = this.elab([[e.x.name, tx.elem], ...env], e.some);
+        const senv: Env = [[e.x.name, tx.elem], ...env];
+        let ta: Ty;
+        let tb: Ty;
+        if (!expect && inferOnly(e.none) && !inferOnly(e.some)) {
+          tb = this.elab(senv, e.some);
+          ta = this.elab(env, e.none, tb);
+        } else {
+          ta = this.elab(env, e.none, expect);
+          tb = this.elab(senv, e.some, expect ?? ta);
+        }
         if (!tyEq(ta, tb))
           this.fail(e.some.pos, e.some, `the cases of a match must have one type, but none gives ${showTy(ta)} and some gives ${showTy(tb)}`);
         return ta;
       }
-      case "matchCases": return this.elabMatchCases(env, e);
+      case "matchCases": return this.elabMatchCases(env, e, expect);
       case "un": {
         if (e.op === "!") { this.want(TBool, this.elab(env, e.a), e.a); return TBool; }
         if (e.op === "-") { this.want(TInt, this.elab(env, e.a), e.a); return TInt; }
@@ -566,6 +595,27 @@ class Checker {
         this.fail(e.pos, e, `unknown operator ${e.op}`);
       }
       case "bin": {
+        const inferOnly = (x: Expr) => (x.k === "nil" || x.k === "none" || x.k === "ok" || x.k === "err") && !x.ty;
+        if (e.op === "::") {
+          const ta = this.elab(env, e.a, expect?.t === "list" ? expect.elem : undefined);
+          const tb = this.elab(env, e.b, { t: "list", elem: ta });
+          if (!tyEq(tb, { t: "list", elem: ta }))
+            this.fail(e.b.pos, e.b, `the tail of :: must be a list<${showTy(ta)}>, but this is a ${showTy(tb)}`);
+          return tb;
+        }
+        if (e.op === "==" || e.op === "!=") {
+          let ta: Ty;
+          let tb: Ty;
+          if (inferOnly(e.a) && !inferOnly(e.b)) {
+            tb = this.elab(env, e.b);
+            ta = this.elab(env, e.a, tb);
+          } else {
+            ta = this.elab(env, e.a);
+            tb = this.elab(env, e.b, ta);
+          }
+          if (!tyEq(ta, tb)) this.fail(e.pos, e, `cannot compare a ${showTy(ta)} with a ${showTy(tb)}`);
+          return TBool;
+        }
         const ta = this.elab(env, e.a);
         const tb = this.elab(env, e.b);
         const both = (t: Ty) => { this.want(t, tb, e.b); this.want(t, ta, e.a); };
@@ -587,19 +637,18 @@ class Checker {
             both(TStr);
             return TStr;
           case "&&": case "||": both(TBool); return TBool;
-          case "==": case "!=":
-            if (!tyEq(ta, tb)) this.fail(e.pos, e, `cannot compare a ${showTy(ta)} with a ${showTy(tb)}`);
-            return TBool;
-          case "::":
-            if (!tyEq(tb, { t: "list", elem: ta }))
-              this.fail(e.b.pos, e.b, `the tail of :: must be a list<${showTy(ta)}>, but this is a ${showTy(tb)}`);
-            return tb;
           case "<": case "<=": case ">": case ">=": both(TInt); return TBool;
         }
         this.fail(e.pos, e, `unknown operator ${e.op}`);
       }
       case "tuple": {
-        const ts = e.es.map((a) => this.elab(env, a));
+        let cur = expect;
+        const ts = e.es.map((a, i) => {
+          const last = i === e.es.length - 1;
+          const ex = cur ? (last ? cur : cur.t === "pair" ? cur.a : undefined) : undefined;
+          cur = !last && cur?.t === "pair" ? cur.b : undefined;
+          return this.elab(env, a, ex);
+        });
         let t = ts[ts.length - 1];
         for (let i = ts.length - 2; i >= 0; i--) t = { t: "pair", a: ts[i], b: t };
         return t;
@@ -614,7 +663,8 @@ class Checker {
         this.fail(e.pos, e, `only pairs have .${e.n}, but this is a ${showTy(ta)}`);
       }
       case "list": {
-        const ts = e.es.map((a) => this.elab(env, a));
+        const elemExp = expect?.t === "list" ? expect.elem : undefined;
+        const ts = e.es.map((a) => this.elab(env, a, elemExp));
         const t = ts[0];
         ts.forEach((t2, i) => {
           if (!tyEq(t2, t))
@@ -622,11 +672,35 @@ class Checker {
         });
         return { t: "list", elem: t };
       }
-      case "nil": return { t: "list", elem: e.ty };
+      case "nil": {
+        if (e.ty) return { t: "list", elem: e.ty };
+        if (expect?.t === "list") return expect;
+        this.fail(e.pos, e, "cannot infer the element type of [] here; write nil<T>");
+      }
       case "if": {
         this.want(TBool, this.elab(env, e.c), e.c);
-        const ta = this.elab(env, e.a);
-        const tb = this.elab(env, e.b);
+        const inferOnly = (x: Expr) =>
+          ((x.k === "nil" || x.k === "none" || x.k === "ok" || x.k === "err") && !x.ty) ||
+          (x.k === "call" && (x.f.name === "ok" || x.f.name === "err") && x.args.length === 1 && !this.fns.has(x.f.name));
+        let ta: Ty;
+        let tb: Ty;
+        if (!expect && inferOnly(e.a) && !inferOnly(e.b)) {
+          tb = this.elab(env, e.b);
+          ta = this.elab(env, e.a, tb);
+        } else if (!expect && e.a.k === "call" && e.a.f.name === "ok" && e.a.args.length === 1 && !this.fns.has("ok") &&
+                   e.b.k === "call" && e.b.f.name === "err" && e.b.args.length === 1 && !this.fns.has("err")) {
+          const rt: Ty = { t: "result", ok: this.elab(env, e.a.args[0]), err: this.elab(env, e.b.args[0]) };
+          ta = this.elab(env, e.a, rt);
+          tb = this.elab(env, e.b, rt);
+        } else if (!expect && e.a.k === "call" && e.a.f.name === "err" && e.a.args.length === 1 && !this.fns.has("err") &&
+                   e.b.k === "call" && e.b.f.name === "ok" && e.b.args.length === 1 && !this.fns.has("ok")) {
+          const rt: Ty = { t: "result", ok: this.elab(env, e.b.args[0]), err: this.elab(env, e.a.args[0]) };
+          ta = this.elab(env, e.a, rt);
+          tb = this.elab(env, e.b, rt);
+        } else {
+          ta = this.elab(env, e.a, expect);
+          tb = this.elab(env, e.b, expect ?? ta);
+        }
         // the branches have one type; a literal branch beside an html one is html
         const t = fits(e.b, tb, ta) ? ta : fits(e.a, ta, tb) ? tb : ta;
         this.want(t, tb, e.b);
@@ -664,19 +738,19 @@ class Checker {
       case "let": {
         const ta = this.elab(env, e.a);
         this.varTypes.set(e.x.start, ta);
-        return this.elab([[e.x.name, ta], ...env], e.b);
+        return this.elab([[e.x.name, ta], ...env], e.b, expect);
       }
       case "fold":
       case "foldl": {
         const tl = this.elab(env, e.l);
         if (tl.t !== "list") this.fail(e.l.pos, e.l, `${e.k} needs a list, but this is a ${showTy(tl)}`);
-        const ti = this.elab(env, e.init);
+        const ti = this.elab(env, e.init, expect);
         this.varTypes.set(e.x.start, tl.elem);
         this.varTypes.set(e.acc.start, ti);
-        this.want(ti, this.elab([[e.x.name, tl.elem], [e.acc.name, ti], ...env], e.body), e.body);
+        this.want(ti, this.elab([[e.x.name, tl.elem], [e.acc.name, ti], ...env], e.body, ti), e.body);
         return ti;
       }
-      case "call": return this.elabCall(env, e);
+      case "call": return this.elabCall(env, e, expect);
     }
   }
 
@@ -684,7 +758,7 @@ class Checker {
    * match e with Toggle => a | Rect(w, h) => b | ok(x) => c | _ => d: every case of the
    * type gets its branch, the one written for it or the [_] one (the compiler's match_plan).
    */
-  elabMatchCases(env: Env, e: Expr & { k: "matchCases" }): Ty {
+  elabMatchCases(env: Env, e: Expr & { k: "matchCases" }, expect?: Ty): Ty {
     const tx = this.elab(env, e.e);
     const p = e.e.pos;
     let what: string;
@@ -748,7 +822,13 @@ class Checker {
     }
     if (wild && missing.length) branches.push({ body: wild.body, binds: [] });
     // the branches have one type (a literal branch beside an html one is html)
-    const typed = branches.map((b) => ({ body: b.body, ty: this.elab([...b.binds, ...env], b.body) }));
+    const inferOnly = (x: Expr) => (x.k === "nil" || x.k === "none" || x.k === "ok" || x.k === "err") && !x.ty;
+    let known = expect;
+    if (!known) {
+      const firstConcrete = branches.find((b) => !inferOnly(b.body));
+      if (firstConcrete) known = this.elab([...firstConcrete.binds, ...env], firstConcrete.body);
+    }
+    const typed = branches.map((b) => ({ body: b.body, ty: this.elab([...b.binds, ...env], b.body, known) }));
     const t = typed.reduce((acc: Ty, b) => (fits(b.body, b.ty, acc) ? acc : b.ty), typed[0].ty);
     for (const b of typed)
       if (!fits(b.body, b.ty, t))
@@ -756,7 +836,7 @@ class Checker {
     return t;
   }
 
-  elabCall(env: Env, e: Expr & { k: "call" }): Ty {
+  elabCall(env: Env, e: Expr & { k: "call" }, expect?: Ty): Ty {
     const f = e.f.name;
     const args = e.args;
     const arity = (n: number) => {
@@ -765,7 +845,7 @@ class Checker {
     };
     const arg = (i: number, t: Ty) => {
       const a = args[i];
-      const ta = this.elab(env, a);
+      const ta = this.elab(env, a, t);
       if (!this.fits(a, ta, t)) this.fail(a.pos, a, `${f} expects a ${showTy(t)} here but this is a ${showTy(ta)}${this.hint(t, ta)}`);
     };
     const uc = this.unionCase(f);
@@ -789,7 +869,12 @@ class Checker {
       case "escape": arity(1); arg(0, TStr); return TStr;
       case "sha256": arity(1); arg(0, TStr); return TStr;
       case "hmac_sha256": case "password_hash": arity(2); arg(0, TStr); arg(1, TStr); return TStr;
-      case "len": arity(1); arg(0, TStr); return TInt;
+      case "len": {
+        arity(1);
+        const ta = this.elab(env, args[0]);
+        if (ta.t === "str" || ta.t === "list") return TInt;
+        this.fail(args[0].pos, args[0], `expected str or list<T> here but this has type ${showTy(ta)}`);
+      }
       case "join": {
         arity(1);
         // a list of html joins into html
@@ -801,7 +886,29 @@ class Checker {
       case "text": arity(1); arg(0, TStr); return { t: "html" };
       case "raw": arity(1); arg(0, TStr); return { t: "html" };
       case "int": arity(1); arg(0, TStr); return { t: "opt", elem: TInt };
-      case "some": arity(1); return { t: "opt", elem: this.elab(env, args[0]) };
+      case "some": arity(1); return { t: "opt", elem: this.elab(env, args[0], expect?.t === "opt" ? expect.elem : undefined) };
+      case "ok":
+        if (!this.fns.has("ok")) {
+          arity(1);
+          if (expect?.t === "result") {
+            const ta = this.elab(env, args[0], expect.ok);
+            this.want(expect.ok, ta, args[0]);
+            return expect;
+          }
+          this.fail(e.pos, e, "cannot infer the error type of ok(...) here; write ok<E>(...)");
+        }
+        break;
+      case "err":
+        if (!this.fns.has("err")) {
+          arity(1);
+          if (expect?.t === "result") {
+            const ta = this.elab(env, args[0], expect.err);
+            this.want(expect.err, ta, args[0]);
+            return expect;
+          }
+          this.fail(e.pos, e, "cannot infer the ok type of err(...) here; write err<T>(...)");
+        }
+        break;
       case "chars": arity(1); arg(0, TStr); return { t: "list", elem: TStr };
       case "lower": arity(1); arg(0, TStr); return TStr;
       case "upper": arity(1); arg(0, TStr); return TStr;
@@ -837,7 +944,7 @@ class Checker {
           }
           if (outOfRange)
             this.fail(table.pos, table, "a u8_at table entry is outside 0 to 255");
-        } else if (table.k !== "nil" || table.ty.t !== "int") {
+        } else if (table.k !== "nil" || !table.ty || table.ty.t !== "int") {
           this.fail(table.pos, table, "u8_at expects a literal byte array and an integer index");
         }
         arg(1, TInt);
@@ -917,8 +1024,8 @@ class Checker {
       };
       const subEx = (ex: Expr): Expr => {
         switch (ex.k) {
-          case "nil": case "none": return { ...ex, ty: subTy(ex.ty) };
-          case "ok": case "err": return { ...ex, ty: subTy(ex.ty), a: subEx(ex.a) };
+          case "nil": case "none": return ex.ty ? { ...ex, ty: subTy(ex.ty) } : ex;
+          case "ok": case "err": return ex.ty ? { ...ex, ty: subTy(ex.ty), a: subEx(ex.a) } : { ...ex, a: subEx(ex.a) };
           case "call": return { ...ex, args: ex.args.map(subEx) };
           case "bin": return { ...ex, a: subEx(ex.a), b: subEx(ex.b) };
           case "un": case "proj": case "field": return { ...ex, a: subEx(ex.a) };
@@ -1092,19 +1199,60 @@ class Checker {
           env = [[l.x.name, t], ...env];
           this.varTypes.set(l.x.start, t);
         }
-      } else if (l.l === "some") {
-        // some(x) = e: no solution when e is none
-        this.notACase(l.pos, l.x, l.x.name);
+      } else if (l.l === "some" || l.l === "ok" || l.l === "err") {
+        // some(pat) = e / ok(pat) = e / err(pat) = e
         const t = this.elab(env, l.e);
-        if (t.t !== "opt") this.fail(l.pos, l, `some(x) = e needs an option, but this is a ${showTy(t)}`);
-        if (lookup(env, l.x.name)) this.fail(l.pos, l.x, `${l.x.name} is already bound; some(x) = e names a new variable`);
+        let elem: Ty;
+        if (l.l === "some") {
+          if (t.t !== "opt") this.fail(l.pos, l, `some(x) = e needs an option, but this is a ${showTy(t)}`);
+          elem = t.elem;
+        } else if (l.l === "ok") {
+          if (t.t !== "result") this.fail(l.pos, l, `ok(x) = e needs a result, but this is a ${showTy(t)}`);
+          elem = t.ok;
+        } else {
+          if (t.t !== "result") this.fail(l.pos, l, `err(e) = expr needs a result, but this is a ${showTy(t)}`);
+          elem = t.err;
+        }
+        const bindPat = (xs: Name[], te: Ty) => {
+          const freshName = (x: Name) => {
+            if (x.name === "_") return;
+            this.notACase(l.pos, x, x.name);
+            if (lookup(env, x.name)) this.fail(l.pos, x, `${x.name} is already bound; ${l.l}(...) = e names a new variable`);
+          };
+          if (xs.length === 1) {
+            freshName(xs[0]);
+            if (xs[0].name !== "_") {
+              env = [[xs[0].name, te], ...env];
+              this.varTypes.set(xs[0].start, te);
+            }
+          } else {
+            xs.forEach(freshName);
+            const parts = (ty: Ty, n: number): Ty[] => {
+              if (n === 1) return [ty];
+              if (ty.t === "pair") return [ty.a, ...parts(ty.b, n - 1)];
+              if (ty.t === "rec" && ty.fs.length >= 2) {
+                const [, a] = ty.fs[0];
+                const rest = ty.fs.slice(1);
+                return [a, ...parts(rest.length === 1 ? rest[0][1] : { t: "rec", fs: rest }, n - 1)];
+              }
+              this.fail(l.pos, l, `${xs.map((x) => x.name).join(", ")} has ${xs.length} parts, but the value is ${showTy(te)}`);
+            };
+            const ts = parts(te, xs.length);
+            xs.forEach((x, i) => {
+              if (x.name !== "_") {
+                env = [[x.name, ts[i]], ...env];
+                this.varTypes.set(x.start, ts[i]);
+              }
+            });
+          }
+        };
         binds = true;
-        env = [[l.x.name, t.elem], ...env];
-        this.varTypes.set(l.x.start, t.elem);
+        bindPat(l.xs, elem);
       } else if (l.l === "in") {
         // x in e: one solution per element of a list; (k, x) in e names the parts of each element
         const t = this.elab(env, l.e);
         const freshName = (x: Name) => {
+          if (x.name === "_") return;
           this.notACase(l.pos, x, x.name);
           if (lookup(env, x.name)) this.fail(l.pos, x, `${x.name} is already bound; x in e names a new variable`);
         };
@@ -1112,8 +1260,10 @@ class Checker {
         binds = true;
         if (l.xs.length === 1) {
           freshName(l.xs[0]);
-          env = [[l.xs[0].name, t.elem], ...env];
-          this.varTypes.set(l.xs[0].start, t.elem);
+          if (l.xs[0].name !== "_") {
+            env = [[l.xs[0].name, t.elem], ...env];
+            this.varTypes.set(l.xs[0].start, t.elem);
+          }
         } else {
           l.xs.forEach(freshName);
           // the parts of a tuple (or record), which nest to the right
@@ -1129,8 +1279,10 @@ class Checker {
           };
           const ts = parts(t.elem, l.xs.length);
           l.xs.forEach((x, i) => {
-            env = [[x.name, ts[i]], ...env];
-            this.varTypes.set(x.start, ts[i]);
+            if (x.name !== "_") {
+              env = [[x.name, ts[i]], ...env];
+              this.varTypes.set(x.start, ts[i]);
+            }
           });
         }
       } else if (l.e.k === "call" && this.rels.has(l.e.f.name)) {
@@ -1174,7 +1326,7 @@ class Checker {
         // [delete R(k, _)]: only its key columns are written
         if (onlyCols && !onlyCols.includes(i)) return;
         const a = h.args[i];
-        const ta = this.elab(env, a);
+        const ta = this.elab(env, a, t);
         if (!this.fits(a, ta, t)) this.fail(a.pos, a, `column ${cn.name} of ${n} is a ${showTy(t)}, but this is a ${showTy(ta)}${this.hint(t, ta)}`);
       });
     if (!h.aggCall) {
@@ -1256,9 +1408,14 @@ class Checker {
     if (d.args.length !== ri.cols.length)
       this.fail(d.pos, d.rel, `${r} has ${ri.cols.length} columns but the property names ${d.args.length}`);
     const names = d.args.map((a, i) => {
-      if (a.k === "var") return a.name;
+      if (a.k === "var" && !this.enumOf(a.name)) return a.name;
       if (a.k === "wild") return `%w${i}`;
-      this.fail(a.pos, a, `name the columns of ${r} with variables (or _); conditions go after =>`);
+      if (a.k === "int" || a.k === "str" || a.k === "bool" || a.k === "unit" ||
+          (a.k === "var" && this.enumOf(a.name)) || (a.k === "un" && a.op === "-" && a.a.k === "int")) {
+        this.constant(a, ri.cols[i].ty);
+        return `%c${i}`;
+      }
+      this.fail(a.pos, a, `name the columns of ${r} with variables, constants or _; conditions go after =>`);
     });
     names.forEach((x, i) => {
       if (names.slice(0, i).includes(x))
@@ -1493,11 +1650,6 @@ class Checker {
         colsOr(pos, span, r);
         const nk = keptAll.filter((k) => k.name.name === r).length;
         const nr = rebuiltAll.filter((k) => k.name.name === r).length;
-        if (nk + nr === 0) {
-          const u = updates.find((x) => x.head.name.name === r);
-          this.fail(u ? u.head.pos : pos, u ? u.head.name : span,
-            `say what happens to the ${r} facts nothing updates or deletes: \`keep ${r}.\` carries them over, \`rebuild ${r}.\` drops them`);
-        }
         if (nk + nr > 1) this.fail(pos, span, `${r} says what happens to its untouched facts more than once (keep or rebuild, once)`);
         // no next rules of its own beside these, except a migration's
         for (const d of decls) {
@@ -1508,9 +1660,7 @@ class Checker {
             this.fail(d.head.pos, d.head.name,
               `${r} is written with update, upsert, delete and add, so it cannot also have \`next ${r}\` rules: use those (or drop them for next rules only)`);
         }
-        const pr = prefers.find((k) => k.name.name === r);
-        if (pr && !(isUpdated(r) && has("delete", r)))
-          this.fail(pr.pos, pr.name, `prefer is for a relation with both an update (or upsert) and a delete; ${r} does not have both`);
+        // prefer is permissive when only one of update/delete is present (no error)
       });
     }
     // [own R(cs) by O(ks).]: R's columns cs name a key of O, column by column
@@ -1543,7 +1693,8 @@ class Checker {
           if (!tyEq(t, t2))
             this.fail(o.pos, o.cols[i], `own ${r}(${c}) by ${ow}(${ocs[i]}): ${c} is a ${showTy(t)} but ${ow}.${ocs[i]} is a ${showTy(t2)}`);
         });
-        if (!keptAll.some((k) => k.name.name === r) && !rebuiltAll.some((k) => k.name.name === r))
+        const hasNextRaw = all.some((d) => d.d === "rule" && d.next && !d.update && d.head.name.name === r);
+        if (hasNextRaw && !keptAll.some((k) => k.name.name === r) && !rebuiltAll.some((k) => k.name.name === r))
           this.fail(o.pos, o.name,
             `own ${r}: ${r} must be written with add, update, upsert and delete (and keep ${r}. or rebuild ${r}.), so its facts can go with their owner's`);
       });
@@ -1775,8 +1926,8 @@ class Checker {
         head(d.head);
         for (const l of d.body) {
           if (l.l === "not") { l.args.forEach(ex); continue; }
-          if (l.l === "bind" || l.l === "some") own(l.pos, l.x);
-          else if (l.l === "in") l.xs.forEach((x) => own(l.pos, x));
+          if (l.l === "bind") own(l.pos, l.x);
+          else if (l.l === "some" || l.l === "ok" || l.l === "err" || l.l === "in") l.xs.forEach((x) => own(l.pos, x));
           ex(l.e);
         }
         break;
@@ -1824,8 +1975,8 @@ class Checker {
       for (const l of lits) {
         if (l.l === "notall") { l.alts.forEach((a) => body(a, env)); continue; }
         if (l.l === "not") { l.args.forEach((a) => ex(env, a)); continue; }
-        if (l.l === "bind" || l.l === "some") name(env, l.pos, l.x, l.x.name);
-        else if (l.l === "in") l.xs.forEach((x) => name(env, l.pos, x, x.name));
+        if (l.l === "bind") name(env, l.pos, l.x, l.x.name);
+        else if (l.l === "some" || l.l === "ok" || l.l === "err" || l.l === "in") l.xs.forEach((x) => name(env, l.pos, x, x.name));
         ex(env, l.e);
       }
       return env;
@@ -2480,9 +2631,9 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>, fail: (pos
       case "bin": return { ...e, a: ex(e.a), b: ex(e.b) };
       case "un": case "proj": case "field": return { ...e, a: ex(e.a) };
       case "named": return { ...e, e: ex(e.e) };
-      case "ok": case "err": return { ...e, ty: tyOf(e, e.ty), a: ex(e.a) };
+      case "ok": case "err": return { ...e, ty: e.ty ? tyOf(e, e.ty) : undefined, a: ex(e.a) };
       case "tuple": case "list": return { ...e, es: e.es.map(ex) };
-      case "nil": case "none": return { ...e, ty: tyOf(e, e.ty) };
+      case "nil": case "none": return { ...e, ty: e.ty ? tyOf(e, e.ty) : undefined };
       case "if": return { ...e, c: ex(e.c), a: ex(e.a), b: ex(e.b) };
       case "let": return { ...e, a: ex(e.a), b: ex(e.b) };
       case "fold": case "foldl": return { ...e, l: ex(e.l), init: ex(e.init), body: ex(e.body) };
@@ -2496,7 +2647,7 @@ export function resolveTypes(decls: Decl[], aliases: Map<string, Ty>, fail: (pos
   const lit = (l: Literal): Literal => {
     switch (l.l) {
       case "not": return { ...l, args: l.args.map(ex) };
-      case "bind": case "some": case "in": return { ...l, e: ex(l.e) };
+      case "bind": case "some": case "ok": case "err": case "in": return { ...l, e: ex(l.e) };
       case "expr": return { ...l, e: ex(l.e) };
     }
   };
@@ -2539,6 +2690,7 @@ function repeatable(d: Decl): { what: string; says: unknown }[] {
     case "extern": return [{ what: `extern ${d.name.name}`, says: d.cmd }];
     case "share": return [{ what: `share ${d.name.name}`, says: d.to ?? null }];
     case "prefer": return [{ what: `prefer for ${d.name.name}`, says: d.kind }];
+    case "transient": return [{ what: `transient ${d.name.name}`, says: true }];
     case "limit": return [{ what: `limit ${d.name.name}`, says: d.n }];
     default: return [];
   }

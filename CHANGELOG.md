@@ -4,6 +4,29 @@ All notable changes to Outcome Lang will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (pre-1.0 rules described in [docs/stability.md](docs/stability.md)).
 
+## [Unreleased]
+
+### Added
+- **Proved Rocq Core Theories (`Props.v`, `Static.v`, `Cache.v`, `Bound.v`)**:
+  - String & `show` axioms in `Props.v` (`length(s) <= len(s)`, `len(a ++ b) == len(a) + len(b)`, `s != "" => len(s) >= 1`, `show(n) != ""`, `len(show(n)) >= 1`), arbitrary nested `if` splitting (`find_if`), finite constant-list `LIn` bounds, and `enumerate` non-negative index hypotheses (`k >= 0`).
+  - Verified O(N log N) constant-column bucket partitioning (`bucket_pairs_ok`) in `Static.v` and `Cache.v`, cutting pairwise key-check work from quadratic to near-linear on large UI/route programs.
+  - Polynomial static cost bounds in `Bound.v` for `split`, `find`, `rev`, `slice_chars`, `sha256`, `hmac_sha256`, and `password_hash`, allowing `std/json.ol` and common string/crypto pipelines to pass `--sandbox`.
+- **Language & Template Ergonomics**:
+  - Contextual keywords (`from`, `by`, `match`, `state`, `input`, `output`, `view`, `next`, `answers`, `fold`, `foldl`, `with`, `enum`) usable in column, record, form, param, and variable positions.
+  - Parens-free `if`/`let`/`fold`/`foldl`/`match` inside compound expressions; bidirectional type inference for `[]`, `none`, `ok(x)`, and `err(e)`; `ok(pat) = e`, `err(pat) = e`, and tuple/wildcard `some((a, _)) = e` in rule bodies; overloaded `len(list<T>)`; `always` LHS constant patterns; nested `on` blocks.
+  - Keep-by-default for `state` relations using `add`/`update`/`upsert`/`delete` (`rebuild R.` opts out), permissive `prefer`, `shared R(...) { ... }` block syntax, and `transient` in-memory state relations (skipped by SQLite persistence and re-seeded from `init` on reopen).
+  - `page {}` templates: `{else}` / `{else if}`, HTML5 bare `<` text handling, and single-quoted `'...'` strings inside `{...}` interpolations.
+  - Multi-error parse and elaboration recovery, topological root-cause suppression for cascading key failures, `ol check --json`, `ol check --profile`, flags before or after `FILE`, multi-file `--fix`, and cooperative Windows `--proof-secs`.
+  - Standard library additions: O(N) `split`-based `lines`, `trim`, `pad_left`, `int_lenient`, `utc_date`, `utc_datetime` in `std/text.ol`, and `range`, `abs`, `clamp`, `imin`, `imax` in `std/lists.ol`.
+  - `OL_NET_REWRITE` operator prefix URL rewrites in `runtime/ports/olnet.py`, detailed Wasm refusal diagnostics in `girwasm.ml`, and tail-recursive browser core helpers (`olweb.ml`, `list_to_value`/`elems`/`canon` in `Extract.v`).
+  - VS Code extension (`editors/vscode`) synced with all new surface syntax and checker semantics.
+
+### Fixed
+- Fixed `count0`/`sum0`/`collect0` `_` wildcard anchor bug and `LIn` `_` wildcard destructuring bug.
+- Fixed misleading `"most likely really happen: a bug"` message on opaque string/list/byte/`LIn` terms, suppressed `checked` suggestions under `--strict`/`--sandbox`, resolved synthetic module line numbers and gensyms in diagnostics/fixes, handled UTF-8 BOMs, and rejected `shared` vs reserved browser input key collisions at compile time.
+- Fixed `bounds.ml` to name exact unbounded builtins (`repeat`) before blaming enclosing fold accumulators.
+- Fixed `ol-dom.js` SVG namespace creation (`createElementNS`), `<details open>` preservation, non-clobbering `setText`, non-destructive WebSocket reconnect, and pausing 1 Hz `now` ticks when hidden.
+
 ## [0.1.0] - 2026-12-19
 
 First official public release of Outcome Lang.

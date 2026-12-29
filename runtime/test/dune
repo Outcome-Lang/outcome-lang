@@ -514,3 +514,8 @@
  (name strict_bounds_checks)
  (modules strict_bounds_checks)
  (libraries oc_core ollang olc olart gir_hook wasmrt girwasm zarith unix))
+
+(test
+ (name ergonomics_checks)
+ (modules ergonomics_checks)
+ (libraries oc_core ollang olc sqlite3 zarith unix))

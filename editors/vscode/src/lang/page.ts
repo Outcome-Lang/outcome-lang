@@ -108,9 +108,10 @@ export function parseTemplate(
     while (depth > 0) {
       if (i >= n) fail(p, `unclosed ${opening}`);
       const c = raw[i];
-      if (c === '"') {
+      if (c === '"' || c === "'") {
+        const q = c;
         adv();
-        while (i < n && raw[i] !== '"') {
+        while (i < n && raw[i] !== q) {
           if (raw[i] === "\\") adv();
           adv();
         }
@@ -130,9 +131,27 @@ export function parseTemplate(
   };
   const elements: PageElement[] = [];
 
-  const items = (close: string): TItem[] => {
+  const isAsciiAlpha = (ch: string | undefined) => !!ch && ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z"));
+
+  const itemsIf = (e: Expr): TItem => {
+    const { out: thenBody, stop } = itemsEx(true, "{/if}");
+    if (stop.k === "end") return { k: "if", e, body: thenBody };
+    if (stop.k === "else") {
+      const { out: elseBody } = itemsEx(false, "{/if}");
+      return { k: "if", e, body: thenBody, elseBody };
+    }
+    const s = sub(stop.body, stop.p);
+    const e2 = s.parseExpr();
+    s.atEnd("{else if ...}");
+    return { k: "if", e, body: thenBody, elseBody: [itemsIf(e2)] };
+  };
+
+  const items = (close: string): TItem[] => itemsEx(false, close).out;
+
+  const itemsEx = (allowElse: boolean, close: string): { out: TItem[]; stop: { k: "end" } | { k: "else" } | { k: "elseif"; body: string; p: number } } => {
     // close: "" at the end of the template, "</tag>", "{/for}", "{/with}" or "{/if}"
     const acc: TItem[] = [];
+    let stop: { k: "end" } | { k: "else" } | { k: "elseif"; body: string; p: number } = { k: "end" };
     let text = "";
     const flush = () => {
       if (text.length > 0) {
@@ -144,7 +163,7 @@ export function parseTemplate(
       if (i >= n) {
         if (close !== "") fail(here(), `missing ${close}`);
         break;
-      } else if (raw[i] === "<" && peekc(1) === "/") {
+      } else if (raw[i] === "<" && peekc(1) === "/" && isAsciiAlpha(peekc(2))) {
         flush();
         const p = here();
         adv();
@@ -156,7 +175,7 @@ export function parseTemplate(
         if (close !== `</${t}>`)
           fail(p, `</${t}> does not close anything here${close === "" ? "" : ` (expected ${close})`}`);
         break;
-      } else if (raw[i] === "<") {
+      } else if (raw[i] === "<" && isAsciiAlpha(peekc(1))) {
         flush();
         acc.push({ k: "elem", el: element() });
       } else if (raw[i] === "{") {
@@ -166,6 +185,14 @@ export function parseTemplate(
         const starts = (kw: string) => t.length > kw.length && t.startsWith(kw);
         if (t === "/for" || t === "/if" || t === "/with") {
           if (close !== `{${t}}`) fail(p, `{${t}} does not close anything here`);
+          break;
+        } else if (t === "else") {
+          if (!allowElse) fail(p, "{else} is only valid inside an {if ...} block");
+          stop = { k: "else" };
+          break;
+        } else if (starts("else if ") || starts("else if\n")) {
+          if (!allowElse) fail(p, "{else if ...} is only valid inside an {if ...} block");
+          stop = { k: "elseif", body: t.slice(7), p };
           break;
         } else if (starts("for ") || starts("for\n")) {
           const s = sub(body, p);
@@ -185,7 +212,7 @@ export function parseTemplate(
           s.skip();
           const e = s.parseExpr();
           s.atEnd("{if ...}");
-          acc.push({ k: "if", e, body: items("{/if}") });
+          acc.push(itemsIf(e));
         } else acc.push({ k: "textExpr", e: exprOf(body, p) });
       } else {
         text += raw[i];
@@ -193,7 +220,7 @@ export function parseTemplate(
       }
     }
     flush();
-    return acc;
+    return { out: acc, stop };
   };
 
   const element = (): TElem => {
@@ -290,8 +317,8 @@ export function renameLiteral(rn: (x: string) => string, l: Literal): Literal {
   const nm = (x: Name): Name => ({ ...x, name: rn(x.name) });
   switch (l.l) {
     case "not": return { ...l, args: l.args.map((a) => renameExpr(rn, a)) };
-    case "bind": case "some": return { ...l, x: nm(l.x), e: renameExpr(rn, l.e) };
-    case "in": return { ...l, xs: l.xs.map(nm), e: renameExpr(rn, l.e) };
+    case "bind": return { ...l, x: nm(l.x), e: renameExpr(rn, l.e) };
+    case "some": case "ok": case "err": case "in": return { ...l, xs: l.xs.map(nm), e: renameExpr(rn, l.e) };
     case "expr": return { ...l, e: renameExpr(rn, l.e) };
   }
 }
@@ -313,7 +340,7 @@ export function renameItem(rn: (x: string) => string, t: TItem): TItem {
     case "text": return t;
     case "textExpr": return { k: "textExpr", e: renameExpr(rn, t.e) };
     case "for": case "with": return { k: t.k, lits: t.lits.map((l) => renameLiteral(rn, l)), body: t.body.map((b) => renameItem(rn, b)) };
-    case "if": return { k: "if", e: renameExpr(rn, t.e), body: t.body.map((b) => renameItem(rn, b)) };
+    case "if": return { k: "if", e: renameExpr(rn, t.e), body: t.body.map((b) => renameItem(rn, b)), elseBody: t.elseBody?.map((b) => renameItem(rn, b)) };
   }
 }
 
@@ -418,7 +445,13 @@ export function templateRules(
     }
     for (const k of kids) {
       if (k.k === "for" || k.k === "with") texts(me, [...conds, ...k.lits], k.body, el);
-      else if (k.k === "if") texts(me, [...conds, { l: "expr", e: k.e }], k.body, el);
+      else if (k.k === "if") {
+        texts(me, [...conds, { l: "expr", e: k.e }], k.body, el);
+        if (k.elseBody && k.elseBody.length > 0) {
+          const neg: Expr = { k: "un", op: "!", a: k.e, pos: k.e.pos, start: k.e.start, end: k.e.end };
+          texts(me, [...conds, { l: "expr", e: neg }], k.elseBody, el);
+        }
+      }
     }
   };
   let counter = 0;
@@ -494,7 +527,13 @@ export function templateRules(
         // a {with} draws what it holds at most once, and an {if} does not repeat
         // it: a key from above still names it
         else if (item.k === "with") walk(stack, inside, parent, keyed, [...conds, ...item.lits], item.body);
-        else if (item.k === "if") walk(stack, inside, parent, keyed, [...conds, { l: "expr", e: item.e }], item.body);
+        else if (item.k === "if") {
+          walk(stack, inside, parent, keyed, [...conds, { l: "expr", e: item.e }], item.body);
+          if (item.elseBody && item.elseBody.length > 0) {
+            const neg: Expr = { k: "un", op: "!", a: item.e, pos: item.e.pos, start: item.e.start, end: item.e.end };
+            walk(stack, inside, parent, keyed, [...conds, { l: "expr", e: neg }], item.elseBody);
+          }
+        }
         // an element's text is its text fact (see texts)
         else if (item.k === "text") {
           if (!inside && item.s.trim() !== "") fail(base, `text outside an element: ${item.s.trim()}`);

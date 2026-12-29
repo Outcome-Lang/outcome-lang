@@ -1236,9 +1236,35 @@ let carried_module ?sts (p : C.prog) (k : C.gcodec) : (string * C.ty list list *
               compile lib (fuse_step k) k.C.gk_load k.C.gk_dump ins sts rows) with
       | None ->
           (* the step as compiled: fused when OL_WASM_FUSE asks for it *)
+          let fk = { k with C.gk_step = fuse_step k } in
           if Sys.getenv_opt "OL_WASM_DIAG" = Some "1" then
-            diag_carried { k with C.gk_step = fuse_step k } ins sts rows;
-          Error carried_code_refusal
+            diag_carried fk ins sts rows;
+          let missing = ref [] in
+          let probe = { C.pl_funcs = []; C.pl_inst = (fun pr ats ->
+            match blib.C.pl_inst pr ats with
+            | Some _ as r -> r
+            | None ->
+                let m = Printf.sprintf "%s [%s]" (prim_str pr) (String.concat "; " (List.map gty_str ats)) in
+                if not (List.mem m !missing) then missing := m :: !missing;
+                match C.prim_rt pr ats with
+                | Some rt -> Some (rt, { C.fn_params = []; C.fn_results = []; C.fn_locals = []; C.fn_body = [] })
+                | None -> None) } in
+          let c0 = { C.c_locals = []; C.c_data = []; C.c_insts = [] } in
+          let db = Big_int_Z.big_int_of_int 64 in
+          ignore (C.cstep0 probe db fk.C.gk_step ins sts rows c0);
+          let detail =
+            if !missing <> [] then
+              let shown = List.filteri (fun i _ -> i < 3) (List.rev !missing) in
+              let more = List.length !missing - List.length shown in
+              Printf.sprintf " (missing primitive%s: %s%s)"
+                (if List.length !missing = 1 then "" else "s")
+                (String.concat ", " shown)
+                (if more > 0 then Printf.sprintf " +%d more" more else "")
+            else if not (List.for_all (List.for_all C.flat_col) rows) then
+              " (non-flat output or state columns)"
+            else ""
+          in
+          Error (carried_code_refusal ^ detail)
       | Some m -> (
           let m' = variants m in
           let m' =
@@ -2192,7 +2218,7 @@ let with_access_using ~pages ~build p fuel k ordinary =
      | Some layout ->
        match build ~sts q m with
        | Ok compiled -> Ok (k, compiled, Some (Access (layout,stores)), false)
-       | Error why when why = carried_code_refusal -> ordinary ()
+       | Error why when String.starts_with ~prefix:carried_code_refusal why -> ordinary ()
        | Error why -> Error why)
   | None -> ordinary ()
 
@@ -2208,7 +2234,7 @@ let with_extrema_using ~pages ~build p fuel k ordinary =
   | Some (m, sts, layout) ->
       match build ~sts (C.extreme_prog p) m with
       | Ok compiled -> Ok (k, compiled, Some (Extrema layout), false)
-      | Error why when why = carried_code_refusal -> ordinary ()
+      | Error why when String.starts_with ~prefix:carried_code_refusal why -> ordinary ()
       | Error why -> Error why
 
 let with_access ?cache_dir p fuel k ordinary =

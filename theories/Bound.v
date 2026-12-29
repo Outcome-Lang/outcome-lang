@@ -14,7 +14,7 @@
     than the size bound. *)
 
 From Stdlib Require Import ZArith NArith String Ascii List Bool Lia.
-From OC Require Import Types Expr Cost Rules.
+From OC Require Import Types Crypto Expr Cost Rules.
 Import ListNotations.
 
 (** ** Sizes of values *)
@@ -1073,19 +1073,18 @@ Proof.
     simpl; [lia |]. destruct (cont c); simpl; lia.
 Qed.
 
-(** The operations with a bound: not yet the byte-string ones and [rev]
-    (a rule that uses one has no bound, which a sandbox refuses). *)
-Definition uok (o : unop) : bool := match o with ORev | OSha256 => false | _ => true end.
-Definition bok (o : binop) : bool :=
-  match o with OFind | OSplit | ORepeat | OSliceChars | OHmac | OPwHash => false | _ => true end.
+(** The operations with a bound: all operations except [repeat] (whose output
+    size grows with the integer argument's value rather than its representation size). *)
+Definition uok (o : unop) : bool := true.
+Definition bok (o : binop) : bool := match o with ORepeat => false | _ => true end.
 
 (** The size and the cost of a unary operation, from its operand's size. *)
 Definition usize (o : unop) (s : bexp) : bexp :=
   match o with
-  | ORev | OSha256 => BC 0
+  | OSha256 => BC 65
   | OFromByte => BC 2
   | ONot => BC 1
-  | ONeg | OJoin | OLower | OUpper => s
+  | ONeg | OJoin | OLower | OUpper | ORev => s
   | OStrLen | OCharLen => BAdd s (BC 1)
   | OParseInt => BAdd (BC 2) (BDiv16 (bpred s))
   | OShow => BAdd (BC 2) (BMul (BC 20) (bpred s))
@@ -1095,7 +1094,8 @@ Definition usize (o : unop) (s : bexp) : bexp :=
 
 Definition ucost (o : unop) (s : bexp) : bexp :=
   match o with
-  | ORev | OSha256 => BC 0
+  | OSha256 => BAdd s (BC 65)
+  | ORev => BAdd s s
   | OFromByte => BAdd s (BC 2)
   | ONot | OStrLen => BC 0
   | ONeg | OJoin | OCharLen => s
@@ -1109,9 +1109,12 @@ Definition bsize (o : binop) (s1 s2 : bexp) : bexp :=
   match o with
   | OAdd | OSub | OMul | ODiv | OMod | OConcat => BAdd s1 s2
   | OLt | OLe | OEq | OAnd | OOr | OPrefix => BC 1
-  | OSlice => s1
+  | OSlice | OSliceChars => s1
   | OByte => BC 2
-  | OFind | OSplit | ORepeat | OSliceChars | OHmac | OPwHash => BC 0
+  | OFind => BAdd s1 (BC 1)
+  | OSplit => BMul (BC 3) s1
+  | OHmac | OPwHash => BC 65
+  | ORepeat => BC 0
   end.
 
 Definition bcost (o : binop) (s1 s2 : bexp) : bexp :=
@@ -1120,9 +1123,12 @@ Definition bcost (o : binop) (s1 s2 : bexp) : bexp :=
   | OMul | ODiv | OMod => BAdd (BMul s1 s2) (BAdd s1 s2)
   | OEq | OPrefix => s1
   | OAnd | OOr => BC 0
-  | OSlice => BAdd s1 (BAdd s2 s1)
+  | OSlice | OSliceChars => BAdd s1 (BAdd s2 s1)
   | OByte => BAdd s1 (BAdd s2 (BC 2))
-  | OFind | OSplit | ORepeat | OSliceChars | OHmac | OPwHash => BC 0
+  | OFind => BAdd s1 (BAdd s2 (BAdd s1 (BC 1)))
+  | OSplit => BAdd s1 (BAdd s2 (BMul (BC 3) s1))
+  | OHmac | OPwHash => BAdd s1 (BAdd s2 (BC 65))
+  | ORepeat => BC 0
   end.
 
 Lemma show_cost_le : forall w, show_cost w <= k_show1 + k_show * (w * w).
@@ -1151,6 +1157,156 @@ Proof.
   intros s i n. cbn [vsize]. unfold str_slice. rewrite length_string_of_list.
   pose proof (slice_l_length (list_ascii_of_string s) i n). rewrite length_list_ascii in H. lia.
 Qed.
+
+Lemma cslice_l_length : forall l k i n, List.length (cslice_l l k i n) <= List.length l.
+Proof.
+  induction l as [|c r IH]; intros k i n; simpl; [lia |].
+  destruct (Z.leb 0 _ && Z.leb i _ && Z.ltb _ (i + n))%bool; simpl; specialize (IH (if cont c then k else (k + 1)%Z) i n); lia.
+Qed.
+
+Lemma slice_chars_size : forall s i n, vsize (VStr (str_slice_chars s i n)) <= vsize (VStr s).
+Proof.
+  intros s i n. cbn [vsize]. unfold str_slice_chars. rewrite length_string_of_list.
+  pose proof (cslice_l_length (list_ascii_of_string s) (-1)%Z i n). rewrite length_list_ascii in H. lia.
+Qed.
+
+Lemma find_l_bound : forall l sub from k, (0 <= k)%Z ->
+  (-1 <= find_l l sub from k <= k + Z.of_nat (List.length l))%Z.
+Proof.
+  induction l as [|c r IH]; intros sub from k Hk; simpl.
+  - destruct (Z.leb from k && pre_l sub [])%bool; lia.
+  - destruct (Z.leb from k && pre_l sub (c :: r))%bool; [lia |].
+    specialize (IH sub from (k + 1)%Z ltac:(lia)). lia.
+Qed.
+
+Lemma find_size : forall s sub from, vsize (VInt (str_find s sub from)) <= vsize (VStr s) + 1.
+Proof.
+  intros s sub from. unfold str_find.
+  pose proof (find_l_bound (list_ascii_of_string s) (list_ascii_of_string sub) from 0%Z ltac:(lia)) as Hb.
+  rewrite length_list_ascii in Hb. cbn [vsize].
+  set (z := find_l (list_ascii_of_string s) (list_ascii_of_string sub) from 0%Z) in *.
+  destruct (Z.lt_ge_cases z 0) as [Hneg | Hnonneg].
+  - assert (Ez : z = (-1)%Z) by lia. rewrite Ez.
+    assert (H1 : (Z.abs (-1) <= Z.of_nat 1)%Z) by lia.
+    pose proof (zwords_wds (-1)%Z 1 H1) as Hw. change (wds 1) with 1 in Hw. lia.
+  - pose proof (zwords_of_nat (Z.to_nat z)) as Hw. rewrite Z2Nat.id in Hw by exact Hnonneg.
+    assert (Hzn : Z.to_nat z <= String.length s) by lia. lia.
+Qed.
+
+Lemma rev_val_size : forall v acc r, rev_val v acc = Some r -> vsize r + 1 = vsize v + vsize acc.
+Proof.
+  induction v; intros acc r H; simpl in H; try discriminate.
+  - injection H as <-. simpl. lia.
+  - specialize (IHv2 (VCons v1 acc) r H). cbn [vsize] in *. lia.
+Qed.
+
+Fixpoint sum_lengths (ps : list (list ascii)) : nat :=
+  match ps with [] => 0 | p :: r => List.length p + sum_lengths r end.
+
+Lemma strs_val_map_size : forall ps,
+  vsize (strs_val (map string_of_list_ascii ps)) = 1 + 2 * List.length ps + sum_lengths ps.
+Proof.
+  induction ps as [|p r IH]; simpl; [lia |].
+  rewrite length_string_of_list, IH. lia.
+Qed.
+
+Lemma split_go_size : forall sep l skip cur,
+  2 * List.length (split_go sep l skip cur) + sum_lengths (split_go sep l skip cur) <=
+  2 + List.length cur + 3 * List.length l.
+Proof.
+  intros sep l. induction l as [|c r IH]; intros skip cur; simpl.
+  - rewrite length_rev. lia.
+  - destruct skip as [|k].
+    + destruct (pre_l sep (c :: r)).
+      * simpl. rewrite length_rev. specialize (IH (pred (List.length sep)) []). simpl in IH. lia.
+      * specialize (IH O (c :: cur)). simpl in IH. lia.
+    + specialize (IH k cur). lia.
+Qed.
+
+Lemma split_size : forall s sep, vsize (strs_val (str_splits s sep)) <= 3 * vsize (VStr s).
+Proof.
+  intros s sep. unfold str_splits. rewrite strs_val_map_size.
+  cbn [vsize]. rewrite <- length_list_ascii.
+  unfold split_l. destruct (list_ascii_of_string sep) as [|a sep'].
+  - simpl. lia.
+  - pose proof (split_go_size (a :: sep') (list_ascii_of_string s) O []). simpl in H. lia.
+Qed.
+
+Lemma round_len : forall s kw, List.length s = 8 -> List.length (round s kw) = 8.
+Proof.
+  intros s kw H.
+  destruct s as [|a [|b [|c [|d [|e [|f [|g [|h [|? ?]]]]]]]]]; simpl in H; try lia; reflexivity.
+Qed.
+
+Lemma fold_left_round_len : forall l s, List.length s = 8 -> List.length (fold_left round l s) = 8.
+Proof.
+  induction l as [|kw l IH]; intros s H; simpl; [exact H | apply IH, round_len, H].
+Qed.
+
+Lemma compress_len : forall hs blk, List.length hs = 8 -> List.length (compress hs blk) = 8.
+Proof.
+  intros hs blk H. unfold compress.
+  rewrite length_map, length_combine, fold_left_round_len by exact H. lia.
+Qed.
+
+Lemma fold_left_compress_len : forall bs hs, List.length hs = 8 -> List.length (fold_left compress bs hs) = 8.
+Proof.
+  induction bs as [|b bs IH]; intros hs H; simpl; [exact H | apply IH, compress_len, H].
+Qed.
+
+Lemma flat_map_be_bytes_len : forall ws, List.length (flat_map be_bytes ws) = 4 * List.length ws.
+Proof.
+  induction ws as [|w ws IH]; simpl; [lia | rewrite IH; lia].
+Qed.
+
+Lemma string_of_len : forall bs, String.length (string_of bs) = List.length bs.
+Proof. intro bs. unfold string_of. rewrite length_string_of_list, length_map. reflexivity. Qed.
+
+Lemma bytes_of_len : forall s, List.length (bytes_of s) = String.length s.
+Proof. intro s. unfold bytes_of. rewrite length_map, length_list_ascii. reflexivity. Qed.
+
+Lemma sha256_len : forall s, String.length (sha256 s) = 32.
+Proof.
+  intro s. unfold sha256. rewrite string_of_len, flat_map_be_bytes_len, fold_left_compress_len; reflexivity.
+Qed.
+
+Lemma hmac_len : forall k m, String.length (hmac k m) = 32.
+Proof. intros k m. unfold hmac. apply sha256_len. Qed.
+
+Lemma xor_bytes_len : forall a b, List.length (xor_bytes a b) = Nat.min (List.length a) (List.length b).
+Proof. intros a b. unfold xor_bytes. rewrite length_map, length_combine. reflexivity. Qed.
+
+Lemma pbkdf2_len : forall p s c, String.length (pbkdf2 p s c) = 32.
+Proof.
+  intros p s c. unfold pbkdf2.
+  set (u1 := hmac p (s ++ string_of [0%N; 0%N; 0%N; 1%N])%string).
+  set (step := fun ut : string * string =>
+    let u := hmac p (fst ut) in (u, string_of (xor_bytes (bytes_of (snd ut)) (bytes_of u)))).
+  assert (Hinv : forall n, String.length (snd (N.iter n step (u1, u1))) = 32).
+  { intro n. induction n using N.peano_ind.
+    - simpl. unfold u1. apply hmac_len.
+    - rewrite N.iter_succ. unfold step at 1. cbn [snd].
+      rewrite string_of_len, xor_bytes_len, !bytes_of_len, IHn, hmac_len. reflexivity. }
+  apply Hinv.
+Qed.
+
+Lemma flat_map_hex_len : forall bs,
+  List.length (flat_map (fun b => [hex_digit (b / 16)%N; hex_digit (b mod 16)%N]) bs) = 2 * List.length bs.
+Proof. induction bs as [|b bs IH]; simpl; [lia | rewrite IH; lia]. Qed.
+
+Lemma hex_len : forall s, String.length (hex s) = 2 * String.length s.
+Proof.
+  intro s. unfold hex. rewrite length_string_of_list, flat_map_hex_len, bytes_of_len. reflexivity.
+Qed.
+
+Lemma sha256_hex_size : forall s, vsize (VStr (sha256_hex s)) <= 65.
+Proof. intro s. cbn [vsize]. unfold sha256_hex, sha256_hex_ref. rewrite hex_len, sha256_len. lia. Qed.
+
+Lemma hmac_hex_size : forall k m, vsize (VStr (hmac_hex k m)) <= 65.
+Proof. intros k m. cbn [vsize]. unfold hmac_hex, hmac_hex_ref. rewrite hex_len, hmac_len. lia. Qed.
+
+Lemma password_hash_hex_size : forall p s, vsize (VStr (password_hash_hex p s)) <= 65.
+Proof. intros p s. cbn [vsize]. unfold password_hash_hex, pbkdf2_hex, pbkdf2_hex_ref. rewrite hex_len, pbkdf2_len. lia. Qed.
 Lemma opu_le : forall o v a r,
   vsize v <= a -> (forall w, eval_unop o v = Some w -> vsize w <= r) ->
   costs_le (opu o v) (eval_unop o v) (a + r).
@@ -1173,10 +1329,17 @@ Lemma unop_le : forall o v s sg, uok o = true -> vsize v <= beval sg s ->
   (forall r, eval_unop o v = Some r -> vsize r <= beval sg (usize o s)).
 Proof.
   intros o v s sg Hu Hv. destruct o.
-  11, 14: discriminate Hu.
+  11: { (* sha256 *)
+    assert (B : forall r, eval_unop OSha256 v = Some r -> vsize r <= 65).
+    { intros r H. destruct v; cbn [eval_unop] in H; try discriminate. injection H as <-. apply sha256_hex_size. }
+    split; [change (costs_le (opu OSha256 v) (eval_unop OSha256 v) (beval sg s + 65)); apply opu_le; assumption | exact B]. }
+  13: { (* rev *)
+    assert (B : forall r, eval_unop ORev v = Some r -> vsize r <= beval sg s).
+    { intros r H. cbn [eval_unop] in H. pose proof (rev_val_size v VNil r H) as Hs. cbn [vsize] in Hs. lia. }
+    split; [change (costs_le (opu ORev v) (eval_unop ORev v) (beval sg s + beval sg s)); apply opu_le; assumption | exact B]. }
   12: { (* from_byte *)
     assert (B : forall r, eval_unop OFromByte v = Some r -> vsize r <= 2).
-    { intros r H. destruct v; cbn in H; try discriminate. injection H as <-. apply of_byte_size. }
+    { intros r H. destruct v; cbn [eval_unop] in H; try discriminate. injection H as <-. apply of_byte_size. }
     split; [change (costs_le (opu OFromByte v) (eval_unop OFromByte v) (beval sg s + 2)); apply opu_le; assumption | exact B]. }
   6: { (* join *)
     pose proof (strs_of_b_le v) as Hk. unfold unop_b, eval_unop. cbv beta iota.
@@ -1221,18 +1384,48 @@ Lemma binop_le : forall o x y s1 s2 sg, bok o = true -> vsize x <= beval sg s1 -
   (forall r, eval_binop o x y = Some r -> vsize r <= beval sg (bsize o s1 s2)).
 Proof.
   intros o x y s1 s2 sg Hb Hx Hy. destruct o.
-  13, 14, 17, 18, 19, 20: discriminate Hb.
+  19: discriminate Hb.
+  13: { (* hmac *)
+    assert (B : forall r, eval_binop OHmac x y = Some r -> vsize r <= 65).
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate. injection H as <-. apply hmac_hex_size. }
+    split; [change (costs_le (opb OHmac x y) (eval_binop OHmac x y) (beval sg s1 + (beval sg s2 + 65))) | exact B].
+    replace (beval sg s1 + (beval sg s2 + 65)) with (beval sg s1 + beval sg s2 + 65) by lia. apply opb_le; assumption. }
+  13: { (* pwhash *)
+    assert (B : forall r, eval_binop OPwHash x y = Some r -> vsize r <= 65).
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate. injection H as <-. apply password_hash_hex_size. }
+    split; [change (costs_le (opb OPwHash x y) (eval_binop OPwHash x y) (beval sg s1 + (beval sg s2 + 65))) | exact B].
+    replace (beval sg s1 + (beval sg s2 + 65)) with (beval sg s1 + beval sg s2 + 65) by lia. apply opb_le; assumption. }
   14: { (* byte *)
     assert (B : forall r, eval_binop OByte x y = Some r -> vsize r <= 2).
-    { intros r H. destruct x, y; cbn in H; try discriminate. injection H as <-. apply byte_size. }
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate. injection H as <-. apply byte_size. }
     split; [change (costs_le (opb OByte x y) (eval_binop OByte x y) (beval sg s1 + (beval sg s2 + 2))) | exact B].
     replace (beval sg s1 + (beval sg s2 + 2)) with (beval sg s1 + beval sg s2 + 2) by lia. apply opb_le; assumption. }
   13: { (* slice *)
     assert (B : forall r, eval_binop OSlice x y = Some r -> vsize r <= beval sg s1).
-    { intros r H. destruct x, y; cbn in H; try discriminate.
-      destruct y1, y2; cbn in H; try discriminate. injection H as <-.
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate.
+      destruct y1, y2; cbn [eval_binop] in H; try discriminate. injection H as <-.
       eapply Nat.le_trans; [apply slice_size | exact Hx]. }
     split; [change (costs_le (opb OSlice x y) (eval_binop OSlice x y) (beval sg s1 + (beval sg s2 + beval sg s1))) | exact B].
+    replace (beval sg s1 + (beval sg s2 + beval sg s1)) with (beval sg s1 + beval sg s2 + beval sg s1) by lia. apply opb_le; assumption. }
+  13: { (* find *)
+    assert (B : forall r, eval_binop OFind x y = Some r -> vsize r <= beval sg s1 + 1).
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate.
+      destruct y1, y2; cbn [eval_binop] in H; try discriminate. injection H as <-.
+      pose proof (find_size s s0 z). lia. }
+    split; [change (costs_le (opb OFind x y) (eval_binop OFind x y) (beval sg s1 + (beval sg s2 + (beval sg s1 + 1)))) | exact B].
+    replace (beval sg s1 + (beval sg s2 + (beval sg s1 + 1))) with (beval sg s1 + beval sg s2 + (beval sg s1 + 1)) by lia. apply opb_le; assumption. }
+  13: { (* split *)
+    assert (B : forall r, eval_binop OSplit x y = Some r -> vsize r <= 3 * beval sg s1).
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate. injection H as <-.
+      pose proof (split_size s s0). lia. }
+    split; [change (costs_le (opb OSplit x y) (eval_binop OSplit x y) (beval sg s1 + (beval sg s2 + 3 * beval sg s1))) | exact B].
+    replace (beval sg s1 + (beval sg s2 + 3 * beval sg s1)) with (beval sg s1 + beval sg s2 + 3 * beval sg s1) by lia. apply opb_le; assumption. }
+  13: { (* slice_chars *)
+    assert (B : forall r, eval_binop OSliceChars x y = Some r -> vsize r <= beval sg s1).
+    { intros r H. destruct x, y; cbn [eval_binop] in H; try discriminate.
+      destruct y1, y2; cbn [eval_binop] in H; try discriminate. injection H as <-.
+      eapply Nat.le_trans; [apply slice_chars_size | exact Hx]. }
+    split; [change (costs_le (opb OSliceChars x y) (eval_binop OSliceChars x y) (beval sg s1 + (beval sg s2 + beval sg s1))) | exact B].
     replace (beval sg s1 + (beval sg s2 + beval sg s1)) with (beval sg s1 + beval sg s2 + beval sg s1) by lia. apply opb_le; assumption. }
   8: { (* equality *)
     unfold binop_b, eval_binop. cbv beta iota. split.
@@ -2689,7 +2882,7 @@ Proof.
     split; [apply (HG x); apply lookup_in; exact L | reflexivity].
   - inversion Hb; subst. split; [apply sfresh_shape_of | reflexivity].
   - destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
-    destruct (uok o); inversion Hb; subst.
+    inversion Hb; subst.
     destruct (IHa _ _ _ _ Ha HG). fresh_fin.
   - destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
     destruct (ebound n G d) as [[sd cd]|] eqn:Hd; [| discriminate].
@@ -3467,7 +3660,8 @@ Proof.
     + intros w Hw. inversion Hw; subst. apply fits_shape_of.
   - (* EUn *)
     destruct (ebound n G a) as [[sa ca]|] eqn:Ha; [| discriminate].
-    destruct (uok o) eqn:Hu; inversion Hb; subst.
+    assert (Hu : uok o = true) by reflexivity.
+    inversion Hb; subst.
     destruct (IHa _ _ _ _ Ha HG E sg HE) as [Ca Sa].
     cbn [eval_b eval].
     destruct (eval E a) as [va|] eqn:Ea; try rewrite Ea in Ca.

@@ -225,7 +225,12 @@ Fixpoint body_hyps_n (I : props) (j : nat) (ls : list literal) : list hf :=
       end
   | LGuard e :: ls' =>
       if key_detail e then guard_hf nmap e :: body_hyps_n I j ls' else body_hyps_n I j ls'
-  | LIn _ _ :: ls' => body_hyps_n I j ls' (* an element of a list: nothing more is known of it *)
+  | LIn x e :: ls' =>
+      if negb compact then
+        in_const_hyps mkv x e
+        ++ (if enum_nonneg_shape e then enum_pos_hyps mkv x ls' else [])
+        ++ body_hyps_n I j ls'
+      else body_hyps_n I j ls'
   end.
 
 Fixpoint head_eqs_n (mkh : nat -> atom) (i : nat) (es : list expr) : list hf :=
@@ -295,7 +300,10 @@ Proof.
     simpl. rewrite (Hs x v Hx), (tr_sound e nmap s V t v (nmap_agrees s V Hs) Ht He).
     simpl. rewrite value_eqb_refl. reflexivity.
   - destruct (key_detail e); auto. constructor; auto; exact (guard_hf_sound e nmap s V (nmap_agrees s V Hs) Hl).
-  - apply IH; auto.
+  - destruct (negb compact); [| apply IH; auto].
+    apply Forall_app. split; [eapply in_const_hyps_hold; eauto |].
+    apply Forall_app. split; [| apply IH; auto].
+    destruct (enum_nonneg_shape e) eqn:Esh; [eapply enum_pos_hyps_hold; eauto | constructor].
 Qed.
 
 Lemma head_eqs_n_hold : forall mkh V s es i k,
@@ -1946,6 +1954,318 @@ Proof.
   rewrite forallb_forall in Hg. rewrite andb_true_r. apply forallb_forall. intros x Hx. apply Hfg, Hg, Hx.
 Qed.
 
+(** Constant-column bucket partitioning for key checks: rules with distinct
+    constants in a key column cannot agree on that key, so checking rules
+    partitioned into equal-constant buckets plus wildcards avoids quadratic
+    pairs across large UI/route rule sets (O(N log N) instead of O(N^2)). *)
+Definition vle (a b : value) : Prop := value_cmp a b <> Gt.
+
+Lemma vle_trans : forall a b c, vle a b -> vle b c -> vle a c.
+Proof.
+  intros a b c Hab Hbc. unfold vle in *.
+  destruct (value_cmp a b) eqn:E1; [apply value_cmp_eq in E1; subst; exact Hbc | | contradiction].
+  destruct (value_cmp b c) eqn:E2; [apply value_cmp_eq in E2; subst; rewrite E1; discriminate | | contradiction].
+  rewrite (value_cmp_trans a b c E1 E2). discriminate.
+Qed.
+
+Lemma vlt_vle_trans : forall a b c, value_cmp a b = Lt -> vle b c -> value_cmp a c = Lt.
+Proof.
+  intros a b c Hab Hbc. unfold vle in Hbc.
+  destruct (value_cmp b c) eqn:E2; [apply value_cmp_eq in E2; subst; exact Hab | | contradiction].
+  exact (value_cmp_trans a b c Hab E2).
+Qed.
+
+Fixpoint vle_sorted (l : list (value * rule)) : bool :=
+  match l with
+  | [] | [_] => true
+  | (v1, _) :: (((v2, _) :: _) as rest) =>
+      match value_cmp v1 v2 with Gt => false | _ => vle_sorted rest end
+  end.
+
+Lemma vle_sorted_hd : forall v r l, vle_sorted ((v, r) :: l) = true ->
+  forall v' r', In (v', r') l -> vle v v'.
+Proof.
+  intros v r l. revert v r. induction l as [|[v2 r2] rest IH]; intros v r Hs v' r' Hin; [contradiction |].
+  cbn [vle_sorted] in Hs.
+  destruct (value_cmp v v2) eqn:Ev; try discriminate.
+  - apply value_cmp_eq in Ev. subst v2.
+    destruct Hin as [E | Hin]; [injection E as <- <-; unfold vle; rewrite value_cmp_refl; discriminate | exact (IH v r2 Hs v' r' Hin)].
+  - destruct Hin as [E | Hin]; [injection E as <- <-; unfold vle; rewrite Ev; discriminate |].
+    apply (vle_trans v v2 v'); [unfold vle; rewrite Ev; discriminate | exact (IH v2 r2 Hs v' r' Hin)].
+Qed.
+
+Fixpoint rmerge (fuel : nat) (a b : list (value * rule)) : list (value * rule) :=
+  match fuel, a, b with
+  | O, _, _ => a ++ b
+  | _, [], _ => b
+  | _, _, [] => a
+  | S f, ((va, ra) as x) :: a', ((vb, rb) as y) :: b' =>
+      match value_cmp va vb with
+      | Gt => y :: rmerge f a b'
+      | _ => x :: rmerge f a' b
+      end
+  end.
+
+Lemma rmerge_in : forall fuel a b x, In x a \/ In x b -> In x (rmerge fuel a b).
+Proof.
+  induction fuel as [|f IH]; intros a b x H; simpl.
+  - apply in_or_app. exact H.
+  - destruct a as [|[va ra] a']; [destruct H as [[] | H]; exact H |].
+    destruct b as [|[vb rb] b']; [destruct H as [H | []]; exact H |].
+    destruct (value_cmp va vb).
+    + destruct H as [[<- | H] | H]; [left; reflexivity | right; apply IH; auto | right; apply IH; auto].
+    + destruct H as [[<- | H] | H]; [left; reflexivity | right; apply IH; auto | right; apply IH; auto].
+    + destruct H as [H | [<- | H]]; [right; apply IH; auto | left; reflexivity | right; apply IH; auto].
+Qed.
+
+Fixpoint rmerge_pairs (l : list (list (value * rule))) : list (list (value * rule)) :=
+  match l with
+  | a :: b :: rest => rmerge (length a + length b) a b :: rmerge_pairs rest
+  | _ => l
+  end.
+
+Lemma rmerge_pairs_in : forall l g x, In g l -> In x g -> exists g', In g' (rmerge_pairs l) /\ In x g'.
+Proof.
+  intro l. induction l as [l IH] using (well_founded_induction (Wf_nat.well_founded_ltof _ (@length _))).
+  destruct l as [|a [|b rest]]; intros g x Hg Hx.
+  - contradiction.
+  - destruct Hg as [<- | []]. exists a. simpl. auto.
+  - destruct Hg as [<- | [<- | Hg]]; cbn [rmerge_pairs].
+    + exists (rmerge (length a + length b) a b). split; [left; reflexivity | apply rmerge_in; auto].
+    + exists (rmerge (length a + length b) a b). split; [left; reflexivity | apply rmerge_in; auto].
+    + destruct (IH rest ltac:(unfold Wf_nat.ltof; simpl; lia) g x Hg Hx) as [g' [Hg' Hx']].
+      exists g'. split; [right; exact Hg' | exact Hx'].
+Qed.
+
+Fixpoint rsort_runs (fuel : nat) (runs : list (list (value * rule))) : list (value * rule) :=
+  match runs with
+  | [] => []
+  | [r] => r
+  | _ =>
+      match fuel with
+      | O => concat runs
+      | S f => rsort_runs f (rmerge_pairs runs)
+      end
+  end.
+
+Lemma rsort_runs_in : forall fuel runs g x, In g runs -> In x g -> In x (rsort_runs fuel runs).
+Proof.
+  induction fuel as [|f IH]; intros runs g x Hg Hx.
+  - destruct runs as [|r1 [|r2 rest]]; cbn [rsort_runs].
+    + contradiction.
+    + destruct Hg as [<- | []]. exact Hx.
+    + apply in_concat. exists g. auto.
+  - destruct runs as [|r1 [|r2 rest]]; cbn [rsort_runs].
+    + contradiction.
+    + destruct Hg as [<- | []]. exact Hx.
+    + destruct (rmerge_pairs_in (r1 :: r2 :: rest) g x Hg Hx) as [g' [Hg' Hx']].
+      exact (IH _ g' x Hg' Hx').
+Qed.
+
+Definition rsort (l : list (value * rule)) : list (value * rule) :=
+  rsort_runs (length l) (map (fun x => [x]) l).
+
+Lemma rsort_in : forall l x, In x l -> In x (rsort l).
+Proof.
+  intros l x Hx. unfold rsort.
+  eapply rsort_runs_in; [apply in_map_iff; exists x; split; [reflexivity | exact Hx] | left; reflexivity].
+Qed.
+
+Fixpoint group_sorted_acc (v : value) (acc : list rule) (l : list (value * rule)) : list (list rule) :=
+  match l with
+  | [] => [acc]
+  | (v', r) :: rest =>
+      if value_eqb v v' then group_sorted_acc v (r :: acc) rest
+      else acc :: group_sorted_acc v' [r] rest
+  end.
+
+Definition group_sorted (l : list (value * rule)) : list (list rule) :=
+  match l with
+  | [] => []
+  | (v, r) :: rest => group_sorted_acc v [r] rest
+  end.
+
+Lemma group_sorted_acc_in : forall l v acc r,
+  In r acc \/ (exists w, In (w, r) l) ->
+  exists g, In g (group_sorted_acc v acc l) /\ In r g.
+Proof.
+  induction l as [|[v' r'] rest IH]; intros v acc r H; cbn [group_sorted_acc].
+  - destruct H as [H | [w []]]. exists acc. split; [left; reflexivity | exact H].
+  - destruct (value_eqb v v').
+    + apply IH. destruct H as [H | [w [E | H]]].
+      * left; right; exact H.
+      * injection E as _ ->. left; left; reflexivity.
+      * right; eauto.
+    + destruct H as [H | [w [E | H]]].
+      * exists acc. split; [left; reflexivity | exact H].
+      * injection E as _ ->.
+        destruct (IH v' [r] r (or_introl (or_introl eq_refl))) as [g [Hg Hr]].
+        exists g. split; [right; exact Hg | exact Hr].
+      * destruct (IH v' [r'] r (or_intror (ex_intro _ w H))) as [g [Hg Hr]].
+        exists g. split; [right; exact Hg | exact Hr].
+Qed.
+
+Lemma group_sorted_acc_same : forall l v acc,
+  (forall w r', In (w, r') l -> vle v w) ->
+  vle_sorted l = true ->
+  forall u r1 r2,
+    ((u = v /\ In r1 acc) \/ In (u, r1) l) ->
+    ((u = v /\ In r2 acc) \/ In (u, r2) l) ->
+    exists g, In g (group_sorted_acc v acc l) /\ In r1 g /\ In r2 g.
+Proof.
+  induction l as [|[v' r'] rest IH]; intros v acc Hle Hs u r1 r2 H1 H2; cbn [group_sorted_acc].
+  - destruct H1 as [[-> H1] | []]; destruct H2 as [[_ H2] | []].
+    exists acc. split; [left; reflexivity | split; assumption].
+  - assert (Hvv' : vle v v') by (apply (Hle v' r'); left; reflexivity).
+    assert (Hrest : vle_sorted rest = true).
+    { destruct rest as [|[v2 r2'] rest']; [reflexivity |].
+      cbn [vle_sorted] in Hs. destruct (value_cmp v' v2); [exact Hs | exact Hs | discriminate]. }
+    destruct (value_eqb v v') eqn:Eqv.
+    + apply value_eqb_eq in Eqv. subst v'.
+      apply (IH v (r' :: acc) (fun w rw Hw => Hle w rw (or_intror Hw)) Hrest u r1 r2).
+      * destruct H1 as [[-> H1] | [E | H1]]; [left; split; [reflexivity | right; exact H1] | injection E as -> ->; left; split; [reflexivity | left; reflexivity] | right; exact H1].
+      * destruct H2 as [[-> H2] | [E | H2]]; [left; split; [reflexivity | right; exact H2] | injection E as -> ->; left; split; [reflexivity | left; reflexivity] | right; exact H2].
+    + assert (Hvlt : value_cmp v v' = Lt).
+      { unfold vle in Hvv'. destruct (value_cmp v v') eqn:Ec; [| reflexivity | contradiction].
+        apply value_cmp_eq in Ec. subst v'. rewrite value_eqb_refl in Eqv. discriminate. }
+      assert (Hno_v : forall rw, ~ In (v, rw) ((v', r') :: rest)).
+      { intros rw [E | Hin].
+        - injection E as E _. subst v'. rewrite value_eqb_refl in Eqv. discriminate.
+        - pose proof (vle_sorted_hd v' r' rest Hs v rw Hin) as Hv'v.
+          pose proof (vlt_vle_trans v v' v Hvlt Hv'v) as Hc.
+          rewrite value_cmp_refl in Hc. discriminate. }
+      destruct (value_eq_dec u v) as [-> | Huv].
+      * destruct H1 as [[_ H1] | H1]; [| exfalso; exact (Hno_v r1 H1)].
+        destruct H2 as [[_ H2] | H2]; [| exfalso; exact (Hno_v r2 H2)].
+        exists acc. split; [left; reflexivity | split; assumption].
+      * destruct H1 as [[Heq _] | H1]; [contradiction |].
+        destruct H2 as [[Heq _] | H2]; [contradiction |].
+        destruct (IH v' [r'] (vle_sorted_hd v' r' rest Hs) Hrest u r1 r2) as [g [Hg [Hr1 Hr2]]].
+        -- destruct H1 as [E | H1]; [injection E as -> ->; left; split; [reflexivity | left; reflexivity] | right; exact H1].
+        -- destruct H2 as [E | H2]; [injection E as -> ->; left; split; [reflexivity | left; reflexivity] | right; exact H2].
+        -- exists g. split; [right; exact Hg | split; assumption].
+Qed.
+
+Lemma group_sorted_in : forall l v r, In (v, r) l -> exists g, In g (group_sorted l) /\ In r g.
+Proof.
+  intros [|[v0 r0] rest] v r Hin; [contradiction |].
+  cbn [group_sorted]. apply group_sorted_acc_in.
+  destruct Hin as [E | Hin]; [injection E as _ ->; left; left; reflexivity | right; eauto].
+Qed.
+
+Lemma group_sorted_same : forall l, vle_sorted l = true ->
+  forall v r1 r2, In (v, r1) l -> In (v, r2) l ->
+  exists g, In g (group_sorted l) /\ In r1 g /\ In r2 g.
+Proof.
+  intros [|[v0 r0] rest] Hs v r1 r2 H1 H2; [contradiction |].
+  cbn [group_sorted].
+  assert (Hrest : vle_sorted rest = true).
+  { destruct rest as [|[v2 r2'] rest']; [reflexivity |].
+    cbn [vle_sorted] in Hs. destruct (value_cmp v0 v2); [exact Hs | exact Hs | discriminate]. }
+  apply (group_sorted_acc_same rest v0 [r0] (vle_sorted_hd v0 r0 rest Hs) Hrest v r1 r2).
+  - destruct H1 as [E | H1]; [injection E as -> ->; left; split; [reflexivity | left; reflexivity] | right; exact H1].
+  - destruct H2 as [E | H2]; [injection E as -> ->; left; split; [reflexivity | left; reflexivity] | right; exact H2].
+Qed.
+
+Fixpoint partition_col (k : nat) (rs : list rule) : list rule * list (value * rule) :=
+  match rs with
+  | [] => ([], [])
+  | r :: rest =>
+      let '(ws, cs) := partition_col k rest in
+      match head_const r k with
+      | Some v => (ws, (v, r) :: cs)
+      | None => (r :: ws, cs)
+      end
+  end.
+
+Lemma partition_col_in : forall k rs r, In r rs ->
+  match head_const r k with
+  | Some v => In (v, r) (snd (partition_col k rs))
+  | None => In r (fst (partition_col k rs))
+  end.
+Proof.
+  intros k. induction rs as [|r0 rest IH]; intros r Hin; [contradiction |].
+  cbn [partition_col]. destruct (partition_col k rest) as [ws cs] eqn:Ep.
+  destruct Hin as [<- | Hin].
+  - destruct (head_const r0 k) as [v|]; cbn [fst snd]; left; reflexivity.
+  - specialize (IH r Hin). cbn [fst snd] in IH.
+    destruct (head_const r0 k) as [v0|]; destruct (head_const r k) as [v|]; cbn [fst snd]; simpl; auto.
+Qed.
+
+Fixpoint bucket_pairs_ok (ks : list nat) (f : rule -> rule -> bool) (rs : list rule) : bool :=
+  match ks with
+  | [] => tri_ok f rs
+  | k :: ks' =>
+      let '(wilds, consts) := partition_col k rs in
+      match consts with
+      | [] => bucket_pairs_ok ks' f wilds
+      | _ :: _ =>
+          let sorted := rsort consts in
+          if vle_sorted sorted then
+            let gs := group_sorted sorted in
+            bucket_pairs_ok ks' f wilds
+            && forallb (fun g => forallb (fun w => forallb (f w) g) wilds && bucket_pairs_ok ks' f g) gs
+          else tri_ok f rs
+      end
+  end.
+
+Lemma bucket_pairs_ok_mono : forall ks (f g : rule -> rule -> bool) rs,
+  (forall a b, g a b = true -> f a b = true) ->
+  bucket_pairs_ok ks g rs = true -> bucket_pairs_ok ks f rs = true.
+Proof.
+  induction ks as [|k ks' IH]; intros f g rs Hfg H; cbn [bucket_pairs_ok] in *.
+  - exact (tri_ok_mono f g rs Hfg H).
+  - destruct (partition_col k rs) as [wilds consts].
+    destruct consts as [|c cs]; [exact (IH f g wilds Hfg H) |].
+    destruct (vle_sorted (rsort (c :: cs))); [| exact (tri_ok_mono f g rs Hfg H)].
+    apply andb_true_iff in H as [Hw Hgs].
+    rewrite (IH f g wilds Hfg Hw). simpl.
+    rewrite forallb_forall in Hgs |- *. intros gr Hgr. specialize (Hgs gr Hgr).
+    apply andb_true_iff in Hgs as [Hcross Hg].
+    apply andb_true_iff. split; [| exact (IH f g gr Hfg Hg)].
+    rewrite forallb_forall in Hcross |- *. intros w Hw'. specialize (Hcross w Hw').
+    rewrite forallb_forall in Hcross |- *. intros r Hr. exact (Hfg w r (Hcross r Hr)).
+Qed.
+
+Lemma bucket_pairs_ok_pair : forall ks f rs r1 r2,
+  bucket_pairs_ok ks f rs = true -> In r1 rs -> In r2 rs ->
+  const_clash ks r1 r2 = true \/ f r1 r2 = true \/ f r2 r1 = true.
+Proof.
+  induction ks as [|k ks' IH]; intros f rs r1 r2 H H1 H2; cbn [bucket_pairs_ok] in H.
+  - right. exact (tri_ok_pair f rs r1 r2 H H1 H2).
+  - pose proof (partition_col_in k rs r1 H1) as P1.
+    pose proof (partition_col_in k rs r2 H2) as P2.
+    destruct (partition_col k rs) as [wilds consts] eqn:Ep. cbn [fst snd] in P1, P2.
+    destruct consts as [|c cs].
+    + destruct (head_const r1 k) eqn:E1; [contradiction |].
+      destruct (head_const r2 k) eqn:E2; [contradiction |].
+      destruct (IH f wilds r1 r2 H P1 P2) as [Hc | Hf]; [left; unfold const_clash in *; cbn [existsb]; rewrite Hc; apply orb_true_r | right; exact Hf].
+    + destruct (vle_sorted (rsort (c :: cs))) eqn:Hs; [| right; exact (tri_ok_pair f rs r1 r2 H H1 H2)].
+      apply andb_true_iff in H as [Hw Hgs]. rewrite forallb_forall in Hgs.
+      destruct (head_const r1 k) as [v1|] eqn:E1; destruct (head_const r2 k) as [v2|] eqn:E2.
+      * destruct (value_eq_dec v1 v2) as [-> | Hne].
+        -- pose proof (rsort_in (c :: cs) (v2, r1) P1) as S1.
+           pose proof (rsort_in (c :: cs) (v2, r2) P2) as S2.
+           destruct (group_sorted_same _ Hs v2 r1 r2 S1 S2) as [g [Hg [Hg1 Hg2]]].
+           specialize (Hgs g Hg). apply andb_true_iff in Hgs as [_ Hgk].
+           destruct (IH f g r1 r2 Hgk Hg1 Hg2) as [Hc | Hf];
+             [left; unfold const_clash in *; cbn [existsb]; rewrite Hc; apply orb_true_r | right; exact Hf].
+        -- left. unfold const_clash. cbn [existsb]. rewrite E1, E2.
+           unfold value_eqb. destruct (value_eq_dec v1 v2); [contradiction | reflexivity].
+      * pose proof (rsort_in (c :: cs) (v1, r1) P1) as S1.
+        destruct (group_sorted_in _ v1 r1 S1) as [g [Hg Hg1]].
+        specialize (Hgs g Hg). apply andb_true_iff in Hgs as [Hcross _].
+        rewrite forallb_forall in Hcross. specialize (Hcross r2 P2).
+        rewrite forallb_forall in Hcross. right. right. exact (Hcross r1 Hg1).
+      * pose proof (rsort_in (c :: cs) (v2, r2) P2) as S2.
+        destruct (group_sorted_in _ v2 r2 S2) as [g [Hg Hg2]].
+        specialize (Hgs g Hg). apply andb_true_iff in Hgs as [Hcross _].
+        rewrite forallb_forall in Hcross. specialize (Hcross r1 P1).
+        rewrite forallb_forall in Hcross. right. left. exact (Hcross r2 Hg2).
+      * destruct (IH f wilds r1 r2 Hw P1 P2) as [Hc | Hf];
+          [left; unfold const_clash in *; cbn [existsb]; rewrite Hc; apply orb_true_r | right; exact Hf].
+Qed.
+
 Definition key_pair_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (R : rel) (ks : list nat) (r1 r2 : rule) : bool :=
   negb (String.eqb (head r1) R && String.eqb (head r2) R)
@@ -1955,7 +2275,9 @@ Definition key_pair_ok (D : list reldecl) (I : props) (K : list (rel * list nat)
 
 Definition key_rules_pairs_ok (D : list reldecl) (I : props) (K : list (rel * list nat)) (defs : list rule)
     (R : rel) (ks : list nat) (rs : list rule) : bool :=
-  tri_ok (key_pair_ok D I K defs R ks) rs.
+  let writers := filter (fun r => String.eqb (head r) R) rs in
+  forallb (fun r => match ragg r with None => true | Some _ => false end) writers
+  && bucket_pairs_ok ks (key_pair_ok D I K defs R ks) writers.
 
 
 
@@ -2045,9 +2367,18 @@ Lemma key_rules_pair : forall D I K defs R ks rs r1 r2,
    (const_clash ks r2 r1 = true \/ key_pair D I K defs ks r2 r1 = None)).
 Proof.
   intros D I K defs R ks rs r1 r2 H H1 H2 E1 E2. unfold key_rules_pairs_ok in H.
-  destruct (tri_ok_pair _ _ r1 r2 H H1 H2) as [Hp | Hp].
-  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E1 E2) as [A1 [A2 Hk]]. auto.
-  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E2 E1) as [A2 [A1 Hk]]. auto.
+  apply andb_true_iff in H as [Hagg Hb].
+  assert (Hw1 : In r1 (filter (fun r => String.eqb (head r) R) rs))
+    by (apply filter_In; split; [exact H1 | apply String.eqb_eq; exact E1]).
+  assert (Hw2 : In r2 (filter (fun r => String.eqb (head r) R) rs))
+    by (apply filter_In; split; [exact H2 | apply String.eqb_eq; exact E2]).
+  rewrite forallb_forall in Hagg.
+  assert (A1 : ragg r1 = None) by (specialize (Hagg r1 Hw1); destruct (ragg r1); [discriminate | reflexivity]).
+  assert (A2 : ragg r2 = None) by (specialize (Hagg r2 Hw2); destruct (ragg r2); [discriminate | reflexivity]).
+  destruct (bucket_pairs_ok_pair ks _ _ r1 r2 Hb Hw1 Hw2) as [Hc | [Hp | Hp]].
+  - auto.
+  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E1 E2) as [_ [_ Hk]]. auto.
+  - destruct (key_pair_ok_parts _ _ _ _ _ _ _ _ Hp E2 E1) as [_ [_ Hk]]. auto.
 Qed.
 
 (** Two facts of [R], each made by one of [rs] in the facts [d], agree on

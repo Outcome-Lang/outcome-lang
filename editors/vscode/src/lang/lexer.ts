@@ -40,7 +40,7 @@ export const KEYWORDS = [
 export const SOFT_KEYWORDS = [
   "key", "always", "assume", "limit", "share", "partition", "shared", "use", "param", "export", "widget", "extern",
   "serve", "eventually", "checked", "promise", "route", "foreign", "update", "upsert", "delete", "add", "keep",
-  "rebuild", "prefer", "own", "on", "otherwise", "type", "newtype", "refine", "test",
+  "rebuild", "transient", "prefer", "own", "on", "otherwise", "type", "newtype", "refine", "test",
 ];
 
 /** The largest literal a program may write: a native OCaml int's (2^62 - 1), the same everywhere. */
@@ -103,6 +103,8 @@ export function tokenize(src: string): LexResult {
   const comments: Comment[] = [];
   const errors: LexError[] = [];
   let i = 0;
+  // Strip leading UTF-8 BOM if present
+  if (i < n && src.charCodeAt(i) === 0xfeff) i++;
   while (i < n) {
     const c = src[i];
     if (c === "\n" || c === " " || c === "\t" || c === "\r") {
@@ -185,9 +187,10 @@ export function tokenize(src: string): LexResult {
       while (depth > 0) {
         if (i >= n) break;
         const ch = src[i];
-        if (ch === '"') {
+        if (ch === '"' || (ch === "'" && depth > 1)) {
+          const q = ch;
           i++;
-          while (i < n && src[i] !== '"') {
+          while (i < n && src[i] !== q) {
             if (src[i] === "\\") i++;
             i++;
           }

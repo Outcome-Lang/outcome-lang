@@ -534,6 +534,40 @@ class NetPortChecks(unittest.TestCase):
         stop.set()
         self.assertEqual(net.streams, {})
 
+    def test_net_rewrite(self):
+        self.assertEqual(
+            net.rewrite_url("https://api.example/v1/ask?a=1", "https://api.example=http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080/v1/ask?a=1",
+        )
+        # Never match across a hostname boundary.
+        self.assertEqual(
+            net.rewrite_url("https://api.example.evil/ask", "https://api.example=http://127.0.0.1:8080"),
+            "https://api.example.evil/ask",
+        )
+        # Longest prefix wins.
+        spec = "https://api.example=http://a:1, https://api.example/v2=http://b:2"
+        self.assertEqual(net.rewrite_url("https://api.example/v2/items", spec), "http://b:2/items")
+        self.assertEqual(net.rewrite_url("https://api.example/v1/items", spec), "http://a:1/v1/items")
+        # End-to-end prepare() rewrites URL while still validating secret grants and rewritten target.
+        response = self.response([b"ok"])
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        with patch.dict(net.os.environ, {"KEY": "s3cr3t", "OL_NET_REWRITE": "https://api.example:8443=http://127.0.0.1:9999"}), \
+                patch.object(net.opener, "open", return_value=response) as opening, \
+                patch.object(net, "send") as send:
+            net.request("ask", self.contract("https://api.example:8443/ask"), [b"hi"], grants=None)
+            req = opening.call_args.args[0]
+            self.assertEqual(req.full_url, "http://127.0.0.1:9999/ask")
+            self.assertEqual(send.call_args.args, ("ask_reply", [b"hi", 200, b"ok"]))
+        # In sandbox mode, rewriting to loopback still obeys OL_NET_ALLOW_PRIVATE.
+        with patch.dict(net.os.environ, {"KEY": "s3cr3t", "OL_NET_REWRITE": "https://api.example:8443=https://127.0.0.1:9999"}), \
+                patch.object(net.opener, "open") as opening, \
+                patch.object(net, "send") as send:
+            net.request("ask", self.contract("https://api.example:8443/ask"), [b"hi"], grants={"KEY": "api.example:8443"})
+            opening.assert_not_called()
+            self.assertEqual(send.call_args.args[1][-2], 0)
+            self.assertIn(b"private or loopback", send.call_args.args[1][-1])
+
 
 if __name__ == "__main__":
     unittest.main()
