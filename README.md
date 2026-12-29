@@ -15,6 +15,8 @@ The syntax is close to Prolog. A program is a list of rules that read input tabl
 ### Have user submitted software components work together seamlessly
   Example: https://culberson.io/ol-worlds
   OL can support 'software universes' where within that universe certain invariants must always be met, and these invariants can allow components to interact with each other in interesting ways. For instance in this example, users can submit components for a marble machine where each component can manipulate the marbles freely, but must eventually release them.
+### Run programs on your desktop safely with proven boundaries on all surfaces
+By checking proof certificates before running programs, you can validate exactly what a program is capable of doing before running it. Who do they egress to? Are they sending your user inputted data off of your machine? What's the maximum CPU/Memory usage for any given tick?
 ### Any sort of collaboratively built software where certain invariants must be true (tracing headers sent on all network egress, agents must respect data sensitivity labels, etc.)
 Imagine a sandbox where agents can infinitely build services, but they all must prove that they integrate seamlessly with your telemetry
 
