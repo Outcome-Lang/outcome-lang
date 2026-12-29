@@ -7,7 +7,7 @@
 (generate_opam_files true)
 
 (source
- (github the-rooster/outcome-lang))
+ (github Outcome-Lang/outcome-lang))
 
 (license MIT)
 
@@ -15,9 +15,9 @@
 
 (maintainers "the-rooster")
 
-(homepage "https://github.com/the-rooster/outcome-lang")
+(homepage "https://github.com/Outcome-Lang/outcome-lang")
 
-(bug_reports "https://github.com/the-rooster/outcome-lang/issues")
+(bug_reports "https://github.com/Outcome-Lang/outcome-lang/issues")
 
 (package
  (name outcome-lang)

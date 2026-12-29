@@ -6,7 +6,7 @@
 
 Outcome Lang (`ol`) is a declarative language for writing programs with verifiable properties. Your program will not compile until all of the stated invariants are satisfied. OL's compiler will provide you with a counter example if it can find one.
 
-The syntax is close to Prolog. A program is a list of rules that read input tables and fill in output tables. You can try it in the [playground](https://the-rooster.github.io/outcome-lang/), which runs the compiler in your browser.
+The syntax is close to Prolog. A program is a list of rules that read input tables and fill in output tables. You can try it in the [playground](https://culberson.io/ol/), which runs the compiler in your browser.
 
 ## Usecases
 ### Multi tenant software platforms with strong guidelines on application creation
@@ -87,7 +87,7 @@ A program does need a host that knows its tables, so you can't load the jetpack 
 `ol run` is a web server with WebSockets, TLS and storage in SQLite, so you can write a whole web app in `ol`. The todo example is one:
 
 ```sh
-git clone https://github.com/the-rooster/outcome-lang
+git clone https://github.com/Outcome-Lang/outcome-lang
 cd outcome-lang
 ol check examples/todo/todo.ol --strict
 ol run examples/todo/todo.ol --port 8787 --db todo.sqlite
@@ -99,7 +99,7 @@ Code that runs in the browser or on Cloudflare Workers is in [Outcome-Lang/web](
 
 ## Install
 
-For Linux and Windows, download the [latest release](https://github.com/the-rooster/outcome-lang/releases) and put its `bin` folder on your `PATH`. On a Mac you have to build it from source for now. [docs/install.md](docs/install.md) explains both.
+For Linux and Windows, download the [latest release](https://github.com/Outcome-Lang/outcome-lang/releases) and put its `bin` folder on your `PATH`. On a Mac you have to build it from source for now. [docs/install.md](docs/install.md) explains both.
 
 There's a [VS Code extension](editors/vscode/README.md), and its language server also works in Neovim, Helix and Zed.
 

@@ -4,7 +4,7 @@ Outcome Lang (`ol`) runs **natively on Linux, macOS, and Windows**. Docker is op
 
 ## Option 1: Prebuilt Release Archives (Recommended)
 
-Download the archive for your platform from the [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) page and verify its checksum against `SHA256SUMS.txt`:
+Download the archive for your platform from the [GitHub Releases](https://github.com/Outcome-Lang/outcome-lang/releases) page and verify its checksum against `SHA256SUMS.txt`:
 
 - **Linux (`x86_64`)**: `outcome-lang-0.1.0-linux-x86_64.tar.gz`
 - **macOS**: no archive for now. [Build from source](#option-2-build-from-source-native-ocaml--opam).
@@ -129,7 +129,7 @@ OL_DESKTOP=1 dune build --root runtime desktop/ol_desktop.exe
 
 ## Editor Support (VS Code & Standalone LSP)
 
-- **VS Code**: Download `outcome-lang-0.1.0.vsix` from [GitHub Releases](https://github.com/the-rooster/outcome-lang/releases) and run `code --install-extension outcome-lang-0.1.0.vsix`, or build from `editors/vscode/`.
+- **VS Code**: Download `outcome-lang-0.1.0.vsix` from [GitHub Releases](https://github.com/Outcome-Lang/outcome-lang/releases) and run `code --install-extension outcome-lang-0.1.0.vsix`, or build from `editors/vscode/`.
 - **Neovim, Helix, Zed, Emacs**: See [editors/vscode/README.md](../editors/vscode/README.md) for configuring the standalone `outcome-lang-lsp` stdio server.
 
 ## Optional: Docker Container

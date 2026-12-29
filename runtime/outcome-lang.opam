@@ -7,8 +7,8 @@ description:
 maintainer: ["the-rooster"]
 authors: ["the-rooster and Outcome Lang contributors"]
 license: "MIT"
-homepage: "https://github.com/the-rooster/outcome-lang"
-bug-reports: "https://github.com/the-rooster/outcome-lang/issues"
+homepage: "https://github.com/Outcome-Lang/outcome-lang"
+bug-reports: "https://github.com/Outcome-Lang/outcome-lang/issues"
 depends: [
   "ocaml" {>= "5.0"}
   "dune" {>= "3.17" & >= "3.17"}
@@ -32,4 +32,4 @@ build: [
     "@doc" {with-doc}
   ]
 ]
-dev-repo: "git+https://github.com/the-rooster/outcome-lang.git"
+dev-repo: "git+https://github.com/Outcome-Lang/outcome-lang.git"

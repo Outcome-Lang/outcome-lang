@@ -7,12 +7,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/the-rooster/outcome-lang.git",
+    "url": "https://github.com/Outcome-Lang/outcome-lang.git",
     "directory": "editors/vscode"
   },
-  "homepage": "https://github.com/the-rooster/outcome-lang#readme",
+  "homepage": "https://github.com/Outcome-Lang/outcome-lang#readme",
   "bugs": {
-    "url": "https://github.com/the-rooster/outcome-lang/issues"
+    "url": "https://github.com/Outcome-Lang/outcome-lang/issues"
   },
   "keywords": [
     "outcome-lang",
