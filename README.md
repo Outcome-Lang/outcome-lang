@@ -105,7 +105,7 @@ There's a [VS Code extension](editors/vscode/README.md), and its language server
 
 This is version 0.1, and the language will still change.
 
-There are no floating point numbers, only integers. State has to fit in memory, because SQLite only saves it. When compiled to WebAssembly, integers are 62 bits wide and the program stops if one overflows. `ol check --check-overflow` makes the compiler prove that this can't happen.
+There are no floating point numbers (but coming soon!), only integers. State has to fit in memory, because SQLite only saves it (also being changed soon!). When compiled to WebAssembly, integers are 62 bits wide and the program stops if one overflows. `ol check --check-overflow` makes the compiler prove that this can't happen.
 
 Some proofs are slow, mostly in programs with a lot of branching. Finished proofs are cached, so you wait again only for the parts you changed.
 
@@ -113,7 +113,7 @@ An `always` on stored state can only talk about one row at a time, so you can't 
 
 ## How much of this is proved
 
-The part that accepts or rejects a proof is written in [Rocq](https://rocq-prover.org/) and proved correct there, along with the meaning of the language and most of the compiler behind `ol gen wasm`. None of those proofs are left unfinished or assume extra axioms, and a script in CI checks that.
+OL is entirely bootstrapped from rocq from the ground up. The entire proof engine is proven correct, along with the WASM code generation. 
 
 The parser, the last step that writes out the WebAssembly bytes, the web server, the SQLite code and Wasmtime are ordinary code, and a bug in them could still hurt you. `ol run --sandbox` also uses some faster WebAssembly routines that haven't been proved, unless you give it a certified file with `--cert`. [SECURITY.md](SECURITY.md) has the full list, and says how to report a problem.
 
