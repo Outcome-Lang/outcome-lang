@@ -13,7 +13,7 @@ The syntax is close to Prolog. A program is a list of rules that read input tabl
   An example is here (within my blog): https://chat.culberson.io/ol-customize
   In this application, users can reskin the entire application with custom scripting and graphics, but must retain certain invariants such as maintaining the chat box, not trying to clickjack the user, and maintaining a statically proven level of performance (in regards to # of steps taken / CPU + memory usage). Try pointing your agent at it and creating something! Or try to break it!
 ### Have user submitted software components work together seamlessly
-  Example: culberson.io/ol-worlds
+  Example: https://culberson.io/ol-worlds
   OL can support 'software universes' where within that universe certain invariants must always be met, and these invariants can allow components to interact with each other in interesting ways. For instance in this example, users can submit components for a marble machine where each component can manipulate the marbles freely, but must eventually release them.
 ### Any sort of collaboratively built software where certain invariants must be true (tracing headers sent on all network egress, agents must respect data sensitivity labels, etc.)
 Imagine a sandbox where agents can infinitely build services, but they all must prove that they integrate seamlessly with your telemetry
