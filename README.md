@@ -4,9 +4,20 @@
 
 # Outcome Lang
 
-Outcome Lang (`ol`) is a language for writing programs with verifiable properties. You write down what must always be true about your program, and it won't compile until the compiler can prove it. When a proof fails, you usually get an input that breaks the rule.
+Outcome Lang (`ol`) is a declarative language for writing programs with verifiable properties. Your program will not compile until all of the stated invariants are satisfied. OL's compiler will provide you with a counter example if it can find one.
 
 The syntax is close to Prolog. A program is a list of rules that read input tables and fill in output tables. You can try it in the [playground](https://the-rooster.github.io/outcome-lang/), which runs the compiler in your browser.
+
+## Usecases
+### Multi tenant software platforms with strong guidelines on application creation
+  An example is here (within my blog): https://chat.culberson.io/ol-customize
+  In this application, users can reskin the entire application with custom scripting and graphics, but must retain certain invariants such as maintaining the chat box, not trying to clickjack the user, and maintaining a statically proven level of performance (in regards to # of steps taken / CPU + memory usage). Try pointing your agent at it and creating something! Or try to break it!
+### Have user submitted software components work together seamlessly
+  Example: culberson.io/ol-worlds
+  OL can support 'software universes' where within that universe certain invariants must always be met, and these invariants can allow components to interact with each other in interesting ways. For instance in this example, users can submit components for a marble machine where each component can manipulate the marbles freely, but must eventually release them.
+### Any sort of collaboratively built software where certain invariants must be true (tracing headers sent on all network egress, agents must respect data sensitivity labels, etc.)
+Imagine a sandbox where agents can infinitely build services, but they all must prove that they integrate seamlessly with your telemetry
+
 
 ## Example
 
