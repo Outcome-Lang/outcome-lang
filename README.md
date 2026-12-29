@@ -11,12 +11,12 @@ The syntax is close to Prolog. A program is a list of rules that read input tabl
 ## Usecases
 ### Multi tenant software platforms with strong guidelines on application creation
   An example is here (within my blog): https://chat.culberson.io/ol-customize
-  In this application, users can reskin the entire application with custom scripting and graphics, but must retain certain invariants such as maintaining the chat box, not trying to clickjack the user, and maintaining a statically proven level of performance (in regards to # of steps taken / CPU + memory usage). Try pointing your agent at it and creating something! Or try to break it!
+  In this application, users can reskin the entire application with custom scripting and graphics, but must retain certain invariants such as maintaining the chat box, not trying to clickjack the user, and maintaining statically checked performance bounds (tick step count, Wasm instruction budget, and linear-memory footprint). Try pointing your agent at it and creating something! Or try to break it!
 ### Have user submitted software components work together seamlessly
   Example: https://culberson.io/ol-worlds
   OL can support 'software universes' where within that universe certain invariants must always be met, and these invariants can allow components to interact with each other in interesting ways. For instance in this example, users can submit components for a marble machine where each component can manipulate the marbles freely, but must eventually release them.
 ### Run programs on your desktop safely with proven boundaries on all surfaces
-By checking proof certificates before running programs, you can validate exactly what a program is capable of doing before running it. Who do they egress to? Are they sending your user inputted data off of your machine? What's the maximum CPU/Memory usage for any given tick?
+By checking proof certificates (`olverify --sandbox --show-contract`) before running programs, you can validate what a program is capable of doing before running it: which hosts it may egress to (if any), which user inputs are proved able to reach outbound requests (`Flow.flow_check`), and its checked step/instruction budget and peak linear-memory footprint for any given tick.
 ### Any sort of collaboratively built software where certain invariants must be true (tracing headers sent on all network egress, agents must respect data sensitivity labels, etc.)
 Imagine a sandbox where agents can infinitely build services, but they all must prove that they integrate seamlessly with your telemetry
 
@@ -115,7 +115,7 @@ An `always` on stored state can only talk about one row at a time, so you can't 
 
 ## How much of this is proved
 
-OL is entirely bootstrapped from rocq from the ground up. The entire proof engine is proven correct, along with the WASM code generation. 
+The part that accepts or rejects a proof is written in [Rocq](https://rocq-prover.org/) and proved correct there, along with the meaning of the language, the information-flow checker (`Flow.flow_check`), and the certified compiler profile behind `ol gen wasm`. None of those proofs are left unfinished or assume extra axioms, and a script in CI checks that.
 
 The parser, the last step that writes out the WebAssembly bytes, the web server, the SQLite code and Wasmtime are ordinary code, and a bug in them could still hurt you. `ol run --sandbox` also uses some faster WebAssembly routines that haven't been proved, unless you give it a certified file with `--cert`. [SECURITY.md](SECURITY.md) has the full list, and says how to report a problem.
 

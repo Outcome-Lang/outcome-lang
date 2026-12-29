@@ -56,6 +56,7 @@ type core_spec = {
   cs_keys : (string * int list) list; (* keys proved: of state, then of views and outputs *)
   cs_answers : ((string * int) * (string * int) list) list; (* answers proved (answers_ok) *)
   cs_lives : (string * C.live) list; (* eventually, with its checked certificates *)
+  cs_flows : Egress.verified_flow list; (* outbound data-flow proofs (Flow.flow_check) *)
 }
 
 type program = {
@@ -4889,7 +4890,7 @@ let net_elems c rels (net_decls : net_decl list) : Egress.elems =
    on compared with what the contract allows (with the sources to add, if
    they need more), then the verified checker's verdict for the request's
    existence, each field, and the whole request. *)
-let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (client_inputs, client_visible) net_decls (n : net_decl) : net_info * string =
+let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.deps) (client_inputs, client_visible) net_decls (n : net_decl) : net_info * string * Egress.verified_flow list =
   let module S = Egress.S in
   let s = n.nname in
   let input r p =
@@ -5230,20 +5231,25 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
   end;
   (* the verified verdict: whether a request is sent, each field, the whole request *)
   let all_from = S.union wset (S.of_list (List.concat_map (fun (f, _) -> from_of f) free)) in
+  let verified_flows = ref [] in
+  let check_flow a sink js err_msg =
+    match Egress.verified_claim prog init deps a sink js with
+    | Some vf -> if not (List.mem vf !verified_flows) then verified_flows := vf :: !verified_flows
+    | None -> error n.npos "%s" err_msg
+  in
   List.iter
     (fun (a, sink, js) ->
-      if not (Egress.verified prog init deps a sink js) then
-        error n.npos "internal compiler error: the verified checker rejects the contract of %s (%s)" s sink;
+      check_flow a sink js (Printf.sprintf "internal compiler error: the verified checker rejects the contract of %s (%s)" s sink);
       if has_client_source a then
         List.iter
           (fun (r, arity) ->
-            if not (Egress.verified prog init deps a r (List.init arity Fun.id)) then
-              error n.npos "the verified checker cannot cover client-visible %s with the sources of %s" r s)
+            check_flow a r (List.init arity Fun.id)
+              (Printf.sprintf "the verified checker cannot cover client-visible %s with the sources of %s" r s))
           client_visible;
       List.iter
         (fun (m, cols) ->
-          if not (Egress.verified prog init deps a m cols) then
-            error n.npos "the verified checker cannot cover what %s was sent with, which its reply repeats, with the sources of %s" m s)
+          check_flow a m cols
+            (Printf.sprintf "the verified checker cannot cover what %s was sent with, which its reply repeats, with the sources of %s" m s))
         (sent_with a))
     (((wset, s, [ 0 ]) :: List.mapi (fun j (f, _) -> (S.union wset (S.of_list (from_of f)), s, [ 0; j + 1 ])) free)
      @ [ (all_from, s, List.init (1 + List.length free) Fun.id) ]
@@ -5321,7 +5327,8 @@ let net_contract c rels (rules : (C.rule * pos) list) prog init (deps : Egress.d
    | None -> ());
   ({ net_name = s; net_method = n.nmethod; net_url = n.nurl; net_headers = n.nheaders; net_fixed = fixed; net_fields = free;
      net_body = n.nbody; net_blob = n.nblob; net_stream = n.nstream },
-   report)
+   report,
+   List.rev !verified_flows)
 
 (* ---------- partitions ----------
 
@@ -8505,8 +8512,8 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   let input_cols =
     List.filter_map (fun (n, ri) -> if ri.role = RInput then Some (n, List.map fst ri.cols) else None) rels
   in
-  let nets, egress_report =
-    if net_decls = [] then ([], [])
+  let nets, egress_report, cs_flows =
+    if net_decls = [] then ([], [], [])
     else
       let deps = Egress.infer prog init input_cols (net_elems c rels net_decls) in
       let client_inputs, client_visible =
@@ -8533,7 +8540,10 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
              (fun r -> Option.map (fun ri -> (r, List.length ri.cols)) (List.assoc_opt r rels))
              (List.sort_uniq compare visible))
       in
-      List.split (List.map (net_contract c rels rules prog init deps (client_inputs, client_visible) net_decls) net_decls)
+      let results = List.map (net_contract c rels rules prog init deps (client_inputs, client_visible) net_decls) net_decls in
+      (List.map (fun (ni, _, _) -> ni) results,
+       List.map (fun (_, rep, _) -> rep) results,
+       List.concat_map (fun (_, _, fls) -> fls) results)
   in
   (* the columns named, by the verified Surface.tr_cols (tr_key_ok: each is
      the column of that name); a name no column has is an error *)
@@ -10330,7 +10340,8 @@ let compile_program ?(file = "") ?(browser = false) (src : string) : program =
   let pspec, part_report = partitioning decls rels rules prog jsons in
   let core_spec =
     { cs_props; cs_next; cs_input_keys = ki; cs_keys = ks_state @ kd;
-      cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives }
+      cs_answers = List.map (fun (s, k, t) -> ((s, k), t)) proved_answers; cs_lives = List.rev !cs_lives;
+      cs_flows }
   in
   let transients =
     List.sort_uniq compare

@@ -90,7 +90,7 @@ Run declarative `test "name" { ... }` blocks (`http`, `tick`, `assert`, `reject`
 
 | Subcommand | Description |
 | --- | --- |
-| `ol gen wasm FILE [OUT.wasm] [--sandbox] [--strict] [--check-overflow] [LIMITS]` | Emit a certified cross-tick WebAssembly module (`ol-carried-proved-v1`, with `load`/`step`/`dump`/`reclaim`/`ctop`) and sidecar certificate `OUT.wasm.olcert`, usable with `olverify` and `ol run --cert`. |
+| `ol gen wasm FILE [OUT.wasm] [--sandbox] [--strict] [--check-overflow] [--wasm-instr-limit N] [--allow-egress HOST] [--allow-secret NAME=HOST] [LIMITS]` | Emit a certified cross-tick WebAssembly module (`ol-carried-proved-v1`, with `load`/`step`/`dump`/`reclaim`/`ctop`) and sidecar certificate `OUT.wasm.olcert` (including verified `Flow.flow_check` egress bounds and Wasm peak memory/instruction budgets), usable with `olverify` and `ol run --cert`. |
 | `ol gen ts FILE [OUT.ts]` | Generate a typed TypeScript client for `FILE`'s HTTP routes and WebSocket protocol. |
 
 ### `ol verify FILE.wasm [OPTIONS]`
@@ -128,10 +128,12 @@ Standalone offline artifact verifier (links neither the OL source parser/elabora
 ```sh
 olverify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] \
   [--show-contract] [--check-budget N] [--timeout SECONDS] \
-  [--sandbox --input-facts N --state-facts N --value-size N --int-max N --tick-limit N --memory-limit-mib N]
+  [--sandbox --input-facts N --state-facts N --value-size N --int-max N \
+   --tick-limit N --memory-limit-mib N --wasm-instr-limit N \
+   --allow-egress HOST --allow-secret NAME=HOST]
 ```
 
-Verifies cross-tick carried (`ol-carried-proved-v1`) certificates. `--show-contract` prints what was proved and the premises it rests on.
+Verifies cross-tick carried (`ol-carried-proved-v1`, certificate v6) artifacts, including `Flow.flow_check` information-flow proofs, egress manifests, and recomputed Wasm peak memory / instruction budgets. `--show-contract` prints what was proved, egress destinations and allowed data sources, resource bounds, and input premises.
 
 ---
 

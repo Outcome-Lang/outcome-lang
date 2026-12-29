@@ -868,13 +868,13 @@ module Sandbox_budget = struct
   let non_http_inputs = [ "clock"; "ws_open"; "ws_msg"; "ws_arg"; "ws_close" ]
   let http_outputs = [ "response"; "redirect"; "page_response"; "response_header"; "node"; "text"; "attr" ]
 
-  let http_profile_error (p : prog) : string option =
+  let http_profile_error ?(extra_outputs = []) (p : prog) : string option =
     List.find_map
       (fun (d : reldecl) ->
         match d.rrole with
         | Input when List.mem d.rname non_http_inputs ->
             Some (Printf.sprintf "input %s is outside the HTTP sandbox profile" d.rname)
-        | Output when not (List.mem d.rname http_outputs) ->
+        | Output when not (List.mem d.rname http_outputs || List.mem d.rname extra_outputs) ->
             Some (Printf.sprintf "output %s is outside the HTTP sandbox profile" d.rname)
         | _ -> None)
       p.decls

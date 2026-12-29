@@ -114,8 +114,15 @@ Print Assumptions WasmCost.straight_seq_c_bound.
 Print Assumptions WasmCost.alloc_c_no_oom.
 Print Assumptions GirWasmBound.wbound_alloc.
 Print Assumptions GirWasmBound.wbound_alloc_call.
+Print Assumptions GirWasmBound.wbound_memfill.
+Print Assumptions GirWasmBound.wbound_block.
+Print Assumptions GirWasmBound.wbound_if.
+Print Assumptions GirWasmBound.wbound_clear.
 Print Assumptions GirWasmBound.wbound_loop_rank.
 Print Assumptions GirWasmBound.wasm_pages_cover_peak.
+Print Assumptions GirWasmBound.wasm_budget_pages_le.
 Print Assumptions GirWasmBound.state_wasm_bytes_sound.
 Print Assumptions GirWasmBound.input_wasm_bytes_sound.
+Print Assumptions GirWasmBound.derived_wasm_bytes_sound.
 Print Assumptions GirWasmBound.routed_wasm_mem_sound.
+Print Assumptions GirWasmBound.routed_wasm_full_footprint_sound.

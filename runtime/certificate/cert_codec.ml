@@ -220,3 +220,14 @@ let sx_live = function
         lv_deadline = sx_expr deadline; lv_trig = sx_name trig; lv_goals = list sx_goal goals;
         lv_persist = sx_cert persist; lv_due = sx_cert due }
   | _ -> fail "expected a liveness claim"
+
+let rlab_sx (l : C.rlab) = L [boolean l.C.lrow; seq boolean l.C.lcols]
+let sx_rlab = function
+  | L [r; cs] -> { C.lrow = bool r; lcols = list bool cs }
+  | _ -> fail "expected a relation flow label"
+let plab_sx (p : C.plab) = L [opt num p.C.pkey; seq (tup value_sx rlab_sx) p.C.pparts; rlab_sx p.C.pdef]
+let sx_plab = function
+  | L [k; ps; d] -> { C.pkey = option nat k; pparts = list (pair sx_value sx_rlab) ps; pdef = sx_rlab d }
+  | _ -> fail "expected a partitioned flow label"
+let labeling_sx = seq (tup name plab_sx)
+let sx_labeling = list (pair sx_name sx_plab)

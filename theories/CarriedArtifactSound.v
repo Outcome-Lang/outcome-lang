@@ -15,7 +15,7 @@
        properties, state and derived/output keys, and [answers] obligations. *)
 From Stdlib Require Import List Bool String ZArith NArith Sorting.Sorted.
 From Stdlib Require Import Strings.Byte.
-From OC Require Import Types Rules Safety Semantics Outcomes Props Temporal Static Answers
+From OC Require Import Types Rules Safety Semantics Outcomes Props Temporal Static Answers Flow
   GirGen GirCarried WasmSub WasmSubEncode WasmCodec GirWasm GirWasmTick GirWasmReclaim GirWasmExport GirWasmEntry
   GirWasmEndToEnd GirWasmEndToEndReclaim ArtifactTranslation.
 Import ListNotations.
@@ -230,4 +230,177 @@ Proof.
               Hwf Hok Hn Hdk Hsk Hans evs s0 s_end Hsv0 Hinv Hta)
     as [Htrace Hsv_end].
   exists s_end. split; [apply holds_ctop; exact Hholds_end | split; [exact Hsv_end | exact Htrace]].
+Qed.
+
+(** ** Multi-tick Wasm information-flow (egress confinement) and output-whitelist soundness *)
+
+Definition wasm_decoded_outs (k : gcodec) (evs : list (db * list (list (list value)))) : list db :=
+  map (fun e => facts_of (gk_outs k) (firstn (List.length (gk_outs k)) (snd e))) evs.
+
+Lemma ticks_agree_run : forall fuel p k s evs s_end,
+  ticks_agree fuel p k s evs s_end ->
+  Flow.run fuel p s (map fst evs) = Some (wasm_decoded_outs k evs, s_end).
+Proof.
+  intros fuel p k s evs. revert s.
+  induction evs as [|[inp rd] rest IH]; intros s s_end Hta; cbn [ticks_agree map fst snd wasm_decoded_outs Flow.run] in *.
+  - subst s_end. reflexivity.
+  - destruct Hta as (s' & out & Htick & Hout & _ & _ & Hrest).
+    rewrite Htick. rewrite (IH s' s_end Hrest). subst out. reflexivity.
+Qed.
+
+(** Every output fact decoded from any tick of a certified carried Wasm run
+    belongs to a relation declared with role [Output] in [p] (combined with
+    zero host imports in [WasmSub.wmodule], a certified module with no declared
+    egress output relation can never emit any egress fact). *)
+Theorem carried_artifact_declared_outputs :
+  forall fuel p rows k m bytes,
+    carried_artifact_translation_check fuel p rows k m bytes = true ->
+    wf_prog p = true ->
+    exists W,
+      reference_carried_program fuel p = Some W /\
+      wp_code W = k /\
+      wp_module W = m /\
+      encode m = Some bytes /\
+      forall ks kr evs s0 g0 m0 g' m',
+        find_export step_name (wm_exports m) = Some (EFunc ks) ->
+        find_export reclaim_name (wm_exports m) = Some (EFunc kr) ->
+        db_ok (decls p) s0 ->
+        Forall (fun e => db_ok (decls p) (fst e)) evs ->
+        holds W s0 g0 m0 ->
+        wasm_run_r W ks kr g0 m0 evs g' m' ->
+        Forall (fun out => Forall (fun f => has_role (decls p) Output f = true) out)
+          (wasm_decoded_outs k evs).
+Proof.
+  intros fuel p rows k m bytes Hcert Hwf.
+  destruct (carried_artifact_translation_program _ _ _ _ _ _ Hcert) as (W & Href & Hk & Hm & Henc).
+  exists W. split; [exact Href | split; [exact Hk | split; [exact Hm | split; [exact Henc |]]]].
+  intros ks kr evs s0 g0 m0 g' m' Eks Ekr Hs0 Hinv Hholds0 Hrun.
+  rewrite reference_carried_eq_ctop in Href. unfold option_map in Href.
+  destruct (wasm_compile_st_r fuel p) as [W0|] eqn:Hcr; [|discriminate].
+  injection Href as <-.
+  subst k m. cbn [with_ctop wp_module wp_code] in Eks, Ekr, Hholds0 |- *.
+  apply (find_export_app_back step_name "ctop"%string _ _ _ eq_refl) in Eks.
+  apply (find_export_app_back reclaim_name "ctop"%string _ _ _ eq_refl) in Ekr.
+  apply holds_ctop in Hholds0. apply wasm_run_r_ctop in Hrun.
+  destruct (wasm_run_sound_st_r fuel p W0 ks kr Hcr Eks Ekr evs s0 g0 m0 g' m' Hholds0 Hrun)
+    as (s_end & Hta & _).
+  clear Hcr Eks Ekr Hholds0 Hrun.
+  revert s0 Hs0 Hta. induction evs as [|[inp rd] rest IH]; intros s0 Hs0 Hta;
+    cbn [ticks_agree wasm_decoded_outs map] in *.
+  - constructor.
+  - inversion Hinv as [| ? ? Hinp Hrest_in]; subst. cbn [fst] in Hinp.
+    destruct Hta as (s' & out & Htick & Hout & _ & _ & Hrest).
+    destruct (tick_sound fuel p s0 inp s' out Hwf Hs0 Hinp Htick) as (Hs' & _ & _ & Hout_role).
+    constructor.
+    + subst out. apply Forall_forall. intros f Hf. exact (Hout_role f Hf).
+    + exact (IH Hrest_in s' Hs' Hrest).
+Qed.
+
+(** End-to-end multi-tick information-flow soundness for certified carried-state
+    WebAssembly artifacts: if the certificate passes translation checking and
+    [Flow.flow_check] accepts an egress sink [s] on columns [js], then for ANY
+    multi-tick Wasm execution of the certified binary from [init1] and ANY
+    multi-tick execution of a secret-equivalent program [p2] from [init2] on
+    input traces agreeing on the allowed public sources ([inputs_agree]), the
+    decoded Wasm outputs agree tick by tick on [(s, js)]. *)
+Theorem carried_artifact_flow_sound :
+  forall fuel1 fuel2 p1 p2 rows1 k1 m1 bytes1 init1 init2 lits keys parts rows colsrc L s js,
+    carried_artifact_translation_check fuel1 p1 rows1 k1 m1 bytes1 = true ->
+    wf_prog p1 = true ->
+    wf_prog p2 = true ->
+    flow_check lits keys parts rows colsrc L p1 init1 s js = true ->
+    prog_rel (lits_ok lits) p1 p2 = true ->
+    db_rel (lits_ok lits) init1 init2 = true ->
+    db_ok (decls p1) init1 ->
+    db_ok (decls p1) init2 ->
+    exists W1,
+      reference_carried_program fuel1 p1 = Some W1 /\
+      wp_code W1 = k1 /\
+      wp_module W1 = m1 /\
+      encode m1 = Some bytes1 /\
+      forall ks kr evs1 g0 m0 g' m' ins2 outs2 fin2,
+        find_export step_name (wm_exports m1) = Some (EFunc ks) ->
+        find_export reclaim_name (wm_exports m1) = Some (EFunc kr) ->
+        holds W1 init1 g0 m0 ->
+        wasm_run_r W1 ks kr g0 m0 evs1 g' m' ->
+        Forall (inputs_only (decls p1)) (map fst evs1) ->
+        Forall (inputs_only (decls p1)) ins2 ->
+        Forall2 (inputs_agree (decls p1) keys parts rows colsrc) (map fst evs1) ins2 ->
+        Flow.run fuel2 p2 init2 ins2 = Some (outs2, fin2) ->
+        Forall2 (sink_same s js) (wasm_decoded_outs k1 evs1) outs2.
+Proof.
+  intros fuel1 fuel2 p1 p2 rows1 k1 m1 bytes1 init1 init2 lits keys parts rows colsrc L s js
+    Hcert Hwf1 Hwf2 Hflow Hprel Hirel Hi1 Hi2.
+  destruct (carried_artifact_translation_program _ _ _ _ _ _ Hcert) as (W1 & Href & Hk & Hm & Henc).
+  exists W1. split; [exact Href | split; [exact Hk | split; [exact Hm | split; [exact Henc |]]]].
+  intros ks kr evs1 g0 m0 g' m' ins2 outs2 fin2 Eks Ekr Hholds0 Hrun Hin1 Hin2 Hag Hrun2.
+  rewrite reference_carried_eq_ctop in Href. unfold option_map in Href.
+  destruct (wasm_compile_st_r fuel1 p1) as [W0|] eqn:Hcr; [|discriminate].
+  injection Href as <-.
+  subst k1 m1. cbn [with_ctop wp_module wp_code] in Eks, Ekr, Hholds0 |- *.
+  apply (find_export_app_back step_name "ctop"%string _ _ _ eq_refl) in Eks.
+  apply (find_export_app_back reclaim_name "ctop"%string _ _ _ eq_refl) in Ekr.
+  apply holds_ctop in Hholds0. apply wasm_run_r_ctop in Hrun.
+  destruct (wasm_run_sound_st_r fuel1 p1 W0 ks kr Hcr Eks Ekr evs1 init1 g0 m0 g' m' Hholds0 Hrun)
+    as (s_end & Hta & _).
+  pose proof (ticks_agree_run fuel1 p1 (wp_code W0) init1 evs1 s_end Hta) as Hrun1.
+  exact (flow_check_sound lits keys parts rows colsrc L p1 p2 init1 init2 s js fuel1 fuel2
+           (map fst evs1) ins2 (wasm_decoded_outs (wp_code W0) evs1) outs2 s_end fin2
+           Hflow Hwf1 Hwf2 Hprel Hirel Hi1 Hi2 Hin1 Hin2 Hag Hrun1 Hrun2).
+Qed.
+
+(** Two certified carried-state Wasm binaries differing only in secret string
+    constants (or running on two traces differing only in secret inputs) produce
+    identical decoded egress outputs on [(s, js)] tick by tick. *)
+Theorem carried_artifact_flow_sound_both :
+  forall fuel1 fuel2 p1 p2 rows1 k1 m1 bytes1 rows2 k2 m2 bytes2 init1 init2 lits keys parts rows colsrc L s js,
+    carried_artifact_translation_check fuel1 p1 rows1 k1 m1 bytes1 = true ->
+    carried_artifact_translation_check fuel2 p2 rows2 k2 m2 bytes2 = true ->
+    wf_prog p1 = true ->
+    wf_prog p2 = true ->
+    flow_check lits keys parts rows colsrc L p1 init1 s js = true ->
+    prog_rel (lits_ok lits) p1 p2 = true ->
+    db_rel (lits_ok lits) init1 init2 = true ->
+    db_ok (decls p1) init1 ->
+    db_ok (decls p1) init2 ->
+    exists W1 W2,
+      reference_carried_program fuel1 p1 = Some W1 /\
+      reference_carried_program fuel2 p2 = Some W2 /\
+      wp_code W1 = k1 /\ wp_module W1 = m1 /\ encode m1 = Some bytes1 /\
+      wp_code W2 = k2 /\ wp_module W2 = m2 /\ encode m2 = Some bytes2 /\
+      forall ks1 kr1 ks2 kr2 evs1 evs2 g1 m01 g1' m1' g2 m02 g2' m2',
+        find_export step_name (wm_exports m1) = Some (EFunc ks1) ->
+        find_export reclaim_name (wm_exports m1) = Some (EFunc kr1) ->
+        find_export step_name (wm_exports m2) = Some (EFunc ks2) ->
+        find_export reclaim_name (wm_exports m2) = Some (EFunc kr2) ->
+        holds W1 init1 g1 m01 ->
+        holds W2 init2 g2 m02 ->
+        wasm_run_r W1 ks1 kr1 g1 m01 evs1 g1' m1' ->
+        wasm_run_r W2 ks2 kr2 g2 m02 evs2 g2' m2' ->
+        Forall (inputs_only (decls p1)) (map fst evs1) ->
+        Forall (inputs_only (decls p1)) (map fst evs2) ->
+        Forall2 (inputs_agree (decls p1) keys parts rows colsrc) (map fst evs1) (map fst evs2) ->
+        Forall2 (sink_same s js) (wasm_decoded_outs k1 evs1) (wasm_decoded_outs k2 evs2).
+Proof.
+  intros fuel1 fuel2 p1 p2 rows1 k1 m1 bytes1 rows2 k2 m2 bytes2 init1 init2 lits keys parts rows colsrc L s js
+    Hc1 Hc2 Hwf1 Hwf2 Hflow Hprel Hirel Hi1 Hi2.
+  destruct (carried_artifact_flow_sound fuel1 fuel2 p1 p2 rows1 k1 m1 bytes1 init1 init2 lits keys parts rows colsrc L s js
+              Hc1 Hwf1 Hwf2 Hflow Hprel Hirel Hi1 Hi2)
+    as (W1 & Href1 & Hk1 & Hm1 & Henc1 & Hfl).
+  destruct (carried_artifact_translation_program _ _ _ _ _ _ Hc2) as (W2 & Href2 & Hk2 & Hm2 & Henc2).
+  exists W1, W2. repeat (split; [assumption |]).
+  intros ks1 kr1 ks2 kr2 evs1 evs2 g1 m01 g1' m1' g2 m02 g2' m2'
+    Eks1 Ekr1 Eks2 Ekr2 Hh1 Hh2 Hr1 Hr2 Hin1 Hin2 Hag.
+  rewrite reference_carried_eq_ctop in Href2. unfold option_map in Href2.
+  destruct (wasm_compile_st_r fuel2 p2) as [W02|] eqn:Hcr2; [|discriminate].
+  injection Href2 as <-.
+  subst k2 m2. cbn [with_ctop wp_module wp_code] in Eks2, Ekr2, Hh2 |- *.
+  apply (find_export_app_back step_name "ctop"%string _ _ _ eq_refl) in Eks2.
+  apply (find_export_app_back reclaim_name "ctop"%string _ _ _ eq_refl) in Ekr2.
+  apply holds_ctop in Hh2. apply wasm_run_r_ctop in Hr2.
+  destruct (wasm_run_sound_st_r fuel2 p2 W02 ks2 kr2 Hcr2 Eks2 Ekr2 evs2 init2 g2 m02 g2' m2' Hh2 Hr2)
+    as (s_end2 & Hta2 & _).
+  pose proof (ticks_agree_run fuel2 p2 (wp_code W02) init2 evs2 s_end2 Hta2) as Hrun2.
+  exact (Hfl ks1 kr1 evs1 g1 m01 g1' m1' (map fst evs2) (wasm_decoded_outs (wp_code W02) evs2) s_end2
+           Eks1 Ekr1 Hh1 Hr1 Hin1 Hin2 Hag Hrun2).
 Qed.

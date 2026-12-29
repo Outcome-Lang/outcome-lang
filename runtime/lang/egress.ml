@@ -175,10 +175,23 @@ let allowed d (a : S.t) =
       | _ -> acc)
     a a
 
+(* A verified [Flow.flow_check] witness that an independent verifier
+   ([olverify]) can re-check directly without trusting the compiler. *)
+type verified_flow = {
+  vf_sink : C.rel;
+  vf_cols : int list;
+  vf_lits : string list;
+  vf_keys : (C.rel * int) list;
+  vf_parts : (C.rel * C.value) list;
+  vf_rows : (C.rel * C.value option) list;
+  vf_colsrc : ((C.rel * C.value option) * int) list;
+  vf_labeling : C.labeling;
+}
+
 (* The verified check for one set of allowed sources, and the columns [js]
    of the message [sink] that must be public. The names of the elements the
    sources name are public constants. *)
-let verified (prog : C.prog) (init : C.db) d (a : S.t) sink js =
+let verified_claim (prog : C.prog) (init : C.db) d (a : S.t) sink js : verified_flow option =
   let rows = List.filter_map (function Row (r, e) -> Some (r, e) | _ -> None) (S.elements a) in
   let colsrc =
     List.filter_map (function Col (r, e, i) -> Some ((r, e), i) | _ -> None) (S.elements a)
@@ -196,4 +209,11 @@ let verified (prog : C.prog) (init : C.db) d (a : S.t) sink js =
       { C.pkey = None; pparts = [];
         pdef = { C.lrow = S.subset (row_deps d r) a'; lcols = List.mapi (fun i _ -> S.subset (col_deps d r i) a') dcl.C.rcols } }
   in
-  C.flow_check lits d.el.keys d.el.parts rows colsrc (List.map (fun dcl -> (dcl.C.rname, lab dcl)) prog.C.decls) prog init sink js
+  let labeling = List.map (fun dcl -> (dcl.C.rname, lab dcl)) prog.C.decls in
+  if C.flow_check lits d.el.keys d.el.parts rows colsrc labeling prog init sink js then
+    Some { vf_sink = sink; vf_cols = js; vf_lits = lits; vf_keys = d.el.keys;
+           vf_parts = d.el.parts; vf_rows = rows; vf_colsrc = colsrc; vf_labeling = labeling }
+  else None
+
+let verified (prog : C.prog) (init : C.db) d (a : S.t) sink js =
+  verified_claim prog init d a sink js <> None

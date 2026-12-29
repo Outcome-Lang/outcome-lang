@@ -5,6 +5,30 @@ module C = Compiler_check_core
 module S = Cert_codec
 open Olart
 
+type flow_claim = {
+  fl_sink : C.rel;
+  fl_cols : int list;
+  fl_lits : string list;
+  fl_keys : (C.rel * int) list;
+  fl_parts : (C.rel * C.value) list;
+  fl_rows : (C.rel * C.value option) list;
+  fl_colsrc : ((C.rel * C.value option) * int) list;
+  fl_labeling : C.labeling;
+}
+
+type egress_header = {
+  eh_name : string;
+  eh_parts : (string * bool) list;
+}
+
+type egress_decl = {
+  eg_rel : C.rel;
+  eg_method : string;
+  eg_url : string;
+  eg_headers : egress_header list;
+  eg_stream : string option;
+}
+
 type claims = {
   program : C.prog;
   initial : C.db;
@@ -15,6 +39,8 @@ type claims = {
   derived_keys : (C.rel * int list) list;
   answers : ((C.rel * int) * (C.rel * int) list) list;
   lives : C.live list;
+  flows : flow_claim list;
+  egress : egress_decl list;
 }
 
 type limits = Sandbox_budget.limits = { in_facts : int; st_facts : int; vsize : int; int_max : int }
@@ -22,17 +48,28 @@ type limits = Sandbox_budget.limits = { in_facts : int; st_facts : int; vsize : 
 (* A sandbox budget is a CLAIM the verifier recomputes; like every other part
    of a certificate it is untrusted evidence. [caps] are the program's state
    limits ([limit r n.]): the bound assumes them, so a host must enforce them
-   on every commit. [memory] is a requested ceiling for the instance's linear
-   memory in bytes; a host enforces it, the verifier only bounds it. *)
+   on every commit. [wasm_peak_bytes] and [wasm_instrs] are recomputed via
+   [GirWasmBound]; [memory] is a linear-memory ceiling that must cover
+   [wasm_peak_bytes] and fit within the verifier's [memory_limit]. *)
 type budget = {
   limits : limits;
   caps : (C.rel * int) list;
   tick_cost : Big_int_Z.big_int;
+  wasm_peak_bytes : Big_int_Z.big_int;
+  wasm_instrs : Big_int_Z.big_int;
   memory : int;
 }
 
-(* What the verifying party admits: its own limits, never the upload's. *)
-type policy = { p_limits : limits; tick_limit : Big_int_Z.big_int; memory_limit : int }
+(* What the verifying party admits: its own limits and egress/secret allowlist,
+   never taken from an upload. *)
+type policy = {
+  p_limits : limits;
+  tick_limit : Big_int_Z.big_int;
+  memory_limit : int;
+  wasm_instr_limit : Big_int_Z.big_int option;
+  allowed_egress : string list;
+  allowed_secrets : (string * string) list;
+}
 
 type verified = {
   claims : claims;
@@ -54,18 +91,96 @@ let hash s = Digestif.SHA256.(to_hex (digest_string s))
 let identity = Artifact_identity.value
 let max_artifact_bytes = 64 * 1024 * 1024
 
+let valid_method = function
+  | "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" -> true
+  | _ -> false
+
+let valid_secret_name s =
+  s <> "" && String.length s <= 128 &&
+  String.for_all (fun c -> c = '_' || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) s
+
+let valid_header_name s =
+  s <> "" && String.length s <= 256 &&
+  String.for_all (fun c -> let k = Char.code c in k > 32 && k < 127 && c <> ':') s
+
+let egress_host url =
+  let has_ctrl s =
+    let rec go i = i < String.length s && (let c = Char.code s.[i] in c <= 32 || c >= 127 || go (i + 1)) in
+    go 0
+  in
+  if String.length url > 2048 || has_ctrl url then Error "invalid egress URL"
+  else
+    let rest =
+      if String.starts_with ~prefix:"https://" url then Some (true, String.sub url 8 (String.length url - 8))
+      else if String.starts_with ~prefix:"http://" url then Some (false, String.sub url 7 (String.length url - 7))
+      else None
+    in
+    match rest with
+    | None -> Error "egress URL must use http:// or https://"
+    | Some (is_https, after) ->
+        let stop =
+          List.fold_left (fun s c -> match String.index_opt after c with Some j when j < s -> j | _ -> s)
+            (String.length after) [ '/'; '?'; '#' ]
+        in
+        let auth = String.sub after 0 stop in
+        if auth = "" || String.contains auth '@' then Error "invalid egress URL authority"
+        else Ok (is_https, String.lowercase_ascii auth)
+
+let is_loopback_host h =
+  h = "localhost" || String.starts_with ~prefix:"localhost:" h ||
+  h = "127.0.0.1" || String.starts_with ~prefix:"127.0.0.1:" h ||
+  h = "[::1]" || String.starts_with ~prefix:"[::1]:" h
+
+let egress_secrets (e : egress_decl) =
+  List.sort_uniq compare
+    (List.concat_map (fun h -> List.filter_map (fun (s, is_sec) -> if is_sec then Some s else None) h.eh_parts) e.eg_headers)
+
+let flow_sx (f : flow_claim) = L [
+  name f.fl_sink; S.seq S.num f.fl_cols; S.seq name f.fl_lits;
+  S.seq (S.tup name S.num) f.fl_keys;
+  S.seq (S.tup name value_sx) f.fl_parts;
+  S.seq (S.tup name (S.opt value_sx)) f.fl_rows;
+  S.seq (S.tup (S.tup name (S.opt value_sx)) S.num) f.fl_colsrc;
+  S.labeling_sx f.fl_labeling ]
+
+let sx_flow = function
+  | L [sink; cols; lits; keys; parts; rows; colsrc; lab] -> {
+      fl_sink = S.sx_name sink; fl_cols = S.list S.nat cols; fl_lits = S.list S.sx_name lits;
+      fl_keys = S.list (S.pair S.sx_name S.nat) keys;
+      fl_parts = S.list (S.pair S.sx_name S.sx_value) parts;
+      fl_rows = S.list (S.pair S.sx_name (S.option S.sx_value)) rows;
+      fl_colsrc = S.list (S.pair (S.pair S.sx_name (S.option S.sx_value)) S.nat) colsrc;
+      fl_labeling = S.sx_labeling lab }
+  | _ -> S.fail "expected an information-flow claim"
+
+let header_sx (h : egress_header) = L [name h.eh_name; S.seq (S.tup name S.boolean) h.eh_parts]
+let sx_header = function
+  | L [n; ps] -> { eh_name = S.sx_name n; eh_parts = S.list (S.pair S.sx_name S.bool) ps }
+  | _ -> S.fail "expected an egress header"
+
+let egress_sx (e : egress_decl) = L [
+  name e.eg_rel; name e.eg_method; name e.eg_url;
+  S.seq header_sx e.eg_headers; S.opt name e.eg_stream ]
+let sx_egress = function
+  | L [r; m; u; hs; st] -> {
+      eg_rel = S.sx_name r; eg_method = S.sx_name m; eg_url = S.sx_name u;
+      eg_headers = S.list sx_header hs; eg_stream = S.option S.sx_name st }
+  | _ -> S.fail "expected an egress declaration"
+
 let claims_sx c = L [
   S.prog_sx c.program; S.seq fact_sx c.initial;
   S.seq prop_sx c.properties; S.seq prop_sx c.next_properties;
   S.keys_sx c.input_keys; S.keys_sx c.state_keys; S.keys_sx c.derived_keys;
-  S.answers_sx c.answers; S.seq S.live_sx c.lives ]
+  S.answers_sx c.answers; S.seq S.live_sx c.lives;
+  S.seq flow_sx c.flows; S.seq egress_sx c.egress ]
 
 let sx_claims = function
-  | L [p; init; props; next; ik; sk; dk; ans; lives] -> {
+  | L [p; init; props; next; ik; sk; dk; ans; lives; flows; egress] -> {
       program = S.sx_prog p; initial = S.list S.sx_fact init;
       properties = S.list S.sx_prop props; next_properties = S.list S.sx_prop next;
       input_keys = S.sx_keys ik; state_keys = S.sx_keys sk;
-      derived_keys = S.sx_keys dk; answers = S.sx_answers ans; lives = S.list S.sx_live lives }
+      derived_keys = S.sx_keys dk; answers = S.sx_answers ans; lives = S.list S.sx_live lives;
+      flows = S.list sx_flow flows; egress = S.list sx_egress egress }
   | _ -> S.fail "expected certificate claims"
 
 let page = 65536
@@ -81,16 +196,16 @@ let int_sx n = A (string_of_int n)
 let caps_sx caps = S.seq (S.tup name int_sx) caps
 let budget_sx = function
   | None -> A "unbudgeted"
-  | Some b -> L [A "sandbox-http-1";
+  | Some b -> L [A "sandbox-http-2";
       L [int_sx b.limits.in_facts; int_sx b.limits.st_facts; int_sx b.limits.vsize; int_sx b.limits.int_max];
-      caps_sx b.caps; big_sx b.tick_cost; int_sx b.memory]
+      caps_sx b.caps; big_sx b.tick_cost; big_sx b.wasm_peak_bytes; big_sx b.wasm_instrs; int_sx b.memory]
 let sx_budget = function
   | A "unbudgeted" -> None
-  | L [A "sandbox-http-1"; L [i; s; v; m]; caps; w; memory] ->
+  | L [A "sandbox-http-2"; L [i; s; v; m]; caps; w; peak; instrs; memory] ->
       let caps = S.list (S.pair sx_name small) caps in
       require (List.length caps <= 4096) "too many state limits";
       Some { limits = { in_facts = small i; st_facts = small s; vsize = small v; int_max = small m };
-             caps; tick_cost = big w; memory = small memory }
+             caps; tick_cost = big w; wasm_peak_bytes = big peak; wasm_instrs = big instrs; memory = small memory }
   | _ -> S.fail "expected a sandbox budget"
 
 (* This digest is the pin for an approved program AND its complete contract.
@@ -150,7 +265,54 @@ let check_claims c =
     "state-key certificate rejected";
   require (C.answers_ok p c.properties c.answers) "answers certificate rejected";
   require (List.for_all (C.live_ok p.C.decls c.properties p) c.lives)
-    "liveness certificate rejected"
+    "liveness certificate rejected";
+  (* Information-flow claims verified directly by extracted [Flow.flow_check]. *)
+  require (List.length c.flows <= 4096) "too many information-flow claims";
+  List.iter (fun fl ->
+    let arity = match C.cols p.C.decls fl.fl_sink with
+      | Some cols -> List.length cols
+      | None -> reject "information-flow claim names an undeclared relation" in
+    require (List.for_all (fun j -> j >= 0 && j < arity) fl.fl_cols)
+      "information-flow column out of range";
+    require (List.length fl.fl_lits <= 4096 && List.length fl.fl_keys <= 4096 &&
+             List.length fl.fl_parts <= 4096 && List.length fl.fl_rows <= 4096 &&
+             List.length fl.fl_colsrc <= 4096 && List.length fl.fl_labeling <= 4096)
+      "information-flow claim exceeds structural limits";
+    require (C.flow_check fl.fl_lits fl.fl_keys fl.fl_parts fl.fl_rows fl.fl_colsrc
+               fl.fl_labeling p c.initial fl.fl_sink fl.fl_cols)
+      "information-flow certificate rejected") c.flows;
+  (* Egress declarations: every outbound network relation must be a declared
+     Output with a valid URL/method/headers AND a verified [Flow.flow_check]
+     claim covering every column it emits. *)
+  require (List.length c.egress <= 256) "too many egress declarations";
+  require (List.length (List.sort_uniq compare (List.map (fun e -> e.eg_rel) c.egress)) = List.length c.egress)
+    "duplicate egress declaration";
+  let flow_covers rel =
+    match C.cols p.C.decls rel with
+    | None -> false
+    | Some cols ->
+        let n = List.length cols in
+        List.exists (fun fl ->
+          fl.fl_sink = rel && List.for_all (fun j -> List.mem j fl.fl_cols) (List.init n Fun.id)) c.flows
+  in
+  List.iter (fun eg ->
+    require (valid_method eg.eg_method) "invalid egress HTTP method";
+    (match egress_host eg.eg_url with Ok _ -> () | Error e -> reject e);
+    require (role p eg.eg_rel = Some C.Output) "egress relation is not a declared output";
+    require (List.length eg.eg_headers <= 64) "too many egress headers";
+    List.iter (fun h ->
+      require (valid_header_name h.eh_name) "invalid egress header name";
+      require (List.length h.eh_parts <= 64) "egress header has too many parts";
+      List.iter (fun (s, is_sec) ->
+        if is_sec then require (valid_secret_name s) "invalid egress secret name") h.eh_parts) eg.eg_headers;
+    (match eg.eg_stream with None | Some ("sse" | "lines") -> () | _ -> reject "invalid egress stream mode");
+    require (flow_covers eg.eg_rel) "egress relation lacks a verified information-flow proof covering all columns";
+    (match eg.eg_stream with
+     | Some _ ->
+         let stop = eg.eg_rel ^ "_stop" in
+         require (role p stop = Some C.Output) "streamed egress stop relation is not a declared output";
+         require (flow_covers stop) "streamed egress stop relation lacks a verified information-flow proof"
+     | None -> ())) c.egress
 
 let protect f =
   try Ok (f ()) with
@@ -185,6 +347,10 @@ let check_evidence steps c evidence = with_budget steps (fun () ->
   require (count <= steps) "refutation evidence exceeds verification budget";
   Ol_proof_hints.check evidence (fun () -> check_claims c))
 
+let egress_output_rels c =
+  List.concat_map (fun eg ->
+    eg.eg_rel :: match eg.eg_stream with Some _ -> [eg.eg_rel ^ "_stop"] | None -> []) c.egress
+
 (* The budget is recomputed, never believed: the cost analysis is the same
    deterministic extracted computation the sandbox host runs at admission
    (Olart.Sandbox_budget.prepare), over the certificate's own checked program,
@@ -200,33 +366,66 @@ let check_budget c b =
     "invalid state limit claim";
   require (b.memory > 0 && b.memory mod page = 0 && b.memory <= max_memory)
     "sandbox memory claim must be whole 64 KiB pages, at most 4 GiB";
-  Option.iter reject (Sandbox_budget.http_profile_error p);
+  Option.iter reject (Sandbox_budget.http_profile_error ~extra_outputs:(egress_output_rels c) p);
   match Sandbox_budget.prepare ~prog:p ~props:c.properties ~state_keys:c.state_keys ~caps:b.caps b.limits with
   | Error e -> reject ("sandbox budget rejected: " ^ e)
   | Ok plan ->
       require (Big_int_Z.le_big_int plan.Sandbox_budget.w b.tick_cost)
         "claimed tick cost is below the checked bound";
+      require (Big_int_Z.le_big_int plan.Sandbox_budget.wasm_peak_bytes b.wasm_peak_bytes)
+        "claimed Wasm peak memory is below the checked bound";
+      require (Big_int_Z.le_big_int b.wasm_peak_bytes (Big_int_Z.big_int_of_int b.memory))
+        "claimed memory ceiling is below the checked Wasm peak footprint";
+      require (Big_int_Z.le_big_int plan.Sandbox_budget.wasm_instrs b.wasm_instrs)
+        "claimed Wasm instruction budget is below the checked bound";
       require (C.state_okb plan.cp plan.keys plan.lims plan.caps plan.sg c.initial)
         "initial state exceeds the sandbox quota";
       plan
 
-let check_policy policy budget =
-  match policy, budget with
-  | None, _ -> ()
-  | Some _, None -> reject "certificate carries no sandbox budget"
-  | Some pol, Some b ->
-      require (b.limits = pol.p_limits) "sandbox limits differ from the admission profile";
-      require (Big_int_Z.le_big_int b.tick_cost pol.tick_limit) "claimed tick cost exceeds the admission tick limit";
-      require (b.memory <= pol.memory_limit) "claimed memory exceeds the admission memory limit"
+let check_policy policy c budget =
+  match policy with
+  | None -> ()
+  | Some pol ->
+      let allowed_hosts = List.map String.lowercase_ascii pol.allowed_egress in
+      let allowed_secs = List.map (fun (k, h) -> (k, String.lowercase_ascii h)) pol.allowed_secrets in
+      List.iter (fun eg ->
+        let is_https, host = match egress_host eg.eg_url with Ok x -> x | Error e -> reject e in
+        require (List.mem host allowed_hosts)
+          (Printf.sprintf "egress host %s is not permitted by verifier policy" host);
+        List.iter (fun k ->
+          require (is_https || is_loopback_host host)
+            (Printf.sprintf "secret %s requires https:// for non-loopback host %s" k host);
+          require (List.mem (k, host) allowed_secs)
+            (Printf.sprintf "secret %s for host %s is not permitted by verifier policy" k host))
+          (egress_secrets eg)) c.egress;
+      match budget with
+      | None -> reject "certificate carries no sandbox budget"
+      | Some b ->
+          require (b.limits = pol.p_limits) "sandbox limits differ from the admission profile";
+          require (Big_int_Z.le_big_int b.tick_cost pol.tick_limit)
+            "claimed tick cost exceeds the admission tick limit";
+          require (b.memory <= pol.memory_limit)
+            "claimed memory exceeds the admission memory limit";
+          require (Big_int_Z.le_big_int b.wasm_peak_bytes (Big_int_Z.big_int_of_int pol.memory_limit))
+            "checked Wasm peak memory exceeds the admission memory limit";
+          Option.iter (fun lim ->
+            require (Big_int_Z.le_big_int b.wasm_instrs lim)
+              "claimed Wasm instruction budget exceeds the admission instruction limit")
+            pol.wasm_instr_limit
 
 (* The exact bound for [c] under [limits]: what an issuer claims. *)
 let budget_of c ~limits ~caps ~memory = protect (fun () ->
-  let draft = { limits; caps; tick_cost = Big_int_Z.zero_big_int; memory } in
   match Sandbox_budget.prepare ~prog:c.program ~props:c.properties ~state_keys:c.state_keys ~caps limits with
   | Error e -> reject ("sandbox budget rejected: " ^ e)
-  | Ok plan -> { draft with tick_cost = plan.Sandbox_budget.w })
+  | Ok plan ->
+      require (Big_int_Z.le_big_int plan.Sandbox_budget.wasm_peak_bytes (Big_int_Z.big_int_of_int memory))
+        (Printf.sprintf "checked Wasm peak memory (%s bytes) exceeds memory ceiling (%d bytes)"
+           (Big_int_Z.string_of_big_int plan.Sandbox_budget.wasm_peak_bytes) memory);
+      { limits; caps; tick_cost = plan.Sandbox_budget.w;
+        wasm_peak_bytes = plan.Sandbox_budget.wasm_peak_bytes;
+        wasm_instrs = plan.Sandbox_budget.wasm_instrs; memory })
 
-let version = "ol-artifact-certificate-5"
+let version = "ol-artifact-certificate-6"
 
 let verify ?(steps = 1_000_000) ?expected_contract ?policy ~artifact ~certificate () = protect (fun () ->
   require (String.length artifact <= max_artifact_bytes) "WASM artifact exceeds 64 MiB";
@@ -241,8 +440,8 @@ let verify ?(steps = 1_000_000) ?expected_contract ?policy ~artifact ~certificat
   require (String.length digest = 64 && digest = hash artifact) "WASM artifact hash mismatch";
   let contract = contract_hash ?budget c in
   Option.iter (fun wanted -> require (wanted = contract) "approved program/contract mismatch") expected_contract;
-  (* Cheap refusals first: the verifier's own limits are not the upload's. *)
-  check_policy policy budget;
+  (* Cheap refusals first: the verifier's own limits and egress allowlist are not the upload's. *)
+  check_policy policy c budget;
   check_evidence steps c evidence;
   let k = Compiler_certificate.verify ~steps ~program:c.program ~artifact translation in
   let plan = Option.map (check_budget c) budget in
@@ -277,6 +476,7 @@ let state_relations v = v.states
 let codec v = v.codec
 let claims v = v.claims
 let budget v = v.budget
+let plan v = v.plan
 
 (* The host must satisfy these premises on EVERY invocation. A proof about
    constrained inputs is not authority to drop those constraints at runtime. *)
@@ -307,27 +507,31 @@ let write ~path (v, certificate) =
   write_atomic path v.bytes;
   write_atomic (path ^ ".olcert") certificate
 
-let budget_report plan = function
+let budget_report c plan = function
   | None -> "no sandbox budget: resource admission is entirely separate\n"
   | Some b ->
-      let wasm_line =
-        match plan with
-        | Some p ->
-            Printf.sprintf "wasm static bounds (GirWasmBound): peak linear memory %s bytes (%s x 64 KiB pages); instruction budget %s / tick\n"
-              (Big_int_Z.string_of_big_int p.Sandbox_budget.wasm_peak_bytes)
-              (Big_int_Z.string_of_big_int p.Sandbox_budget.wasm_pages)
-              (Big_int_Z.string_of_big_int p.Sandbox_budget.wasm_instrs)
-        | None -> ""
+      let pages = match plan with Some p -> p.Sandbox_budget.wasm_pages
+        | None -> Big_int_Z.div_big_int (Big_int_Z.add_big_int b.wasm_peak_bytes (Big_int_Z.big_int_of_int (page - 1))) (Big_int_Z.big_int_of_int page) in
+      let profile_line =
+        match c.egress with
+        | [] -> "HTTP-only profile (zero egress); the host must still enforce these limits on every input and commit\n"
+        | es ->
+            let hosts = List.sort_uniq compare (List.filter_map (fun e -> match egress_host e.eg_url with Ok (_, h) -> Some h | Error _ -> None) es) in
+            Printf.sprintf "HTTP+egress profile (declared hosts: %s); the host must enforce URLs, secrets, and limits on every tick\n"
+              (String.concat ", " hosts)
       in
       Printf.sprintf
-        "sandbox budget checked: tick cost at most %s reference steps; memory %d bytes; for %d input facts, %d state facts, values of size %d, integers of at most %d; %d state limits\n%sHTTP-only profile; the host must still enforce these limits on every input and commit\n"
+        "sandbox budget checked: tick cost at most %s reference steps; memory ceiling %d bytes; for %d input facts, %d state facts, values of size %d, integers of at most %d; %d state limits\nwasm static bounds (GirWasmBound): peak linear memory %s bytes (%s x 64 KiB pages); instruction budget %s / tick\n%s"
         (Big_int_Z.string_of_big_int b.tick_cost) b.memory b.limits.in_facts b.limits.st_facts b.limits.vsize
-        b.limits.int_max (List.length b.caps) wasm_line
+        b.limits.int_max (List.length b.caps)
+        (Big_int_Z.string_of_big_int b.wasm_peak_bytes) (Big_int_Z.string_of_big_int pages)
+        (Big_int_Z.string_of_big_int b.wasm_instrs) profile_line
 
-let report v = (fun main -> main ^ budget_report v.plan v.budget) @@ Printf.sprintf
-  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates\nrefutation and carried compiler equations checked; complete cross-tick WASM bytes (load/step/dump/reclaim) matched\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; host effects and resource admission are separate\n"
+let report v = (fun main -> main ^ budget_report v.claims v.plan v.budget) @@ Printf.sprintf
+  "verified WASM artifact %s\nprogram/contract %s\n%d properties, %d next properties, %d keys, %d answers, %d liveness certificates, %d flow proofs, %d egress declarations\nrefutation, information-flow, and carried compiler equations checked; complete cross-tick WASM bytes (load/step/dump/reclaim) matched\ninput premises: %d properties, %d keys; enforce them on every call\nprofile %s; fuel %d; zero Wasm host imports\n"
   v.digest v.contract (List.length v.claims.properties) (List.length v.claims.next_properties)
   (List.length v.claims.state_keys + List.length v.claims.derived_keys)
   (List.length v.claims.answers) (List.length v.claims.lives)
+  (List.length v.claims.flows) (List.length v.claims.egress)
   (List.length (List.filter (fun (r,_) -> role v.claims.program r = Some C.Input) v.claims.properties))
   (List.length v.claims.input_keys) Cert_profile.profile Cert_profile.fuel

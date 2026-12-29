@@ -885,7 +885,7 @@ let () =
   (* Normalize CLI arguments so flags may appear before or after FILE on
      single-file / two-file subcommands (`ol check --strict app.ol`, etc.). *)
   let val_taking_flags =
-    [ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb";
+    [ "--check-budget"; "--secret"; "--allow-secret"; "--allow-egress"; "--proof-secs"; "--check-secs"; "--check-mb";
       "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit";
       "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib"; "--memory-limit-mib";
       "--port"; "--db"; "--record"; "--workers"; "--bind"; "--host"; "--hosts";
@@ -1087,7 +1087,7 @@ let () =
   | _ :: "check" :: file :: rest ->
       validate_flags ~cmd:"ol check"
         ~bool_flags:[ "--strict"; "--strict-bounds"; "--check-overflow"; "--fix"; "--allow-narrowing"; "--stopgap"; "--fresh"; "--sandbox"; "--deterministic"; "--show-core"; "--report"; "--bounds"; "--tick-bound"; "--admission"; "--json"; "--profile" ]
-        ~val_flags:[ "--check-budget"; "--secret"; "--proof-secs"; "--check-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
+        ~val_flags:[ "--check-budget"; "--secret"; "--allow-secret"; "--allow-egress"; "--proof-secs"; "--check-secs"; "--check-mb"; "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit"; "--emit-admitted"; "--expect-contract"; "--claim-tick-cost"; "--memory-mib" ]
         rest;
       Genwasm.with_admission_gc (fun () ->
       let p = compile file in
@@ -1150,7 +1150,8 @@ let () =
       validate_flags ~cmd:"ol gen wasm"
         ~bool_flags:[ "--strict"; "--strict-bounds"; "--check-overflow"; "--sandbox"; "--fresh"; "--deterministic"; "--fix"; "--allow-narrowing"; "--stopgap"; "--bounds"; "--tick-bound" ]
         ~val_flags:[ "--memory-mib"; "--check-budget"; "--proof-secs"; "--check-secs"; "--check-mb";
-                     "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit" ]
+                     "--state-facts"; "--input-facts"; "--value-size"; "--int-max"; "--tick-limit"; "--wasm-instr-limit";
+                     "--allow-egress"; "--allow-secret"; "--secret" ]
         flag_args;
       (* A fixed proved-library cross-tick profile and an independently checked sidecar. *)
       let p = compile file in
@@ -1330,7 +1331,7 @@ let () =
       let max_memory = Option.map (fun (_,_,_,m) -> m) cached in
       let rec opts port db = function
         | ("--strict" | "--strict-bounds" | "--check-overflow" | "--fix" | "--allow-narrowing" | "--stopgap" | "--fresh" | "--sandbox" | "--deterministic" | "--metrics" | "--bounds" | "--allow-cross-origin-post" | "--accept-db-loss") :: r -> opts port db r
-        | ("--admitted" | "--cert" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--wasm-instr-limit") :: _ :: r ->
+        | ("--admitted" | "--cert" | "--bind" | "--host" | "--hosts" | "--tls-cert" | "--tls-key" | "--check-budget" | "--secret" | "--allow-secret" | "--allow-egress" | "--proof-secs" | "--check-secs" | "--check-mb" | "--remote-workers" | "--worker-key" | "--state-facts" | "--input-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--wasm-instr-limit") :: _ :: r ->
             opts port db r
         | "--port" :: n :: r -> opts (parse_int_flag "--port" n) db r
         | "--db" :: f :: r -> opts port (Some f) r
@@ -1369,7 +1370,7 @@ let () =
          (match arg "--cert" rest with
           | Some cert_wasm ->
               if not (List.mem "--strict" rest) then (prerr_endline "--cert requires --strict"; exit 2);
-              Certify.load_certified ~file ~artifact_path:cert_wasm ?max_memory p
+              Certify.load_certified ~file ~artifact_path:cert_wasm ~args:rest ?max_memory p
           | None ->
               Genwasm.register ?cache_dir:(artifact rest) ?max_memory ~fuel:(Server.fuel ()) p);
          Deadline.stop ();

@@ -2,13 +2,27 @@
    compiler's proposed claims; Artifact_certificate checks them independently.
 
    With --sandbox it also gathers the sandbox budget (the limits given on the
-   command line, the program's state limits, the tick bound and a memory
-   ceiling) and refuses what the HTTP instance host would refuse at wake, so
-   one client command answers "would this be admitted?". The platform never
-   believes the answer: [admission] recomputes all of it from the source. *)
+   command line, the program's state limits, the tick bound, Wasm peak linear
+   memory, Wasm instruction budget, and a memory ceiling) and refuses what the
+   HTTP instance host would refuse at wake, so one client command answers
+   "would this be admitted?". The platform never believes the answer:
+   [admission] recomputes all of it from the source. *)
 open Olc [@@warning "-33"]
 module C = Oc_core
 module A = Artifact_certificate
+
+let egress_of_net (n : Elab.net_info) : A.egress_decl =
+  let header (name, parts) =
+    { A.eh_name = name;
+      eh_parts = List.map (function Ast.NLit s -> (s, false) | Ast.NSecret k -> (k, true)) parts }
+  in
+  { A.eg_rel = n.Elab.net_name; eg_method = n.Elab.net_method; eg_url = n.Elab.net_url;
+    eg_headers = List.map header n.Elab.net_headers; eg_stream = n.Elab.net_stream }
+
+let flow_of_vf (vf : Egress.verified_flow) : A.flow_claim =
+  { A.fl_sink = vf.Egress.vf_sink; fl_cols = vf.Egress.vf_cols; fl_lits = vf.Egress.vf_lits;
+    fl_keys = vf.Egress.vf_keys; fl_parts = vf.Egress.vf_parts; fl_rows = vf.Egress.vf_rows;
+    fl_colsrc = vf.Egress.vf_colsrc; fl_labeling = vf.Egress.vf_labeling }
 
 let claims (p : Elab.program) : A.claims =
   if p.Elab.keys <> [] || p.Elab.answers <> [] then
@@ -19,10 +33,23 @@ let claims (p : Elab.program) : A.claims =
   { A.program = p.Elab.prog; initial = p.Elab.init;
     properties = p.Elab.props; next_properties = List.map snd cs.Elab.cs_next;
     input_keys = cs.Elab.cs_input_keys; state_keys; derived_keys;
-    answers = cs.Elab.cs_answers; lives = List.map snd cs.Elab.cs_lives }
+    answers = cs.Elab.cs_answers; lives = List.map snd cs.Elab.cs_lives;
+    flows = List.map flow_of_vf cs.Elab.cs_flows;
+    egress = List.map egress_of_net p.Elab.nets }
 
 let mib = 1024 * 1024
 let rec flag name = function k :: v :: _ when k = name -> Some v | _ :: r -> flag name r | [] -> None
+let rec flags name = function k :: v :: r when k = name -> v :: flags name r | _ :: r -> flags name r | [] -> []
+
+let parse_secret_grant s =
+  match String.index_opt s '=' with
+  | Some i when i > 0 && i + 1 < String.length s ->
+      (String.sub s 0 i, String.lowercase_ascii (String.sub s (i + 1) (String.length s - i - 1)))
+  | _ -> failwith "--allow-secret / --secret takes NAME=HOST"
+
+let allowed_egress_of args = List.map String.lowercase_ascii (flags "--allow-egress" args)
+let allowed_secrets_of args =
+  List.map parse_secret_grant (flags "--allow-secret" args @ flags "--secret" args)
 
 let limits () : A.limits =
   match !Server.sandbox_limits with
@@ -43,15 +70,34 @@ let big_arg name s =
   then Big_int_Z.big_int_of_string s
   else failwith (name ^ " takes a nonnegative whole number")
 
+let extra_egress_outputs (p : Elab.program) =
+  List.concat_map (fun (n : Elab.net_info) ->
+    n.Elab.net_name :: match n.Elab.net_stream with Some _ -> [n.Elab.net_name ^ "_stop"] | None -> []) p.Elab.nets
+
 (* What Instance.create and the instance host refuse when a deployment wakes.
    Refusing it here makes admission, and a client's check before upload, say
-   no instead of admitting a program that can never start. *)
-let instance_profile (p : Elab.program) =
-  if p.Elab.externs <> [] || p.Elab.widgets <> [] || p.Elab.contracts <> [] || p.Elab.client_file <> None then
-    failwith "native effects, network contracts and browser connections are outside the HTTP sandbox profile";
+   no instead of admitting a program that can never start. When [allowed_egress]
+   explicitly permits every declared [to net] host (and [allowed_secrets]
+   permits every declared header secret), certified outbound [to net] relations
+   are accepted. *)
+let instance_profile ?(allowed_egress = []) ?(allowed_secrets = []) (p : Elab.program) =
+  let non_net_externs = List.filter (fun (n, _) -> n <> "%net") p.Elab.externs in
+  if non_net_externs <> [] || p.Elab.widgets <> [] || p.Elab.contracts <> [] || p.Elab.client_file <> None then
+    failwith "native effects, port contracts and browser connections are outside the HTTP sandbox profile";
+  List.iter (fun (n : Elab.net_info) ->
+    let host = Elab.url_host n.Elab.net_url in
+    if not (List.mem host allowed_egress) then
+      failwith (Printf.sprintf "network egress to %s is outside the HTTP sandbox profile (pass --allow-egress %s to certify it)" host host);
+    List.iter (fun (_, parts) ->
+      List.iter (function
+        | Ast.NLit _ -> ()
+        | Ast.NSecret k ->
+            if not (List.mem (k, host) allowed_secrets) then
+              failwith (Printf.sprintf "secret %s for %s is not granted (pass --allow-secret %s=%s)" k host k host))
+        parts) n.Elab.net_headers) p.Elab.nets;
   if p.Elab.keys <> [] || p.Elab.answers <> [] || p.Elab.div_report <> [] then
     failwith "a sandboxed program must pass --strict (every outcome proved, no division that may be by 0)";
-  Option.iter failwith (Olart.Sandbox_budget.http_profile_error p.Elab.prog)
+  Option.iter failwith (Olart.Sandbox_budget.http_profile_error ~extra_outputs:(extra_egress_outputs p) p.Elab.prog)
 
 let caps (p : Elab.program) = List.sort compare p.Elab.caps
 
@@ -70,7 +116,9 @@ let build ~file ~out ~args p =
     let budget =
       if not !Elab.sandbox then None
       else begin
-        instance_profile p;
+        let allowed_egress = allowed_egress_of args in
+        let allowed_secrets = allowed_secrets_of args in
+        instance_profile ~allowed_egress ~allowed_secrets p;
         Server.check_platform p;
         let memory = memory_arg "--memory-mib" args in
         match A.budget_of c ~limits:(limits ()) ~caps:(caps p) ~memory with
@@ -79,6 +127,11 @@ let build ~file ~out ~args p =
             if Big_int_Z.gt_big_int b.A.tick_cost (Big_int_Z.big_int_of_int !Server.tick_limit) then
               failwith (Printf.sprintf "sandbox budget rejected: tick cost %s is more than the tick limit %d"
                 (Big_int_Z.string_of_big_int b.A.tick_cost) !Server.tick_limit);
+            (match !Server.wasm_instr_limit with
+             | Some lim when Big_int_Z.gt_big_int b.A.wasm_instrs lim ->
+                 failwith (Printf.sprintf "sandbox budget rejected: Wasm instruction budget %s is more than --wasm-instr-limit %s"
+                   (Big_int_Z.string_of_big_int b.A.wasm_instrs) (Big_int_Z.string_of_big_int lim))
+             | _ -> ());
             if not Wasmrt.available then
               print_endline "note: this build has no Wasmtime, so runtime instantiation was not tested here";
             Some b
@@ -102,13 +155,14 @@ let build ~file ~out ~args p =
 
 (* Verify a carried cross-tick certificate and register its exact certified
    Wasm bytes directly into Wasmtime for `ol run FILE --cert ARTIFACT.wasm`. *)
-let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
+let load_certified ~file ~artifact_path ?(args = []) ?max_memory (p : Elab.program) =
   let cert_path = artifact_path ^ ".olcert" in
   let c = claims p in
   let expected_contract =
     let budget =
       if !Elab.sandbox then
-        Some { A.limits = limits (); caps = caps p; tick_cost = Big_int_Z.zero_big_int; memory = 0 }
+        Some { A.limits = limits (); caps = caps p; tick_cost = Big_int_Z.zero_big_int;
+               wasm_peak_bytes = Big_int_Z.zero_big_int; wasm_instrs = Big_int_Z.zero_big_int; memory = 0 }
       else None
     in
     Some (A.contract_hash ?budget c)
@@ -117,7 +171,10 @@ let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
     if not !Elab.sandbox then None
     else
       let memory_limit = Option.value ~default:Girwasm.sandbox_memory_cap max_memory in
-      Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit; memory_limit }
+      Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit; memory_limit;
+             wasm_instr_limit = !Server.wasm_instr_limit;
+             allowed_egress = allowed_egress_of args;
+             allowed_secrets = allowed_secrets_of args }
   in
   match A.verify_files ~steps:!Ol_budget.steps ?expected_contract ?policy ~artifact:artifact_path ~certificate:cert_path () with
   | Error e ->
@@ -150,7 +207,7 @@ let load_certified ~file ~artifact_path ?max_memory (p : Elab.program) =
    make admission fail or lower the memory ceiling; it is never evidence. *)
 let admission ~profile ~file ~args ~compile (p : Elab.program) =
   try
-    if profile then instance_profile p;
+    if profile then instance_profile ~allowed_egress:(allowed_egress_of args) ~allowed_secrets:(allowed_secrets_of args) p;
     Server.check_platform p;
     let memory = memory_arg "--memory-mib" args in
     (* The host's Wasm compile is the build's memory peak. Run it before the
@@ -159,7 +216,17 @@ let admission ~profile ~file ~args ~compile (p : Elab.program) =
     compile memory;
     Gc.compact ();
     let bounds = Server.prepare_sandbox p (Option.get !Server.sandbox_limits) !Server.tick_limit in
-    let budget = { A.limits = limits (); caps = caps p; tick_cost = bounds.Server.sb_w; memory } in
+    let wasm_peak_bytes, wasm_instrs, plan_opt =
+      match Olart.Sandbox_budget.prepare ~intern:Lexer.intern ~prog:p.Elab.prog ~props:p.Elab.props
+              ~state_keys:(List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ Server.state_keys p)
+              ~caps:(Server.caps_of p)
+              { Olart.Sandbox_budget.in_facts = (limits ()).in_facts; st_facts = (limits ()).st_facts;
+                vsize = (limits ()).vsize; int_max = (limits ()).int_max } with
+      | Ok plan -> (plan.Olart.Sandbox_budget.wasm_peak_bytes, plan.Olart.Sandbox_budget.wasm_instrs, Some plan)
+      | Error _ -> (Big_int_Z.zero_big_int, Big_int_Z.zero_big_int, None)
+    in
+    let budget = { A.limits = limits (); caps = caps p; tick_cost = bounds.Server.sb_w;
+                   wasm_peak_bytes; wasm_instrs; memory } in
     let contract = A.contract_hash ~budget (claims p) in
     (match flag "--expect-contract" args with
      | Some wanted when wanted <> contract ->
@@ -176,48 +243,47 @@ let admission ~profile ~file ~args ~compile (p : Elab.program) =
      | None -> ());
     Printf.printf "admission contract: %s\nadmission budget: tick cost at most %s reference steps (limit %d); memory ceiling %d MiB\n%!"
       contract (Big_int_Z.string_of_big_int bounds.Server.sb_w) !Server.tick_limit (memory / mib);
-    (match Olart.Sandbox_budget.prepare ~intern:Lexer.intern ~prog:p.Elab.prog ~props:p.Elab.props
-             ~state_keys:(List.map (fun (r, ks) -> (Lexer.intern r, ks)) p.Elab.state_keys @ Server.state_keys p)
-             ~caps:(Server.caps_of p)
-             { Olart.Sandbox_budget.in_facts = (limits ()).in_facts; st_facts = (limits ()).st_facts;
-               vsize = (limits ()).vsize; int_max = (limits ()).int_max } with
-     | Ok plan ->
-         Printf.printf "admission wasm bounds (GirWasmBound): peak linear memory %s (%s x 64 KiB pages); instruction budget %s / tick\n%!"
-           (Server.fmt_bytes plan.Olart.Sandbox_budget.wasm_peak_bytes)
-           (Big_int_Z.string_of_big_int plan.Olart.Sandbox_budget.wasm_pages)
-           (Big_int_Z.string_of_big_int plan.Olart.Sandbox_budget.wasm_instrs)
-     | Error _ -> ());
+    Option.iter (fun plan ->
+      Printf.printf "admission wasm bounds (GirWasmBound): peak linear memory %s (%s x 64 KiB pages); instruction budget %s / tick\n%!"
+        (Server.fmt_bytes plan.Olart.Sandbox_budget.wasm_peak_bytes)
+        (Big_int_Z.string_of_big_int plan.Olart.Sandbox_budget.wasm_pages)
+        (Big_int_Z.string_of_big_int plan.Olart.Sandbox_budget.wasm_instrs)) plan_opt;
     show_budget budget contract;
     (bounds, memory, contract)
   with Failure e | Invalid_argument e -> Printf.eprintf "%s: sandbox admission refused: %s\n%!" file e; exit 1
      | Ast.Error (pos, msg) -> Printf.eprintf "%s: %s\n%!" (Ast.where file pos) (Ast.readable msg); exit 1
 
-let usage = "usage: ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--show-contract] [--check-budget N] [--timeout SECONDS] [--sandbox [--input-facts N] [--state-facts N] [--value-size N] [--int-max N] [--tick-limit N] [--memory-limit-mib N]]"
+let usage = "usage: ol verify ARTIFACT.wasm [--cert FILE] [--expect-contract SHA256] [--show-contract] [--check-budget N] [--timeout SECONDS] [--sandbox [--input-facts N] [--state-facts N] [--value-size N] [--int-max N] [--tick-limit N] [--memory-limit-mib N] [--wasm-instr-limit N] [--allow-egress HOST] [--allow-secret NAME=HOST]]"
 
 let verify file args =
-  let rec options cert pin timeout sandbox = function
-    | [] -> cert, pin, timeout, sandbox
-    | "--cert" :: f :: xs -> options f pin timeout sandbox xs
-    | "--expect-contract" :: h :: xs -> options cert (Some h) timeout sandbox xs
+  let rec options cert pin timeout sandbox egress secrets = function
+    | [] -> cert, pin, timeout, sandbox, List.rev egress, List.rev secrets
+    | "--cert" :: f :: xs -> options f pin timeout sandbox egress secrets xs
+    | "--expect-contract" :: h :: xs -> options cert (Some h) timeout sandbox egress secrets xs
     | "--timeout" :: n :: xs ->
         (match float_of_string_opt n with
-         | Some x when Float.is_finite x && x > 0. && x <= 300. -> options cert pin x sandbox xs
+         | Some x when Float.is_finite x && x > 0. && x <= 300. -> options cert pin x sandbox egress secrets xs
          | _ -> failwith "--timeout must be greater than 0 and at most 300 seconds")
-    | "--show-contract" :: xs -> options cert pin timeout sandbox xs
-    | "--check-budget" :: _ :: xs -> options cert pin timeout sandbox xs
-    | "--sandbox" :: xs -> options cert pin timeout true xs
+    | "--show-contract" :: xs -> options cert pin timeout sandbox egress secrets xs
+    | "--check-budget" :: _ :: xs -> options cert pin timeout sandbox egress secrets xs
+    | "--sandbox" :: xs -> options cert pin timeout true egress secrets xs
+    | "--allow-egress" :: h :: xs -> options cert pin timeout sandbox (String.lowercase_ascii h :: egress) secrets xs
+    | ("--allow-secret" | "--secret") :: s :: xs ->
+        options cert pin timeout sandbox egress (parse_secret_grant s :: secrets) xs
     (* the limits themselves are read by ol's own argument scan *)
-    | ("--input-facts" | "--state-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--memory-limit-mib") :: _ :: xs ->
-        options cert pin timeout sandbox xs
+    | ("--input-facts" | "--state-facts" | "--value-size" | "--int-max" | "--tick-limit" | "--memory-limit-mib" | "--wasm-instr-limit") :: _ :: xs ->
+        options cert pin timeout sandbox egress secrets xs
     | _ -> failwith usage
   in
   try
-    let certificate, pin, timeout, sandbox = options (file ^ ".olcert") None 30. false args in
+    let certificate, pin, timeout, sandbox, allowed_egress, allowed_secrets = options (file ^ ".olcert") None 30. false [] [] args in
     (* The verifying party's profile, from its own command line. *)
     let policy =
       if not sandbox then None
       else Some { A.p_limits = limits (); tick_limit = Big_int_Z.big_int_of_int !Server.tick_limit;
-                  memory_limit = memory_arg "--memory-limit-mib" args } in
+                  memory_limit = memory_arg "--memory-limit-mib" args;
+                  wasm_instr_limit = !Server.wasm_instr_limit;
+                  allowed_egress; allowed_secrets } in
     Deadline.start ~seconds:timeout "ol verify: verification deadline exceeded";
     match A.verify_files ~steps:!Ol_budget.steps ?expected_contract:pin ?policy ~artifact:file ~certificate () with
     | Ok v ->

@@ -176,6 +176,90 @@ Proof.
     unfold hp_of; cbn [s_globals]; repeat split; try discriminate; lia.
 Qed.
 
+(** [IMemFill]: at most [1 + B] work units, 0 arena allocation. *)
+Lemma wbound_memfill : forall M f s d v n st B,
+  Z.to_N (wrap I32 n) <= B ->
+  wbound M (S f) [IMemFill] s (V32 n :: V32 v :: V32 d :: st) (1 + B) 0.
+Proof.
+  intros M f s d v n st B Hn. unfold wbound.
+  cbn [exec_c seq_c step_c basic_work].
+  assert (Hnf : exec_basic M IMemFill s (V32 n :: V32 v :: V32 d :: st) <> OOutOfFuel)
+    by apply exec_basic_no_oof.
+  assert (Hhp : out_hp s (exec_basic M IMemFill s (V32 n :: V32 v :: V32 d :: st)) = hp_of s).
+  { unfold exec_basic, with_mem.
+    repeat match goal with |- context [if ?b then _ else _] => destruct b end;
+    cbn [out_hp]; unfold hp_of; cbn [s_globals]; reflexivity. }
+  destruct (exec_basic M IMemFill s (V32 n :: V32 v :: V32 d :: st)) eqn:Eo;
+    (cbn [out_hp] in Hhp |- *; split; [exact Hnf | split; [lia | split; lia]]).
+Qed.
+
+(** [IBlock]: compositional cost & peak-arena rule. *)
+Lemma wbound_block : forall M f bt body s st W A,
+  wbound M (S f) body s [] W A ->
+  wbound M (S f) [IBlock bt body] s st (1 + W) A.
+Proof.
+  intros M f bt body s st W A H. unfold wbound in *.
+  cbn [exec_c seq_c step_c] in H |- *.
+  destruct (seq_c (step_c M (exec_c f M)) body s []) as [[o w] p].
+  destruct H as [Hnf [Hw [Hp Ho]]].
+  destruct o as [s' st'|k s' st'|s' st'| |]; cbn [block_out out_hp] in Ho |- *.
+  - destruct (Nat.eqb (length st') (bt_arity bt)); cbn [seq_c out_hp];
+      repeat split; try discriminate; lia.
+  - destruct k; cbn [block_out out_hp].
+    + destruct (Nat.leb (bt_arity bt) (length st')); cbn [seq_c out_hp];
+        repeat split; try discriminate; lia.
+    + repeat split; try discriminate; lia.
+  - repeat split; try discriminate; lia.
+  - repeat split; try discriminate; lia.
+  - contradiction.
+Qed.
+
+(** [IIf]: compositional cost & peak-arena rule taking max over both branches. *)
+Lemma wbound_if : forall M f bt a b c s st Wa Aa Wb Ab,
+  wbound M (S f) a s [] Wa Aa ->
+  wbound M (S f) b s [] Wb Ab ->
+  wbound M (S f) [IIf bt a b] s (V32 c :: st) (1 + N.max Wa Wb) (N.max Aa Ab).
+Proof.
+  intros M f bt a b c s st Wa Aa Wb Ab Ha Hb. unfold wbound in *.
+  cbn [exec_c seq_c step_c] in Ha, Hb |- *.
+  destruct (wrap I32 c =? 0)%Z.
+  - destruct (seq_c (step_c M (exec_c f M)) b s []) as [[o w] p].
+    destruct Hb as [Hnf [Hw [Hp Ho]]].
+    destruct o as [s' st'|k s' st'|s' st'| |]; cbn [block_out out_hp] in Ho |- *.
+    + destruct (Nat.eqb (length st') (bt_arity bt)); cbn [seq_c out_hp];
+        repeat split; try discriminate; lia.
+    + destruct k; cbn [block_out out_hp].
+      * destruct (Nat.leb (bt_arity bt) (length st')); cbn [seq_c out_hp];
+          repeat split; try discriminate; lia.
+      * repeat split; try discriminate; lia.
+    + repeat split; try discriminate; lia.
+    + repeat split; try discriminate; lia.
+    + contradiction.
+  - destruct (seq_c (step_c M (exec_c f M)) a s []) as [[o w] p].
+    destruct Ha as [Hnf [Hw [Hp Ho]]].
+    destruct o as [s' st'|k s' st'|s' st'| |]; cbn [block_out out_hp] in Ho |- *.
+    + destruct (Nat.eqb (length st') (bt_arity bt)); cbn [seq_c out_hp];
+        repeat split; try discriminate; lia.
+    + destruct k; cbn [block_out out_hp].
+      * destruct (Nat.leb (bt_arity bt) (length st')); cbn [seq_c out_hp];
+          repeat split; try discriminate; lia.
+      * repeat split; try discriminate; lia.
+    + repeat split; try discriminate; lia.
+    + repeat split; try discriminate; lia.
+    + contradiction.
+Qed.
+
+(** [clear_func]: 5 instructions, resets both globals to [top]. *)
+Lemma wbound_clear : forall M f top s st,
+  let '(o, w, p) := exec_c (S f) M (fn_body (clear_func top)) s st in
+  o <> OOutOfFuel /\ w <= 5 /\ p <= N.max (hp_of s) (out_hp s o).
+Proof.
+  intros M f top [ls gs m] st.
+  destruct gs as [|g0 [|g1 gs]]; try destruct g0; try destruct g1;
+    cbn [fn_body clear_func exec_c seq_c step_c exec_basic mkval basic_work s_globals nth_error set_val with_globals out_hp vt_eqb typeof];
+    unfold hp_of, with_globals; cbn [s_globals]; repeat split; try discriminate; lia.
+Qed.
+
 (** General ranking theorem for [ILoop]: any loop with a ranking function
     [rank : state -> nat] bounded initially by [K] that strictly decreases
     on every continue ([OBranch 0]) executes at most [(K + 1) * (1 + Wb)]
@@ -717,5 +801,137 @@ Proof.
   fold cp_c sg_c in Hrc.
   clear Hst Hin Hdbok Hsrole Hirole.
   clearbody sg_c cp_c c.
+  lia.
+Qed.
+
+(** Axiom-free soundness of [wasm_derived_bytes]: any well-typed derived/output
+    database [d] whose per-relation counts and value sizes satisfy [ctb] and
+    [szb] occupies at most [wasm_derived_bytes] bytes in [GirWasm]'s layout. *)
+Theorem derived_wasm_bytes_sound : forall cp lims sg d,
+  db_ok (an_D cp) d ->
+  (forall f, In f d -> exists rd, find_decl (an_D cp) (fst f) = Some rd /\
+    (rrole rd = Derived \/ rrole rd = Output)) ->
+  (forall r, In r (derived_rels_of cp) ->
+    N.of_nat (length (filter (fun f => String.eqb (fst f) r) d)) <= bevalN sg (ctb (an_R cp) r)) ->
+  (forall f, In f d ->
+    forall v, In v (snd f) -> N.of_nat (vsize v) <= bevalN sg (szb (an_R cp) (fst f))) ->
+  ints_okb cp lims sg d = true ->
+  db_wasm_bytes (an_D cp) d <= wasm_derived_bytes cp lims sg.
+Proof.
+  intros cp lims sg d Hdbok Hdrole Hcnt Hsz Hints.
+  assert (Hdin : forall f, In f d -> In (fst f) (derived_rels_of cp)).
+  { intros f Hf. destruct (Hdrole f Hf) as [rd [Hfd Hro]].
+    unfold derived_rels_of. apply in_uniq_iff, in_map_iff.
+    exists rd.
+    assert (En : rname rd = fst f /\ In rd (an_D cp)).
+    { clear -Hfd. induction (an_D cp) as [|x xs IH]; cbn [find_decl] in Hfd; [discriminate |].
+      destruct (String.eqb (rname x) (fst f)) eqn:Er.
+      - apply String.eqb_eq in Er. injection Hfd as <-. split; [exact Er | left; reflexivity].
+      - destruct (IH Hfd) as [En Hin]. split; [exact En | right; exact Hin]. }
+    destruct En as [Er Hin]. split; [exact Er |].
+    apply filter_In. split; [exact Hin | destruct Hro as [-> | ->]; reflexivity]. }
+  assert (Hfact_le : forall f, In f d ->
+    (match cols (an_D cp) (fst f) with Some ts => row_wasm_bytes ts (snd f) | None => 0 end) <=
+    rel_row_wasm_bytes cp lims (bevalN sg (szb (an_R cp) (fst f))) (fst f)).
+  { intros f Hf. destruct (Hdbok f Hf) as [ts [Hcols Hcv]]. rewrite Hcols.
+    unfold ints_okb in Hints. rewrite forallb_forall in Hints. specialize (Hints f Hf).
+    unfold row_wasm_bytes, rel_row_wasm_bytes. rewrite Hcols.
+    assert (Hgo : forall k vs0 ts0,
+      check_values vs0 ts0 = true ->
+      (forall v, In v vs0 -> N.of_nat (vsize v) <= bevalN sg (szb (an_R cp) (fst f))) ->
+      ints_vals cp lims (Z.of_N (sg (izsym (an_R cp)))) (fst f) k vs0 = true ->
+      list_sum_N (map val_wasm_bytes vs0) <= cols_wasm_bytes cp lims (bevalN sg (szb (an_R cp) (fst f))) (fst f) k ts0).
+    { intros k vs0. revert k. induction vs0 as [|v vs0 IH]; intros k [|t ts0] Hc Hv Hi.
+      - cbn [map list_sum_N cols_wasm_bytes]. lia.
+      - cbn [check_values] in Hc. discriminate.
+      - cbn [check_values] in Hc. discriminate.
+      - cbn [check_values] in Hc. apply andb_true_iff in Hc as [Hvt Hct].
+        cbn [ints_vals] in Hi. apply andb_true_iff in Hi as [Hi1 His]. apply andb_true_iff in Hi1 as [_ Hlim].
+        cbn [map list_sum_N cols_wasm_bytes].
+        pose proof (IH (Datatypes.S k) ts0 Hct (fun x Hx => Hv x (or_intror Hx)) His) as Hrest.
+        pose proof (val_wasm_bytes_typed v t Hvt) as Hty.
+        pose proof (Hv v (or_introl eq_refl)) as Hv1.
+        unfold col_wasm_bytes.
+        destruct (col_lim cp lims (fst f) k) as [m|] eqn:Ecl.
+        + apply Nat.leb_le in Hlim. destruct t; lia.
+        + destruct t; lia. }
+    pose proof (Hgo 0%nat (snd f) ts Hcv (Hsz f Hf) Hints). lia. }
+  unfold wasm_derived_bytes, db_wasm_bytes.
+  eapply N.le_trans; [apply list_sum_N_partition with (rs := derived_rels_of cp); exact Hdin |].
+  assert (Hgo : forall l,
+    (forall r, In r l -> In r (derived_rels_of cp)) ->
+    list_sum_N (map (fun r => list_sum_N (map (fun f => match cols (an_D cp) (fst f) with Some ts => row_wasm_bytes ts (snd f) | None => 0 end)
+                                               (filter (fun f => String.eqb (fst f) r) d))) l) <=
+    list_sum_N (map (fun r => bevalN sg (ctb (an_R cp) r) *
+                              rel_row_wasm_bytes cp lims (bevalN sg (szb (an_R cp) r)) r) l)).
+  { induction l as [|r l IH]; intros Hl; [cbn; lia |].
+    cbn [map list_sum_N].
+    assert (Hone : list_sum_N (map (fun f => match cols (an_D cp) (fst f) with Some ts => row_wasm_bytes ts (snd f) | None => 0 end)
+                                   (filter (fun f => String.eqb (fst f) r) d)) <=
+                   N.of_nat (length (filter (fun f => String.eqb (fst f) r) d)) *
+                   rel_row_wasm_bytes cp lims (bevalN sg (szb (an_R cp) r)) r).
+    { apply list_sum_N_map_le. intros f Hf. apply filter_In in Hf as [Hf Er].
+      apply String.eqb_eq in Er. rewrite <- Er. exact (Hfact_le f Hf). }
+    pose proof (Hcnt r (Hl r (or_introl eq_refl))) as Hrc.
+    pose proof (IH (fun x Hx => Hl x (or_intror Hx))) as Hrest.
+    nia. }
+  exact (Hgo (derived_rels_of cp) (fun _ H => H)).
+Qed.
+
+(** Full tick footprint soundness under route specialization: pre-state [s],
+    next state [s'], [inputs], and all derived/output facts [d] together fit
+    strictly inside [routed_wasm_peak_bytes] and the computed 64 KiB Wasm page
+    count. *)
+Theorem routed_wasm_full_footprint_sound : forall static_top p keys lims caps S Nin Nst Zl cs s s' inputs d,
+  let c := pick_case (full_cases cs) inputs in
+  let cp_c := cplan_of (case_prog_for p keys lims caps S Nin Nst Zl c) in
+  let sg_c := sandbox_symbols cp_c keys lims caps S Nin Nst Zl in
+  state_okb cp_c keys lims caps sg_c s = true ->
+  state_okb cp_c keys lims caps sg_c s' = true ->
+  inputs_okb cp_c keys lims sg_c inputs = true ->
+  db_ok (an_D cp_c) inputs ->
+  db_ok (an_D cp_c) d ->
+  (forall f, In f s -> exists rd, find_decl (an_D cp_c) (fst f) = Some rd /\ rrole rd = State) ->
+  (forall f, In f s' -> exists rd, find_decl (an_D cp_c) (fst f) = Some rd /\ rrole rd = State) ->
+  (forall f, In f inputs -> exists rd, find_decl (an_D cp_c) (fst f) = Some rd /\ rrole rd = Input) ->
+  (forall f, In f d -> exists rd, find_decl (an_D cp_c) (fst f) = Some rd /\
+    (rrole rd = Derived \/ rrole rd = Output)) ->
+  (forall r, In r (derived_rels_of cp_c) ->
+    N.of_nat (length (filter (fun f => String.eqb (fst f) r) d)) <= bevalN sg_c (ctb (an_R cp_c) r)) ->
+  (forall f, In f d ->
+    forall v, In v (snd f) -> N.of_nat (vsize v) <= bevalN sg_c (szb (an_R cp_c) (fst f))) ->
+  ints_okb cp_c lims sg_c d = true ->
+  round8 static_top + db_wasm_bytes (an_D cp_c) s + db_wasm_bytes (an_D cp_c) s' +
+    db_wasm_bytes (an_D cp_c) inputs + db_wasm_bytes (an_D cp_c) d <=
+  wasm_pages_needed (routed_wasm_peak_bytes static_top p keys lims caps S Nin Nst Zl cs) * page_size.
+Proof.
+  intros static_top p keys lims caps S Nin Nst Zl cs s s' inputs d c cp_c sg_c
+    Hst Hst' Hin Hdbin Hdbd Hsrole Hs'role Hirole Hdrole Hdcnt Hdsz Hdints.
+  pose proof (state_wasm_bytes_sound cp_c keys lims caps sg_c s Hst Hsrole) as Hsb.
+  pose proof (state_wasm_bytes_sound cp_c keys lims caps sg_c s' Hst' Hs'role) as Hsb'.
+  pose proof (input_wasm_bytes_sound cp_c keys lims sg_c inputs Hin Hdbin Hirole) as Hib.
+  pose proof (derived_wasm_bytes_sound cp_c lims sg_c d Hdbd Hdrole Hdcnt Hdsz Hdints) as Hdb.
+  pose proof (routed_wasm_peak_ge_case static_top p keys lims caps S Nin Nst Zl cs c (pick_full_case_in cs inputs)) as Hrc.
+  pose proof (wasm_pages_cover_peak (routed_wasm_peak_bytes static_top p keys lims caps S Nin Nst Zl cs)) as Hpg.
+  unfold wasm_peak_bytes in Hrc.
+  fold cp_c sg_c in Hrc.
+  clear Hst Hst' Hin Hdbin Hdbd Hsrole Hs'role Hirole Hdrole Hdcnt Hdsz Hdints.
+  clearbody sg_c cp_c c.
+  lia.
+Qed.
+
+(** When a host memory ceiling is a positive multiple of the 64 KiB Wasm page
+    size and covers [bytes], the needed page count fits within that ceiling. *)
+Theorem wasm_budget_pages_le : forall bytes limit_pages,
+  0 < limit_pages ->
+  bytes <= limit_pages * page_size ->
+  wasm_pages_needed bytes * page_size <= limit_pages * page_size.
+Proof.
+  intros bytes limit_pages Hpos Hle.
+  unfold wasm_pages_needed, page_size in *.
+  destruct (bytes =? 0) eqn:Ez; [lia |].
+  apply N.mul_le_mono_r.
+  assert (Hlt : (bytes + 65536 - 1) / 65536 < limit_pages + 1).
+  { apply N.Div0.div_lt_upper_bound; lia. }
   lia.
 Qed.

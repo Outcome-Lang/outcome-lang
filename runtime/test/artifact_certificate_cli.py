@@ -64,7 +64,70 @@ response(rid, 200, "text/plain", "hello") :- request(rid, _, _).
     for tool in ([verify], [ol, "verify"]):
         shown = run([*tool, str(wasm), "--show-contract"], why="contract " + pin)
         assert "answers request(#0) by response(#0)" in shown and "key response(#0)" in shown, shown
+        assert "egress:\n  none (zero Wasm host imports" in shown, shown
+        assert "Wasm peak linear memory (GirWasmBound)" in shown, shown
+        assert "Wasm instruction budget (GirWasmBound)" in shown, shown
         assert "WARNING" not in shown, shown
+    # Certified egress + Flow.flow_check + Wasm memory/instruction limits
+    net_src = root / "netapp.ol"
+    net_wasm = root / "netapp.wasm"
+    net_src.write_text('''input request(rid: int, method: str, path: str)
+input tick(rid: int) {
+  answers rid by response(rid).
+}
+input form(rid: int, key: str, value: str)
+output response(rid: int, status: int, ctype: str, body: str) { key rid. }
+state secret_note(note: str) { key (). keep. limit 1. init ("top-secret"). always len(note) <= 32. }
+to net notify(id: int, msg: str)
+  post "https://api.example.com/v1/notify"
+  header "Authorization" = "Bearer " ++ secret NOTIFY_KEY
+  id from request.rid
+  msg from form.value[key = "m"]
+  when tick, request[path = "/notify"], request.method[path = "/notify"],
+       form[key = "m"], form.value[key = "m"],
+       "POST", "text/plain", "sent", "not found"
+  reply json(ok: bool).
+view notify_ok(rid: int, m: str)
+notify_ok(rid, m) :- request(rid, "POST", "/notify"), form(rid, "m", m), len(m) <= 64.
+notify(rid, rid, m) :- notify_ok(rid, m).
+response(rid, 200, "text/plain", "sent") :- notify_ok(rid, _).
+response(rid, 404, "text/plain", "not found") :- tick(rid), not notify_ok(rid, _).
+''')
+    net_bounds = ["--input-facts", "16", "--state-facts", "16", "--value-size", "256", "--int-max", "1000000"]
+    run([ol, "gen", "wasm", str(net_src), str(net_wasm), "--sandbox", "--strict", *net_bounds],
+        ok=False, why="--allow-egress")
+    run([ol, "gen", "wasm", str(net_src), str(net_wasm), "--sandbox", "--strict",
+         "--allow-egress", "api.example.com", *net_bounds],
+        ok=False, why="--allow-secret")
+    run([ol, "gen", "wasm", str(net_src), str(net_wasm), "--sandbox", "--strict",
+         "--allow-egress", "api.example.com", "--allow-secret", "NOTIFY_KEY=api.example.com",
+         "--wasm-instr-limit", "1", *net_bounds],
+        ok=False, why="--wasm-instr-limit")
+    net_out = run([ol, "gen", "wasm", str(net_src), str(net_wasm), "--sandbox", "--strict",
+                   "--allow-egress", "api.example.com", "--allow-secret", "NOTIFY_KEY=api.example.com",
+                   "--wasm-instr-limit", "1000000000", "--memory-mib", "16", *net_bounds],
+                  why="1 egress declarations")
+    net_pin = next(line.split()[1] for line in net_out.splitlines() if line.startswith("program/contract "))
+    net_src.unlink()
+    for tool in ([verify], [ol, "verify"]):
+        shown_net = run([*tool, str(net_wasm), "--show-contract"], why="POST https://api.example.com/v1/notify")
+        assert "secrets: NOTIFY_KEY" in shown_net, shown_net
+        assert "information-flow bounds, proved (Flow.flow_check)" in shown_net, shown_net
+        assert "notify(" in shown_net, shown_net
+        assert "secret_note" not in shown_net.split("information-flow bounds")[1].split("keys of the inputs")[0], shown_net
+        run([*tool, str(net_wasm), "--sandbox", "--memory-limit-mib", "16", *net_bounds],
+            ok=False, why="not permitted by verifier policy")
+        run([*tool, str(net_wasm), "--sandbox", "--allow-egress", "api.example.com",
+             "--memory-limit-mib", "16", *net_bounds],
+            ok=False, why="secret NOTIFY_KEY")
+        run([*tool, str(net_wasm), "--sandbox", "--allow-egress", "api.example.com",
+             "--allow-secret", "NOTIFY_KEY=api.example.com", "--wasm-instr-limit", "1",
+             "--memory-limit-mib", "16", *net_bounds],
+            ok=False, why="exceeds the admission instruction limit")
+        run([*tool, str(net_wasm), "--sandbox", "--expect-contract", net_pin,
+             "--allow-egress", "api.example.com", "--allow-secret", "NOTIFY_KEY=api.example.com",
+             "--wasm-instr-limit", "1000000000", "--memory-limit-mib", "16", *net_bounds],
+            why="deployment claim: contract=" + net_pin)
     counted = """input request(rid: int, method: str, path: str)
 state acct(id: int, bal: int) { key id. keep. init (1, 5). always bal >= 0. }
 output response(rid: int, status: int, ctype: str, body: str) { key rid. }

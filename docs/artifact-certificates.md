@@ -126,13 +126,15 @@ speedup**. Larger apps may hit the explicit certificate limits.
 ### Proved acceptance and cross-tick soundness
 
 For every certified artifact (`ol-carried-proved-v1`), `ArtifactTranslation.carried_artifact_translation_string_sound`,
-`CarriedArtifactSound.carried_artifact_load_sound`, and `CarriedArtifactSound.carried_artifact_cross_tick_sound` prove that certificate acceptance + checked program claims imply:
+`CarriedArtifactSound.carried_artifact_load_sound`, `CarriedArtifactSound.carried_artifact_cross_tick_sound`,
+`CarriedArtifactSound.carried_artifact_declared_outputs`, and `CarriedArtifactSound.carried_artifact_flow_sound` prove that certificate acceptance + checked program claims imply:
 
 1. The uploaded bytes equal the exact encoded module produced by `genh_st_checked`, `compile_carried proved_lib_st`, `add_reclaim`, and `add_export ("ctop", EGlobal 1)`.
 2. Loading any valid initial state into the exact certified module establishes `holds`.
-3. Every multi-tick execution of any sequence of `step` and `reclaim` calls on that certified module agrees tick-by-tick with `Rules.tick` (outputs, gained facts, lost facts) and preserves every declared `always` invariant, `always next` cross-tick provenance property, state/derived key, and `answers` obligation across the entire trace.
+3. Every multi-tick execution of any sequence of `step` and `reclaim` calls on that certified module agrees tick-by-tick with `Rules.tick` (outputs, gained facts, lost facts), emits only declared `Output` relations, and preserves every declared `always` invariant, `always next` cross-tick provenance property, state/derived key, and `answers` obligation across the entire trace.
+4. For every certified egress sink validated by `Flow.flow_check`, multi-tick decoded Wasm outputs depend only on the declared public input sources and literals (`Forall2 (sink_same s js)`).
 
-All four theorems in [ArtifactAssumptions.v](../extraction/ArtifactAssumptions.v) are closed under the global context (`Closed under the global context`, enforced in CI by `scripts/check-assumptions.py`): they
+All seven theorems in [ArtifactAssumptions.v](../extraction/ArtifactAssumptions.v) are closed under the global context (`Closed under the global context`, enforced in CI by `scripts/check-assumptions.py`): they
 introduce no axioms or admitted obligations. They cover the code shipped in the
 verifier through normal Rocq extraction, including structural equality, bounded
 position normalization, successful-row validation, table lookup, the compiler
@@ -173,11 +175,14 @@ unchanged. No proof search or recursive compilation is reintroduced on the serve
 
 ## Hosting contract
 
-Successful verification certifies a **core tick artifact**, not a complete
-application deployment. It does not certify external scripts, assets, native
-plugins, source-policy compliance, HTTP routing, secret grants or egress
-configuration. Those are outside the artifact and must not be implicitly
-authorized by its certificate. Existing sandbox admission stays in force.
+Successful verification certifies a **core tick artifact**, its proved
+information-flow (`Flow.flow_check`) claims, its declared `to net` egress
+manifest (bound into the contract digest), and (when budgeted) its recomputed
+sandbox resource bounds. It does **not** certify external scripts, assets,
+native plugins, source-policy compliance, or HTTP routing, and the host
+(`olnet.py` / runtime) remains trusted to honor the declared egress URLs,
+strip secrets from replies, and isolate instances. Existing sandbox admission
+stays in force.
 
 Use the opaque `Artifact_certificate.verified` value returned by the library.
 Load `artifact verified`, the immutable bytes already checked, rather than
@@ -212,52 +217,72 @@ Accept raw WASM through an ordinary validating engine API only. Wasmtime's
 serialized native cache and the admission manifest remain trusted
 operator-only formats. They are never certificate payloads.
 
-## Sandbox budgets (version 5)
+## Sandbox budgets, egress & information-flow (version 6)
 
-`ol gen wasm app.ol app.wasm --sandbox --strict [LIMITS] [--memory-mib N]` adds a
-sandbox budget to the certificate: the limits it was issued for (`--input-facts`,
-`--state-facts`, `--value-size`, `--int-max`), the program's state limits
-(`limit r n.`), a claimed bound on a tick's reference cost (W) and a memory
-ceiling. `--sandbox` now requires `--strict` here, and issuance refuses what the
-HTTP instance host refuses: ports, network contracts, browser clients, clock and
-socket events, a tick bound above `--tick-limit`, and (in a build with Wasmtime)
-a host module that does not start within the memory ceiling.
+`ol gen wasm app.ol app.wasm --sandbox --strict [LIMITS] [--memory-mib N] [--wasm-instr-limit N] [--allow-egress HOST] [--allow-secret NAME=HOST]`
+adds a sandbox budget (`sandbox-http-2`) and any `to net` egress declarations +
+`Flow.flow_check` proofs to the certificate: the limits it was issued for
+(`--input-facts`, `--state-facts`, `--value-size`, `--int-max`), the program's
+state limits (`limit r n.`), a checked bound on a tick's reference cost (`W`),
+the checked `GirWasmBound` peak linear-memory footprint and Wasm instruction
+budget, and a memory ceiling that must cover the checked peak footprint.
+`--sandbox` requires `--strict`, refuses native `extern` ports, widgets, browser
+clients, clock and socket events, any `to net` egress host not listed with
+`--allow-egress`, any header secret not granted with `--allow-secret NAME=HOST`,
+a tick bound above `--tick-limit`, a Wasm instruction budget above
+`--wasm-instr-limit`, and (in a build with Wasmtime) a host module that does
+not start within the memory ceiling.
 
 ```sh
 ol verify app.wasm --sandbox --state-facts 256 --input-facts 64 --value-size 4096 \
-  --int-max 9007199254740991 --tick-limit 1000000000000 --memory-limit-mib 128
+  --int-max 9007199254740991 --tick-limit 1000000000000 --memory-limit-mib 128 \
+  --wasm-instr-limit 10000000000 --allow-egress api.example.com \
+  --allow-secret API_KEY=api.example.com --show-contract
 ```
 
-`--sandbox` makes the verifier require a budget and hold it to **the verifier's**
-limits; the certificate's own limits are a claim like everything else in it.
-Verification refuses a certificate with no budget, other limits, a claimed tick
-cost above the tick limit or a memory ceiling above the memory limit. Whether or
-not `--sandbox` is given, a budget that is present is recomputed: the same
-extracted analysis the sandbox host runs at admission
-(`Olart.Sandbox_budget.prepare`: `an_ok`, `checkN`, `sandbox_W`) runs over the
-certificate's checked program, proved properties and state keys, and a claimed
-cost below the result is refused. A larger claim is accepted; it is only looser.
-The core program must stay inside the HTTP profile (its outputs are a whitelist
-of the HTTP reply relations; clock and socket inputs are refused), and the
-initial state must fit the quota. Success prints one line to submit:
+Every `egress` declaration in a certificate is verified to name a declared
+`Output` relation with a valid method/URL/headers and to have a verified
+`Flow.flow_check` proof covering every column it emits (plus `_stop` for
+streams). `--show-contract` prints either `egress: none (zero Wasm host imports;
+no outbound network relations)` or every declared destination, its required
+secrets, the proved `Flow.flow_check` dependencies, and the recomputed resource
+bounds.
+
+`--sandbox` makes the verifier require a budget and hold the artifact to **the
+verifier's** limits and egress/secret allowlist (by default zero egress and zero
+secrets are permitted); the certificate's own limits and bounds are untrusted
+claims. Whether or not `--sandbox` is given, a budget that is present is
+recomputed via `Olart.Sandbox_budget.prepare` (`an_ok`, `checkN`, `sandbox_W` /
+`routed_W`, `routed_wasm_peak_bytes`, `routed_wasm_instrs`): any claimed bound
+below the recomputed result, or a memory ceiling below the checked peak linear
+memory footprint, is refused. A larger claim is accepted; it is only looser.
+The core program must stay inside the HTTP (plus certified `to net` egress)
+profile, and the initial state must fit the quota. Success prints one line to
+submit:
 
 ```text
 deployment claim: contract=<sha256> tick_cost=<W> memory_mib=<N> claim=<sha256>:<W>:<N>
 ```
 
-With a budget, the program/contract digest also covers the state limits, since
-the bound assumes them: dropping a `limit` changes the digest a deployment pinned.
-A certificate issued without `--sandbox` carries `unbudgeted` and keeps its old
-digest. Version 4 envelopes are rejected.
+The program/contract digest covers all verified claims (including `flows`,
+`egress` destinations/headers/secrets, and—when budgeted—the state `limit`s).
+A certificate issued without `--sandbox` carries `unbudgeted`. Version 4 and 5
+envelopes are rejected.
 
 What this does **not** establish:
 
-- The tick-cost check composes extracted, proved functions in OCaml; that
-  composition is the same glue `Server.prepare_sandbox` already was, not a new
-  Rocq theorem. `CostCheck.sandbox_tick` is still about the reference evaluator.
-- The memory figure is a ceiling the host enforces on the instance's linear
-  memory (a program that outgrows it traps and is stopped). It is not a proved
-  bound on what the program uses.
+- `CostCheck.sandbox_tick` and `CostRoute.routed_sandbox_tick` prove abstract
+  step bounds of the reference incremental evaluator. `GirWasmBound` proves that
+  the Wasm linear-memory footprint of pre-state, next-state, inputs, and
+  derived/output facts fits inside `wasm_pages_needed(peak) * 64 KiB <= memory`
+  (`routed_wasm_full_footprint_sound`, `wasm_budget_pages_le`); the Wasm
+  instruction figure is a checked static admission budget (`wasm_instr_budget`),
+  while actual wall-clock CPU time and intermediate scratch allocations remain
+  enforced at runtime by Wasmtime's timeout and linear-memory ceiling.
+- `Flow.flow_check_sound` (`carried_artifact_flow_sound`) is
+  termination-insensitive and assumes every tick commits from `initial`; the
+  host (`olnet.py` / runtime) remains trusted to send outbound requests only to
+  the manifest's URLs and strip secrets from replies.
 - Division by zero is refused by `--strict` at issuance and is not re-derived
   from the core by the verifier. In WASM such a division traps.
 - A host still checks every input batch and every commit against the limits.
